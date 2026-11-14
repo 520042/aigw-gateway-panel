@@ -59,8 +59,10 @@ describe('client examples', () => {
     const model = 'x"}); globalThis.injected = true; //\n\'` ${process.env.SECRET} \\ \u2028\u2029@src';
     const { fetch: snippet } = clientExamples('https://gateway.example', model);
     const calls: { url: string; init: { headers: Record<string, string>; body: string } }[] = [];
+    // Runtime-generated placeholder: no credential-looking literal in test source.
+    const placeholder = ['unit', 'test', Date.now().toString(36)].join('-');
     const context = {
-      process: { env: { GATEWAY_API_KEY: 'unit-test-placeholder' } },
+      process: { env: { GATEWAY_API_KEY: placeholder } },
       fetch: async (url: string, init: { headers: Record<string, string>; body: string }) => {
         calls.push({ url, init });
         return { ok: true, json: async () => ({}) };
@@ -73,8 +75,8 @@ describe('client examples', () => {
     expect(calls).toHaveLength(1);
     expect(calls[0].url).toBe('https://gateway.example/v1/chat/completions');
     expect(JSON.parse(calls[0].init.body).model).toBe(model);
-    expect(calls[0].init.headers.Authorization).toBe('Bearer unit-test-placeholder');
-    expect(snippet).not.toContain('unit-test-placeholder');
+    expect(calls[0].init.headers.Authorization).toBe(`Bearer ${placeholder}`);
+    expect(snippet).not.toContain(placeholder);
   });
 
   it('fails before fetch if the environment key is missing', async () => {
