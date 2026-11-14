@@ -61,6 +61,7 @@ export const en = {
   pluginFreshSecret: 'The adapter changed. Any draft secret was cleared; authenticated sources require a fresh secret.',
   pluginUnavailableSource: 'The adapter plugin this source is bound to is unavailable. The gateway will not switch to a different adapter.',
   secretHint: 'The secret is never returned by the API. Leave blank when editing to keep the existing secret.',
+  secretDetected: '{count} characters · looks like {kind}',
   secretStored: 'Secret configured', secretAbsent: 'No stored secret', clearSecret: 'Remove the stored secret',
   manualModels: 'Model IDs', modelsHint: 'One model ID per line, or separated by commas. Manual edits replace the list. Sync may replace it too.',
   privateNetwork: 'Allow private network destinations', privateHint: 'Enable only for trusted internal upstreams. This relaxes destination protections.',

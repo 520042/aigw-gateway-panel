@@ -62,6 +62,7 @@ export const zh: Dictionary = {
   pluginFreshSecret: '已更换适配器并清空草稿密钥；需要认证的上游必须重新填写密钥。',
   pluginUnavailableSource: '此上游绑定的适配插件当前不可用，网关不会改用其他适配器。',
   secretHint: 'API 不会返回密钥。编辑时留空将保留原有密钥。',
+  secretDetected: '已输入 {count} 个字符 · 看起来是 {kind}',
   secretStored: '已配置密钥', secretAbsent: '未存储密钥', clearSecret: '移除已存储的密钥',
   manualModels: '模型 ID', modelsHint: '每行一个模型 ID，也可用逗号分隔。手动保存将替换列表，同步也可能替换列表。',
   privateNetwork: '允许访问私有网络地址', privateHint: '仅对可信内网上游启用，此选项会放宽目标地址保护。',
