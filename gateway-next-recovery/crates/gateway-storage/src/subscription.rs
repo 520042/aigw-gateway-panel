@@ -29,7 +29,8 @@ impl Store {
             .prepare(&format!(
                 "SELECT {SUBSCRIPTION_COLUMNS},
                     (SELECT COUNT(*) FROM source_subscription m
-                     JOIN sources s ON s.id = m.source_id AND s.enabled),
+                     JOIN sources s ON s.id = m.source_id AND s.enabled
+                     WHERE m.account_id = subscription_accounts.id),
                     (SELECT COALESCE(GROUP_CONCAT(source_id), '') FROM source_subscription m
                      WHERE m.account_id = subscription_accounts.id)
                  FROM subscription_accounts ORDER BY created_at DESC, id"
@@ -59,7 +60,8 @@ impl Store {
                 &format!(
                     "SELECT {SUBSCRIPTION_COLUMNS},
                         (SELECT COUNT(*) FROM source_subscription m
-                         JOIN sources s ON s.id = m.source_id AND s.enabled)
+                         JOIN sources s ON s.id = m.source_id AND s.enabled
+                         WHERE m.account_id = subscription_accounts.id)
                      FROM subscription_accounts WHERE id = ?1"
                 ),
                 [id],
@@ -151,7 +153,8 @@ impl Store {
                 &format!(
                     "SELECT {SUBSCRIPTION_COLUMNS}, encrypted_credential,
                         (SELECT COUNT(*) FROM source_subscription m
-                         JOIN sources s ON s.id = m.source_id AND s.enabled)
+                         JOIN sources s ON s.id = m.source_id AND s.enabled
+                         WHERE m.account_id = subscription_accounts.id)
                      FROM subscription_accounts WHERE id = ?1"
                 ),
                 [id],
@@ -203,6 +206,9 @@ impl Store {
         Ok(())
     }
 
+    /// Record a refresh failure. Deliberately does NOT touch `updated_at`:
+    /// the row version drives the single-flight "already renewed" check, and
+    /// a failed attempt is not a renewal — waiters must still be able to try.
     pub fn set_subscription_status(
         &self,
         id: &str,
@@ -212,9 +218,9 @@ impl Store {
         let connection = self.connection()?;
         connection
             .execute(
-                "UPDATE subscription_accounts SET status = ?1, last_refresh_error = ?2,
-                    updated_at = ?3 WHERE id = ?4",
-                params![status, error, now_ms(), id],
+                "UPDATE subscription_accounts SET status = ?1, last_refresh_error = ?2
+                 WHERE id = ?3",
+                params![status, error, id],
             )
             .map_err(|_| anyhow!("subscription status update failed"))?;
         Ok(())

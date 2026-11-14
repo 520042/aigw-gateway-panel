@@ -9,6 +9,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/005_request_attribution.sql"),
     include_str!("../migrations/006_subscription.sql"),
     include_str!("../migrations/007_model_routes.sql"),
+    include_str!("../migrations/008_subscription_revision.sql"),
 ];
 
 pub fn apply(connection: &mut Connection) -> Result<()> {

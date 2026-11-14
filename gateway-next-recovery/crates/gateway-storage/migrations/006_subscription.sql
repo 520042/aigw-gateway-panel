@@ -16,6 +16,8 @@ CREATE TABLE subscription_accounts (
 
 -- Which sources draw their credential from which account. A separate table
 -- keeps the sources schema and its positional column contract untouched.
+-- The revision-invalidation triggers live in 008: databases that already ran
+-- this migration must gain them without rewriting executed history.
 CREATE TABLE source_subscription (
     source_id TEXT PRIMARY KEY,
     account_id TEXT NOT NULL

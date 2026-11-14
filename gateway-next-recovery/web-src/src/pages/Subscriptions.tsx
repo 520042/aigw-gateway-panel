@@ -140,11 +140,20 @@ export function SubscriptionsPage() {
         <button className="icon-button button-danger" aria-label={`${t('delete')} ${account.name}`} onClick={() => { if (window.confirm(t('subscriptionDeleteConfirm', { name: account.name }))) remove.mutate(account.id); }} disabled={remove.isPending}><Trash2 size={16} /></button>
       </div></div>
       <Field label={t('subscriptionLinkSource')}>
-        <select data-testid={`subscription-link-${account.id}`} value={account.linked_source_ids[0] ?? ''} onChange={event => link.mutate({ sourceId: event.target.value, accountId: event.target.value ? account.id : null })} disabled={link.isPending || !sources.data?.length}>
+        <select data-testid={`subscription-link-${account.id}`} value={account.linked_source_ids[0] ?? ''} onChange={event => {
+          const next = event.target.value;
+          const previous = account.linked_source_ids[0];
+          if (next === previous) return;
+          // Unlinking targets the source that is CURRENTLY linked; linking a
+          // different source replaces that source's own mapping (backend side).
+          if (!next && previous) link.mutate({ sourceId: previous, accountId: null });
+          else link.mutate({ sourceId: next, accountId: account.id });
+        }} disabled={link.isPending || !sources.data?.length}>
           <option value="">{t('subscriptionLinkNone')}</option>
           {(sources.data ?? []).filter(source => !source.is_demo).map(source => <option key={source.id} value={source.id}>{source.name}</option>)}
         </select>
       </Field>
+      {link.error && <ErrorNotice error={link.error} />}
       <p className="hint">{t('subscriptionLinkHint')}</p>
       {refresh.error && <ErrorNotice error={refresh.error} />}
       {remove.error && <ErrorNotice error={remove.error} />}
