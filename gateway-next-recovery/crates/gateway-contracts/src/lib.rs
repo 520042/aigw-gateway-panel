@@ -1,0 +1,75 @@
+use gateway_domain::{AccessKey, AuthKind};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SourceInput {
+    pub name: String,
+    pub base_url: String,
+    pub auth_kind: AuthKind,
+    /// Adapter plugin for this source. Omitted means the built-in
+    /// `openai-compatible` plugin, so existing clients keep working unchanged.
+    #[serde(default)]
+    pub plugin_id: Option<String>,
+    #[serde(default = "yes")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub allow_private: bool,
+    #[serde(default)]
+    pub models: Vec<String>,
+    // None/empty = retain existing secret; clear_secret explicitly removes it.
+    pub secret: Option<String>,
+    #[serde(default)]
+    pub clear_secret: bool,
+    #[serde(default)]
+    pub verification: Option<gateway_domain::VerificationSettings>,
+}
+fn yes() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ErrorDetail {
+    pub code: String,
+    pub message: String,
+    pub request_id: String,
+    pub retryable: bool,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ErrorBody {
+    pub error: ErrorDetail,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Health {
+    pub version: String,
+    pub mode: String,
+    pub database: String,
+    pub encryption: String,
+    pub sources: usize,
+    pub enabled_sources: usize,
+    pub requests: usize,
+    pub plugins: usize,
+    pub skipped_plugins: usize,
+    pub admin_auth_required: bool,
+    pub data_auth_required: bool,
+    pub limitations: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct KeyInput {
+    pub label: String,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct KeyEnabledInput {
+    pub enabled: bool,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct KeyCreated {
+    pub key: AccessKey,
+    pub token: String,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TestInput {
+    pub model: String,
+}

@@ -1,0 +1,130 @@
+mod attribution;
+mod auth;
+mod chat;
+pub mod error;
+mod keys;
+pub mod metrics;
+mod sources;
+pub mod verification;
+
+use axum::{
+    extract::State,
+    middleware,
+    routing::{get, post},
+    Json, Router,
+};
+use gateway_contracts::Health;
+use gateway_credentials::Vault;
+use gateway_plugin_registry::PluginCatalog;
+use gateway_relay::OpenAiRelay;
+use gateway_storage::Store;
+use std::sync::Arc;
+
+pub use error::ApiError;
+
+#[derive(Clone)]
+pub struct GatewayContext {
+    pub store: Arc<Store>,
+    pub vault: Arc<Vault>,
+    pub relay: OpenAiRelay,
+    /// Validated plugin descriptors, keyed by id. The core routes by
+    /// `plugin_id` but never executes plugin code: every entry is metadata.
+    pub plugins: Arc<PluginCatalog>,
+    pub admin_token: Option<Arc<String>>,
+    pub allowed_hosts: Arc<Vec<String>>,
+    /// Process counters for the metrics endpoint.
+    pub metrics: Arc<metrics::Metrics>,
+}
+
+pub fn router(state: GatewayContext) -> Router {
+    Router::new()
+        .route("/api/v1/health", get(health))
+        .route("/api/v1/plugins", get(plugins))
+        .route("/api/v1/sources", get(sources::list).post(sources::create))
+        .route(
+            "/api/v1/sources/:id",
+            axum::routing::put(sources::update).delete(sources::delete),
+        )
+        .route("/api/v1/sources/:id/sync", post(sources::sync_models))
+        .route("/api/v1/sources/:id/probe", post(sources::probe_endpoint))
+        .route("/api/v1/sources/:id/test", post(sources::test))
+        .route(
+            "/api/v1/sources/:id/verification",
+            get(verification::state).post(verification::enqueue),
+        )
+        .route(
+            "/api/v1/sources/:id/verification/stop",
+            post(verification::stop),
+        )
+        .route("/api/v1/keys", get(keys::list).post(keys::create))
+        .route(
+            "/api/v1/keys/:id",
+            axum::routing::patch(keys::enable).delete(keys::delete),
+        )
+        .route("/api/v1/keys/:id/rotate", post(keys::rotate))
+        .route("/api/v1/requests", get(requests))
+        .route("/api/v1/metrics", get(metrics_endpoint))
+        .route("/api/v1/chat/completions", post(chat::chat))
+        .route("/v1/chat/completions", post(chat::chat))
+        .route("/v1/models", get(sources::models))
+        // Authenticate every route, then record which client key is responsible.
+        // Attribution never rejects: authorization is decided by `auth::guard`.
+        .route_layer(middleware::from_fn_with_state(state.clone(), auth::guard))
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            attribution::attribute,
+        ))
+        .layer(axum::extract::DefaultBodyLimit::max(1024 * 1024))
+        .with_state(state)
+}
+
+async fn health(State(state): State<GatewayContext>) -> Result<Json<Health>, ApiError> {
+    let sources = state.store.sources().map_err(ApiError::storage)?;
+    let requests = state.store.requests().map_err(ApiError::storage)?;
+    Ok(Json(Health {
+        version: env!("CARGO_PKG_VERSION").into(),
+        mode: "single_node".into(),
+        database: "sqlite_wal".into(),
+        encryption: state.vault.backend().into(),
+        sources: sources.len(),
+        enabled_sources: sources.iter().filter(|s| s.enabled).count(),
+        requests: requests.len(),
+        plugins: state.plugins.len(),
+        skipped_plugins: state.plugins.skipped().len(),
+        admin_auth_required: state.admin_token.is_some(),
+        data_auth_required: true,
+        limitations: vec![
+            "text_chat_only".into(),
+            "subscriptions_not_implemented".into(),
+            "request_history_latest_200".into(),
+            // Plugin support is descriptor-only; claiming otherwise would imply
+            // third-party adapters already run inside this process.
+            "plugins_descriptor_only".into(),
+        ],
+    }))
+}
+
+/// Registered plugin descriptors plus what was skipped. Never includes
+/// credentials, manifest text, or absolute host paths.
+async fn plugins(
+    State(state): State<GatewayContext>,
+) -> Result<Json<gateway_plugin_registry::PluginList>, ApiError> {
+    Ok(Json(gateway_plugin_registry::PluginList {
+        plugins: state.plugins.summaries(),
+        skipped: state.plugins.skipped_summaries(),
+    }))
+}
+
+async fn requests(
+    State(state): State<GatewayContext>,
+) -> Result<Json<Vec<gateway_domain::RequestRecord>>, ApiError> {
+    Ok(Json(state.store.requests().map_err(ApiError::storage)?))
+}
+
+/// Prometheus text exposition. Admin-only: source and key counts are business
+/// data, so this endpoint is not exposed unauthenticated like `/healthz`.
+async fn metrics_endpoint(State(state): State<GatewayContext>) -> Result<String, ApiError> {
+    let sources = state.store.sources().map_err(ApiError::storage)?;
+    let enabled = sources.iter().filter(|source| source.enabled).count();
+    Ok(metrics::render(&state.metrics, sources.len(), enabled))
+}

@@ -1,0 +1,1196 @@
+//! Versioned, transport-only contract for gateway plugins.
+//!
+//! This crate deliberately contains no adapter runtime, networking, or storage code.
+
+use serde::{de, Deserialize, Deserializer, Serialize, Serializer};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt,
+};
+use thiserror::Error;
+
+/// Version of the plugin contract understood by this gateway.
+pub const API_VERSION: u32 = 1;
+
+const MAX_ID_LEN: usize = 64;
+const MAX_TEXT_LEN: usize = 4096;
+
+/// A stable plugin identifier (for example, `openai-compatible`).
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct PluginId(String);
+
+impl PluginId {
+    pub fn new(value: impl Into<String>) -> Result<Self, PluginError> {
+        let value = value.into();
+        validate_identifier("plugin id", &value, MAX_ID_LEN)?;
+        Ok(Self(value))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for PluginId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl AsRef<str> for PluginId {
+    fn as_ref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl TryFrom<String> for PluginId {
+    type Error = PluginError;
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        Self::new(value)
+    }
+}
+
+impl TryFrom<&str> for PluginId {
+    type Error = PluginError;
+    fn try_from(value: &str) -> Result<Self, Self::Error> {
+        Self::new(value)
+    }
+}
+
+impl Serialize for PluginId {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        serializer.serialize_str(&self.0)
+    }
+}
+
+impl<'de> Deserialize<'de> for PluginId {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let value = String::deserialize(deserializer)?;
+        Self::new(value).map_err(de::Error::custom)
+    }
+}
+
+/// Human-readable text with an optional BCP-47 locale map.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LocalizedText {
+    pub default: String,
+    #[serde(default)]
+    pub translations: BTreeMap<String, String>,
+}
+
+impl LocalizedText {
+    pub fn new(default: impl Into<String>) -> Self {
+        Self {
+            default: default.into(),
+            translations: BTreeMap::new(),
+        }
+    }
+
+    fn validate(&self, field: &'static str) -> Result<(), PluginError> {
+        validate_text(field, &self.default)?;
+        for (locale, text) in &self.translations {
+            if locale.trim().is_empty() || locale.len() > 32 {
+                return Err(PluginError::InvalidField {
+                    field: field.into(),
+                    reason: "invalid locale".into(),
+                });
+            }
+            validate_text(field, text)?;
+        }
+        Ok(())
+    }
+}
+
+/// Transport-level capabilities advertised by a plugin.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PluginCapabilities {
+    #[serde(default)]
+    pub chat: bool,
+    #[serde(default)]
+    pub embeddings: bool,
+    #[serde(default)]
+    pub streaming: bool,
+    #[serde(default)]
+    pub tool_calling: bool,
+    #[serde(default)]
+    pub vision: bool,
+    #[serde(default)]
+    pub reranking: bool,
+    /// Must remain false: plugin diagnostics are not allowed to contain secrets.
+    #[serde(default)]
+    pub logs_sensitive_data: bool,
+}
+
+impl PluginCapabilities {
+    fn validate(&self) -> Result<(), PluginError> {
+        if self.streaming && !self.chat {
+            return Err(PluginError::CapabilityConflict(
+                "streaming requires chat".into(),
+            ));
+        }
+        if self.tool_calling && !self.chat {
+            return Err(PluginError::CapabilityConflict(
+                "tool_calling requires chat".into(),
+            ));
+        }
+        if self.vision && !self.chat {
+            return Err(PluginError::CapabilityConflict(
+                "vision requires chat".into(),
+            ));
+        }
+        if self.logs_sensitive_data {
+            return Err(PluginError::SensitiveLoggingForbidden);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum AdapterKind {
+    /// `rename_all` alone would derive `open_ai_compatible`; a hand-written
+    /// manifest should type the name it actually says out loud.
+    #[serde(rename = "openai_compatible")]
+    OpenAiCompatible,
+    Trusted,
+    /// Reserved for a future out-of-process adapter.
+    Sidecar,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum FieldKind {
+    Text,
+    Url,
+    Secret,
+    Number,
+    Boolean,
+    Select { options: Vec<String> },
+}
+
+/// The bounded host setting represented by a manifest field.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FieldBinding {
+    BaseUrl,
+    Secret,
+    AllowPrivate,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FieldSchema {
+    pub id: String,
+    #[serde(default)]
+    pub binding: Option<FieldBinding>,
+    pub label: LocalizedText,
+    pub kind: FieldKind,
+    #[serde(default)]
+    pub required: bool,
+    /// Whether the value is secret and must never be logged or returned in a sanitized config.
+    #[serde(default)]
+    pub sensitive: bool,
+    #[serde(default)]
+    pub description: Option<LocalizedText>,
+}
+
+impl FieldSchema {
+    pub fn effective_binding(&self) -> Option<FieldBinding> {
+        self.binding.or(match self.id.as_str() {
+            "base_url" => Some(FieldBinding::BaseUrl),
+            "api_key" => Some(FieldBinding::Secret),
+            "allow_private" => Some(FieldBinding::AllowPrivate),
+            _ => None,
+        })
+    }
+
+    fn validate(&self, location: &str) -> Result<(), PluginError> {
+        validate_identifier("field id", &self.id, MAX_ID_LEN).map_err(|_| {
+            PluginError::InvalidField {
+                field: location.into(),
+                reason: "invalid field id".into(),
+            }
+        })?;
+        self.label.validate("field label")?;
+        if let Some(description) = &self.description {
+            description.validate("field description")?;
+        }
+        if let FieldKind::Select { options } = &self.kind {
+            if options.is_empty() || options.iter().any(|option| option.trim().is_empty()) {
+                return Err(PluginError::InvalidField {
+                    field: self.id.clone(),
+                    reason: "select options must not be empty".into(),
+                });
+            }
+        }
+        if (looks_sensitive(&self.id) || self.kind == FieldKind::Secret) && !self.sensitive {
+            return Err(PluginError::SensitiveFieldNotMarked {
+                field: self.id.clone(),
+            });
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AuthSchema {
+    #[serde(default)]
+    pub fields: Vec<FieldSchema>,
+}
+
+impl AuthSchema {
+    fn validate(&self) -> Result<(), PluginError> {
+        validate_fields(&self.fields, "auth")
+    }
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SourceSchema {
+    #[serde(default)]
+    pub fields: Vec<FieldSchema>,
+}
+
+impl SourceSchema {
+    fn validate(&self) -> Result<(), PluginError> {
+        validate_fields(&self.fields, "source")
+    }
+}
+
+/// Where a plugin's credential travels on the wire.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AuthPlacement {
+    /// `Authorization: Bearer <secret>`.
+    #[default]
+    Bearer,
+    /// A vendor header, named by `auth_header`.
+    Header,
+    /// No credential is sent at all.
+    None,
+}
+
+/// Paths and credential placement an adapter uses against its upstream.
+///
+/// A profile may change **how** a request is addressed and authenticated; it may
+/// never change **where** it goes. The relay still derives scheme, host and port
+/// from the source's own `base_url`, so a manifest cannot redirect a stored
+/// credential to a host the user did not configure.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProtocolProfile {
+    /// Path appended to the source base URL for a chat completion.
+    pub chat_path: String,
+    /// Path appended to the source base URL for the model list.
+    pub models_path: String,
+    #[serde(default)]
+    pub auth_placement: AuthPlacement,
+    /// Header name used when `auth_placement = "header"`.
+    #[serde(default)]
+    pub auth_header: Option<String>,
+    /// Header name carrying a vendor-specific API version, if any.
+    #[serde(default)]
+    pub api_version_header: Option<String>,
+    /// Static value for `api_version_header`.
+    #[serde(default)]
+    pub api_version: Option<String>,
+    /// Rename or relocate request body fields. Response validation is unchanged:
+    /// this is request preparation only, never response decoding.
+    #[serde(default)]
+    pub request_fields: RequestFieldMap,
+}
+
+/// How canonical request fields are named in the upstream body.
+///
+/// Deliberately a fixed set of known slots rather than a general transformation
+/// language: a manifest can rename and relocate fields the gateway already
+/// understands, and nothing else. `None` keeps the canonical OpenAI names, so a
+/// manifest that omits the section behaves exactly as before.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RequestFieldMap {
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub messages: Option<String>,
+    #[serde(default)]
+    pub stream: Option<String>,
+    #[serde(default)]
+    pub max_tokens: Option<String>,
+    #[serde(default)]
+    pub temperature: Option<String>,
+    #[serde(default)]
+    pub tools: Option<String>,
+    #[serde(default)]
+    pub tool_choice: Option<String>,
+    /// Fields copied verbatim into the upstream body on every request.
+    #[serde(default)]
+    pub fixed: BTreeMap<String, String>,
+}
+
+impl Default for ProtocolProfile {
+    fn default() -> Self {
+        Self {
+            chat_path: "chat/completions".into(),
+            models_path: "models".into(),
+            auth_placement: AuthPlacement::Bearer,
+            auth_header: None,
+            api_version_header: None,
+            api_version: None,
+            request_fields: RequestFieldMap::default(),
+        }
+    }
+}
+
+impl ProtocolProfile {
+    fn validate(&self) -> Result<(), PluginError> {
+        validate_relative_path("protocol_profile.chat_path", &self.chat_path)?;
+        validate_relative_path("protocol_profile.models_path", &self.models_path)?;
+        if self.auth_placement == AuthPlacement::Header && self.auth_header.is_none() {
+            return Err(PluginError::InvalidField {
+                field: "protocol_profile.auth_header".into(),
+                reason: "required when auth_placement is header".into(),
+            });
+        }
+        if self.auth_placement != AuthPlacement::Header && self.auth_header.is_some() {
+            return Err(PluginError::InvalidField {
+                field: "protocol_profile.auth_header".into(),
+                reason: "only meaningful when auth_placement is header".into(),
+            });
+        }
+        if let Some(header) = &self.auth_header {
+            validate_header_name("protocol_profile.auth_header", header)?;
+        }
+        // A version header is a pair: a name without a value silently sends nothing.
+        match (&self.api_version_header, &self.api_version) {
+            (None, None) => {}
+            (Some(name), Some(value)) => {
+                validate_header_name("protocol_profile.api_version_header", name)?;
+                validate_header_value("protocol_profile.api_version", value)?;
+            }
+            _ => {
+                return Err(PluginError::InvalidField {
+                    field: "protocol_profile.api_version".into(),
+                    reason: "api_version_header and api_version must be set together".into(),
+                })
+            }
+        }
+        if let (Some(auth), Some(version)) = (&self.auth_header, &self.api_version_header) {
+            if auth.eq_ignore_ascii_case(version) {
+                return Err(PluginError::InvalidField {
+                    field: "protocol_profile.api_version_header".into(),
+                    reason: "must not collide with the credential header".into(),
+                });
+            }
+        }
+        self.request_fields.validate()?;
+        Ok(())
+    }
+}
+
+impl RequestFieldMap {
+    /// Names must be plain JSON keys: no dots, brackets or control characters, so
+    /// a manifest cannot describe a nested path or reach into another field.
+    fn validate(&self) -> Result<(), PluginError> {
+        let slots = [
+            ("model", &self.model),
+            ("messages", &self.messages),
+            ("stream", &self.stream),
+            ("max_tokens", &self.max_tokens),
+            ("temperature", &self.temperature),
+            ("tools", &self.tools),
+            ("tool_choice", &self.tool_choice),
+        ];
+        let mut seen = BTreeSet::new();
+        for (slot, name) in slots {
+            let Some(name) = name else { continue };
+            validate_json_key(&format!("protocol_profile.request_fields.{slot}"), name)?;
+            if !seen.insert(name.as_str()) {
+                return Err(PluginError::InvalidField {
+                    field: format!("protocol_profile.request_fields.{slot}"),
+                    reason: "two request fields cannot share one upstream name".into(),
+                });
+            }
+        }
+        for (name, value) in &self.fixed {
+            validate_json_key("protocol_profile.request_fields.fixed", name)?;
+            if seen.contains(name.as_str()) {
+                return Err(PluginError::InvalidField {
+                    field: format!("protocol_profile.request_fields.fixed.{name}"),
+                    reason: "fixed value would overwrite a mapped field".into(),
+                });
+            }
+            if value.len() > MAX_TEXT_LEN {
+                return Err(PluginError::InvalidField {
+                    field: format!("protocol_profile.request_fields.fixed.{name}"),
+                    reason: "value is too long".into(),
+                });
+            }
+        }
+        Ok(())
+    }
+}
+
+fn validate_json_key(field: &str, value: &str) -> Result<(), PluginError> {
+    let reject = |reason: &str| PluginError::InvalidField {
+        field: field.into(),
+        reason: reason.into(),
+    };
+    if value.is_empty() || value.len() > MAX_ID_LEN {
+        return Err(reject("must be a non-empty key"));
+    }
+    if value
+        .chars()
+        .any(|c| c.is_control() || matches!(c, '.' | '[' | ']' | '"' | '\\'))
+    {
+        return Err(reject("must be a plain JSON key, not a path"));
+    }
+    Ok(())
+}
+
+/// Controls which model names a plugin may expose.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModelPolicy {
+    #[serde(default)]
+    pub allow_custom: bool,
+    #[serde(default)]
+    pub models: Vec<String>,
+    #[serde(default)]
+    pub default_model: Option<String>,
+}
+
+impl ModelPolicy {
+    pub fn allows(&self, model: &str) -> bool {
+        self.allow_custom || self.models.iter().any(|allowed| allowed == model)
+    }
+
+    fn validate(&self) -> Result<(), PluginError> {
+        let mut seen = BTreeSet::new();
+        for model in &self.models {
+            if model.trim().is_empty() || model.len() > MAX_ID_LEN || !seen.insert(model) {
+                return Err(PluginError::InvalidField {
+                    field: "model_policy.models".into(),
+                    reason: "model names must be non-empty and unique".into(),
+                });
+            }
+        }
+        if let Some(default) = &self.default_model {
+            if default.trim().is_empty()
+                || (!self.allow_custom && !self.models.iter().any(|m| m == default))
+            {
+                return Err(PluginError::InvalidField {
+                    field: "model_policy.default_model".into(),
+                    reason: "default model is not allowed".into(),
+                });
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A descriptor is safe to exchange with a host before loading an adapter.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PluginDescriptor {
+    pub id: PluginId,
+    pub version: String,
+    pub api_version: u32,
+    pub name: LocalizedText,
+    #[serde(default)]
+    pub description: Option<LocalizedText>,
+    pub adapter_kind: AdapterKind,
+    pub capabilities: PluginCapabilities,
+    #[serde(default)]
+    pub auth_schema: AuthSchema,
+    #[serde(default)]
+    pub source_schema: SourceSchema,
+    #[serde(default)]
+    pub model_policy: ModelPolicy,
+    /// Paths and credential placement used against the upstream.
+    #[serde(default)]
+    pub protocol_profile: ProtocolProfile,
+    /// Names of diagnostic fields emitted by an adapter; secret-looking names are rejected.
+    #[serde(default)]
+    pub log_fields: Vec<String>,
+}
+
+impl PluginDescriptor {
+    /// Empty legacy schemas use the standard host fields. Nonempty schemas are
+    /// never supplemented: every declared field must have a supported binding.
+    pub fn effective_schemas(&self) -> (AuthSchema, SourceSchema) {
+        let field = |id: &str, label: &str, kind, required, sensitive, binding| FieldSchema {
+            id: id.into(),
+            binding: Some(binding),
+            label: LocalizedText::new(label),
+            kind,
+            required,
+            sensitive,
+            description: None,
+        };
+        let mut auth = self.auth_schema.clone();
+        let mut source = self.source_schema.clone();
+        if auth.fields.is_empty() {
+            auth.fields.push(field(
+                "api_key",
+                "API key",
+                FieldKind::Secret,
+                false,
+                true,
+                FieldBinding::Secret,
+            ));
+        }
+        if source.fields.is_empty() {
+            source.fields = vec![
+                field(
+                    "base_url",
+                    "Base URL",
+                    FieldKind::Url,
+                    true,
+                    false,
+                    FieldBinding::BaseUrl,
+                ),
+                field(
+                    "allow_private",
+                    "Allow private network",
+                    FieldKind::Boolean,
+                    false,
+                    false,
+                    FieldBinding::AllowPrivate,
+                ),
+            ];
+        }
+        for field in auth.fields.iter_mut().chain(&mut source.fields) {
+            field.binding = field.effective_binding();
+        }
+        (auth, source)
+    }
+
+    /// Stable reason this host cannot execute a valid descriptor. Discovery and
+    /// transport support are separate: metadata alone must not enable execution.
+    pub fn unavailable_reason(&self) -> Option<&'static str> {
+        if self.adapter_kind != AdapterKind::OpenAiCompatible || !self.capabilities.chat {
+            return Some("PLUGIN_RUNTIME_UNSUPPORTED");
+        }
+        let (auth, source) = self.effective_schemas();
+        let mut bindings = BTreeSet::new();
+        let mut ids = BTreeSet::new();
+        for field in auth.fields.iter().chain(&source.fields) {
+            let Some(binding) = field.binding else {
+                return Some("PLUGIN_SCHEMA_UNSUPPORTED");
+            };
+            let supported = match binding {
+                FieldBinding::BaseUrl => field.kind == FieldKind::Url && !field.sensitive,
+                FieldBinding::Secret => {
+                    field.kind == FieldKind::Secret
+                        && field.sensitive
+                        && !(field.required
+                            && self.protocol_profile.auth_placement == AuthPlacement::None)
+                }
+                FieldBinding::AllowPrivate => field.kind == FieldKind::Boolean && !field.sensitive,
+            };
+            if !supported || !bindings.insert(binding) || !ids.insert(&field.id) {
+                return Some("PLUGIN_SCHEMA_UNSUPPORTED");
+            }
+        }
+        if !bindings.contains(&FieldBinding::BaseUrl)
+            || (self.protocol_profile.auth_placement != AuthPlacement::None
+                && !bindings.contains(&FieldBinding::Secret))
+        {
+            return Some("PLUGIN_SCHEMA_UNSUPPORTED");
+        }
+        None
+    }
+
+    pub fn validate(&self) -> Result<(), PluginError> {
+        if self.api_version != API_VERSION {
+            return Err(PluginError::UnsupportedApiVersion {
+                found: self.api_version,
+                expected: API_VERSION,
+            });
+        }
+        validate_identifier("plugin id", self.id.as_str(), MAX_ID_LEN)?;
+        validate_version(&self.version)?;
+        self.name.validate("name")?;
+        if let Some(description) = &self.description {
+            description.validate("description")?;
+        }
+        self.capabilities.validate()?;
+        self.auth_schema.validate()?;
+        self.source_schema.validate()?;
+        let mut ids = BTreeSet::new();
+        for field in self
+            .auth_schema
+            .fields
+            .iter()
+            .chain(&self.source_schema.fields)
+        {
+            if !ids.insert(&field.id) {
+                return Err(PluginError::DuplicateFieldId {
+                    scope: "auth/source".into(),
+                    field: field.id.clone(),
+                });
+            }
+        }
+        self.model_policy.validate()?;
+        self.protocol_profile.validate()?;
+        for field in &self.log_fields {
+            if looks_sensitive(field) {
+                return Err(PluginError::SensitiveLogField {
+                    field: field.clone(),
+                });
+            }
+            validate_identifier("log field", field, MAX_ID_LEN)?;
+        }
+        Ok(())
+    }
+}
+
+/// Non-secret source settings. Secrets are intentionally not representable here.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SourceConfig {
+    pub plugin_id: PluginId,
+    pub base_url: String,
+    #[serde(default)]
+    pub model: Option<String>,
+}
+
+impl SourceConfig {
+    pub fn sanitized(plugin_id: PluginId, base_url: impl Into<String>) -> Self {
+        Self {
+            plugin_id,
+            base_url: base_url.into(),
+            model: None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum PluginHealthStatus {
+    Healthy,
+    Degraded,
+    Unhealthy,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PluginHealth {
+    pub status: PluginHealthStatus,
+    #[serde(default)]
+    pub message: Option<LocalizedText>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SkippedPlugin {
+    pub plugin_id: PluginId,
+    pub reason: String,
+}
+
+#[derive(Debug, Error, Clone, Eq, PartialEq)]
+pub enum PluginError {
+    #[error("invalid {field}: {reason}")]
+    InvalidField { field: String, reason: String },
+    #[error("unsupported plugin API version {found}; expected {expected}")]
+    UnsupportedApiVersion { found: u32, expected: u32 },
+    #[error("plugin capability conflict: {0}")]
+    CapabilityConflict(String),
+    #[error("duplicate {scope} field id `{field}`")]
+    DuplicateFieldId { scope: String, field: String },
+    #[error("sensitive logging is forbidden")]
+    SensitiveLoggingForbidden,
+    #[error("sensitive field `{field}` must be marked sensitive")]
+    SensitiveFieldNotMarked { field: String },
+    #[error("sensitive log field `{field}` is forbidden")]
+    SensitiveLogField { field: String },
+}
+
+fn validate_fields(fields: &[FieldSchema], scope: &str) -> Result<(), PluginError> {
+    let mut ids = BTreeSet::new();
+    for field in fields {
+        field.validate(scope)?;
+        if !ids.insert(field.id.as_str()) {
+            return Err(PluginError::DuplicateFieldId {
+                scope: scope.into(),
+                field: field.id.clone(),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// A profile path is appended to the source base URL. It must stay relative:
+/// an absolute URL, a scheme, a query or a fragment would let a manifest pick a
+/// different destination than the user configured.
+fn validate_relative_path(field: &str, value: &str) -> Result<(), PluginError> {
+    let reject = |reason: &str| PluginError::InvalidField {
+        field: field.into(),
+        reason: reason.into(),
+    };
+    if value.is_empty() || value.len() > 256 {
+        return Err(reject("must be a non-empty relative path"));
+    }
+    if value.trim() != value
+        || value.chars().any(|c| c.is_whitespace() || c.is_control())
+        || value.contains('\\')
+    {
+        return Err(reject("must not contain whitespace or control characters"));
+    }
+    if value.starts_with('/') || value.starts_with("//") {
+        return Err(reject("must not start with a slash"));
+    }
+    if value.contains("://") || value.contains('?') || value.contains('#') {
+        return Err(reject("must not contain a scheme, query or fragment"));
+    }
+    if value
+        .split('/')
+        .any(|segment| segment == ".." || segment == ".")
+    {
+        return Err(reject("must not contain dot segments"));
+    }
+    Ok(())
+}
+
+fn validate_header_name(field: &str, value: &str) -> Result<(), PluginError> {
+    let reject = |reason: &str| PluginError::InvalidField {
+        field: field.into(),
+        reason: reason.into(),
+    };
+    if value.is_empty() || value.len() > 64 {
+        return Err(reject("must be a non-empty header name"));
+    }
+    // RFC 7230 token characters only; this also rules out header injection.
+    if !value
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    {
+        return Err(reject("must be a valid header name"));
+    }
+    if [
+        "host",
+        "content-type",
+        "content-length",
+        "connection",
+        "transfer-encoding",
+        "accept",
+        "te",
+        "trailer",
+        "upgrade",
+        "keep-alive",
+        "proxy-authorization",
+        "proxy-authenticate",
+        "expect",
+        "origin",
+        "referer",
+        "x-gateway-admin",
+        "authorization",
+    ]
+    .iter()
+    .any(|reserved| value.eq_ignore_ascii_case(reserved))
+    {
+        return Err(reject("header is reserved by the host"));
+    }
+    Ok(())
+}
+
+fn validate_header_value(field: &str, value: &str) -> Result<(), PluginError> {
+    if value.is_empty() || value.len() > 128 {
+        return Err(PluginError::InvalidField {
+            field: field.into(),
+            reason: "must be a non-empty value".into(),
+        });
+    }
+    // A CR/LF in a header value is header injection.
+    if value.chars().any(|c| c.is_control()) {
+        return Err(PluginError::InvalidField {
+            field: field.into(),
+            reason: "must not contain control characters".into(),
+        });
+    }
+    Ok(())
+}
+
+fn validate_identifier(kind: &str, value: &str, max: usize) -> Result<(), PluginError> {
+    let valid = !value.is_empty()
+        && value.len() <= max
+        && value.as_bytes()[0].is_ascii_lowercase()
+        && value.bytes().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'-' | b'_' | b'.')
+        })
+        && !matches!(value.as_bytes().last(), Some(b'-' | b'_' | b'.'))
+        && !value.contains("..")
+        && !value.contains("--")
+        && !value.contains("__");
+    if valid {
+        Ok(())
+    } else {
+        Err(PluginError::InvalidField {
+            field: kind.into(),
+            reason: "must be a lowercase identifier".into(),
+        })
+    }
+}
+
+fn validate_text(field: &str, value: &str) -> Result<(), PluginError> {
+    if value.trim().is_empty() || value.len() > MAX_TEXT_LEN {
+        Err(PluginError::InvalidField {
+            field: field.into(),
+            reason: "must be non-empty and reasonably sized".into(),
+        })
+    } else {
+        Ok(())
+    }
+}
+
+fn validate_version(version: &str) -> Result<(), PluginError> {
+    if version.is_empty()
+        || version.len() > 64
+        || version.chars().any(char::is_whitespace)
+        || !version.as_bytes()[0].is_ascii_digit()
+    {
+        return Err(PluginError::InvalidField {
+            field: "version".into(),
+            reason: "must be a non-empty semantic version".into(),
+        });
+    }
+    if version.bytes().any(|byte| {
+        !(byte.is_ascii_digit() || matches!(byte, b'.' | b'-' | b'+' | b'a'..=b'z' | b'A'..=b'Z'))
+    }) {
+        return Err(PluginError::InvalidField {
+            field: "version".into(),
+            reason: "contains invalid version characters".into(),
+        });
+    }
+    Ok(())
+}
+
+fn looks_sensitive(value: &str) -> bool {
+    let normalized = value.to_ascii_lowercase().replace(['-', '_', '.'], "");
+    [
+        "secret",
+        "password",
+        "passwd",
+        "token",
+        "apikey",
+        "privatekey",
+        "credential",
+        "authorization",
+        "authheader",
+    ]
+    .iter()
+    .any(|needle| normalized.contains(needle))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn descriptor() -> PluginDescriptor {
+        PluginDescriptor {
+            id: PluginId::new("demo-plugin").unwrap(),
+            version: "1.2.3".into(),
+            api_version: API_VERSION,
+            name: LocalizedText::new("Demo"),
+            description: None,
+            adapter_kind: AdapterKind::OpenAiCompatible,
+            capabilities: PluginCapabilities {
+                chat: true,
+                streaming: true,
+                ..Default::default()
+            },
+            auth_schema: AuthSchema::default(),
+            source_schema: SourceSchema::default(),
+            model_policy: ModelPolicy::default(),
+            protocol_profile: ProtocolProfile::default(),
+            log_fields: vec!["request_id".into()],
+        }
+    }
+
+    #[test]
+    fn valid_descriptor() {
+        descriptor().validate().unwrap();
+    }
+
+    #[test]
+    fn rejects_bad_api_and_id() {
+        let mut d = descriptor();
+        d.api_version = 99;
+        assert!(matches!(
+            d.validate(),
+            Err(PluginError::UnsupportedApiVersion { .. })
+        ));
+        assert!(PluginId::new("Bad ID").is_err());
+    }
+
+    #[test]
+    fn rejects_duplicate_field_ids() {
+        let field = || FieldSchema {
+            id: "endpoint".into(),
+            binding: None,
+            label: LocalizedText::new("Endpoint"),
+            kind: FieldKind::Url,
+            required: true,
+            sensitive: false,
+            description: None,
+        };
+        let mut d = descriptor();
+        d.source_schema.fields = vec![field(), field()];
+        assert!(matches!(
+            d.validate(),
+            Err(PluginError::DuplicateFieldId { .. })
+        ));
+    }
+
+    #[test]
+    fn json_round_trip_and_unknown_field_rejection() {
+        let json = serde_json::to_string(&descriptor()).unwrap();
+        let decoded: PluginDescriptor = serde_json::from_str(&json).unwrap();
+        assert_eq!(decoded, descriptor());
+        let bad = format!("{},\"unexpected\":true}}", json.trim_end_matches('}'));
+        assert!(serde_json::from_str::<PluginDescriptor>(&bad).is_err());
+    }
+
+    #[test]
+    fn sensitive_logs_are_rejected() {
+        let mut d = descriptor();
+        d.log_fields = vec!["api_key".into()];
+        assert!(matches!(
+            d.validate(),
+            Err(PluginError::SensitiveLogField { .. })
+        ));
+    }
+
+    #[test]
+    fn default_profile_matches_the_stock_openai_paths() {
+        let profile = ProtocolProfile::default();
+        assert_eq!(profile.chat_path, "chat/completions");
+        assert_eq!(profile.models_path, "models");
+        assert_eq!(profile.auth_placement, AuthPlacement::Bearer);
+        assert!(profile.auth_header.is_none());
+        // Omitting the table must behave exactly as before profiles existed.
+        assert_eq!(descriptor().validate(), Ok(()));
+    }
+
+    #[test]
+    fn profile_rejects_paths_that_could_change_the_destination() {
+        for bad in [
+            "/v1/chat/completions", // absolute path resets the base prefix
+            "//evil.example/v1",    // protocol-relative
+            "https://evil.example", // absolute URL
+            "chat/../admin",        // dot segment
+            "chat?x=1",             // query
+            "chat#frag",            // fragment
+            " chat",                // leading space
+            "chat\\completions",    // backslash
+            "",                     // empty
+        ] {
+            let mut d = descriptor();
+            d.protocol_profile.chat_path = bad.into();
+            assert!(
+                matches!(d.validate(), Err(PluginError::InvalidField { .. })),
+                "{bad:?} should be rejected"
+            );
+        }
+        let mut d = descriptor();
+        d.protocol_profile.models_path = "https://evil.example/models".into();
+        assert!(d.validate().is_err());
+    }
+
+    #[test]
+    fn profile_auth_placement_must_be_self_consistent() {
+        let mut header_without_name = descriptor();
+        header_without_name.protocol_profile.auth_placement = AuthPlacement::Header;
+        assert!(header_without_name.validate().is_err());
+
+        let mut name_without_placement = descriptor();
+        name_without_placement.protocol_profile.auth_header = Some("X-Api-Key".into());
+        assert!(name_without_placement.validate().is_err());
+
+        let mut valid = descriptor();
+        valid.protocol_profile.auth_placement = AuthPlacement::Header;
+        valid.protocol_profile.auth_header = Some("X-Api-Key".into());
+        assert_eq!(valid.validate(), Ok(()));
+    }
+
+    #[test]
+    fn profile_header_names_and_values_cannot_inject_headers() {
+        for bad in ["X-Api-Key\r\nX-Evil: 1", "X Api Key", "X-Api-Key:", ""] {
+            let mut d = descriptor();
+            d.protocol_profile.auth_placement = AuthPlacement::Header;
+            d.protocol_profile.auth_header = Some(bad.into());
+            assert!(
+                matches!(d.validate(), Err(PluginError::InvalidField { .. })),
+                "{bad:?} should be rejected"
+            );
+        }
+        let mut injected_value = descriptor();
+        injected_value.protocol_profile.api_version_header = Some("X-Api-Version".into());
+        injected_value.protocol_profile.api_version = Some("2024-01-01\r\nX-Evil: 1".into());
+        assert!(injected_value.validate().is_err());
+    }
+
+    #[test]
+    fn profile_version_header_requires_both_halves() {
+        let mut name_only = descriptor();
+        name_only.protocol_profile.api_version_header = Some("X-Api-Version".into());
+        assert!(name_only.validate().is_err());
+
+        let mut value_only = descriptor();
+        value_only.protocol_profile.api_version = Some("2024-01-01".into());
+        assert!(value_only.validate().is_err());
+
+        let mut both = descriptor();
+        both.protocol_profile.api_version_header = Some("X-Api-Version".into());
+        both.protocol_profile.api_version = Some("2024-01-01".into());
+        assert_eq!(both.validate(), Ok(()));
+    }
+
+    #[test]
+    fn host_bindings_are_legacy_compatible_and_fail_closed() {
+        let mut d = descriptor();
+        let (auth, source) = d.effective_schemas();
+        assert_eq!(auth.fields[0].binding, Some(FieldBinding::Secret));
+        assert_eq!(source.fields[0].binding, Some(FieldBinding::BaseUrl));
+        assert_eq!(source.fields[1].binding, Some(FieldBinding::AllowPrivate));
+        assert_eq!(d.unavailable_reason(), None);
+        d.source_schema = source;
+        d.source_schema.fields[0].binding = None;
+        assert_eq!(
+            d.effective_schemas().1.fields[0].binding,
+            Some(FieldBinding::BaseUrl)
+        );
+        d.source_schema.fields[0].id = "unknown".into();
+        assert_eq!(d.unavailable_reason(), Some("PLUGIN_SCHEMA_UNSUPPORTED"));
+        d.source_schema.fields[0].binding = Some(FieldBinding::BaseUrl);
+        assert_eq!(d.unavailable_reason(), None);
+        d.source_schema.fields[0].sensitive = true;
+        assert_eq!(d.unavailable_reason(), Some("PLUGIN_SCHEMA_UNSUPPORTED"));
+    }
+
+    #[test]
+    fn host_rejects_multiple_secrets_and_required_unsent_secret() {
+        let mut d = descriptor();
+        d.auth_schema = d.effective_schemas().0;
+        let mut second = d.auth_schema.fields[0].clone();
+        second.id = "second_secret".into();
+        d.auth_schema.fields.push(second);
+        assert_eq!(d.unavailable_reason(), Some("PLUGIN_SCHEMA_UNSUPPORTED"));
+        d.auth_schema.fields.pop();
+        d.auth_schema.fields[0].required = true;
+        d.protocol_profile.auth_placement = AuthPlacement::None;
+        assert_eq!(d.unavailable_reason(), Some("PLUGIN_SCHEMA_UNSUPPORTED"));
+        d.auth_schema.fields[0].required = false;
+        assert_eq!(d.unavailable_reason(), None);
+        d.auth_schema.fields[0].sensitive = false;
+        assert!(matches!(
+            d.validate(),
+            Err(PluginError::SensitiveFieldNotMarked { .. })
+        ));
+    }
+
+    #[test]
+    fn binding_defaults_and_unknown_binding_is_a_contract_error() {
+        let raw = r#"{"id":"base_url","label":{"default":"URL"},"kind":"url"}"#;
+        let field: FieldSchema = serde_json::from_str(raw).unwrap();
+        assert_eq!(field.binding, None);
+        assert_eq!(field.effective_binding(), Some(FieldBinding::BaseUrl));
+        let bad = raw.replace("\"kind\"", "\"binding\":\"future_setting\",\"kind\"");
+        assert!(serde_json::from_str::<FieldSchema>(&bad).is_err());
+    }
+
+    #[test]
+    fn duplicate_ids_across_schemas_are_rejected() {
+        let mut d = descriptor();
+        let (auth, _) = d.effective_schemas();
+        d.auth_schema = auth.clone();
+        d.source_schema.fields = auth.fields;
+        assert!(matches!(
+            d.validate(),
+            Err(PluginError::DuplicateFieldId { .. })
+        ));
+    }
+
+    #[test]
+    fn runtime_kind_chat_and_model_policy_are_explicit() {
+        let mut d = descriptor();
+        for kind in [AdapterKind::Trusted, AdapterKind::Sidecar] {
+            d.adapter_kind = kind;
+            assert_eq!(d.unavailable_reason(), Some("PLUGIN_RUNTIME_UNSUPPORTED"));
+        }
+        d.adapter_kind = AdapterKind::OpenAiCompatible;
+        d.capabilities.chat = false;
+        assert_eq!(d.unavailable_reason(), Some("PLUGIN_RUNTIME_UNSUPPORTED"));
+        assert!(!d.model_policy.allows("custom"));
+        d.model_policy.models.push("listed".into());
+        assert!(d.model_policy.allows("listed"));
+        d.model_policy.allow_custom = true;
+        assert!(d.model_policy.allows("custom"));
+    }
+
+    #[test]
+    fn profile_protects_host_headers_and_case_insensitive_collisions() {
+        for header in [
+            "Host",
+            "CONTENT-TYPE",
+            "Content-Length",
+            "Connection",
+            "Transfer-Encoding",
+            "Accept",
+            "TE",
+            "Trailer",
+            "Upgrade",
+            "Keep-Alive",
+            "Proxy-Authorization",
+            "Proxy-Authenticate",
+            "Expect",
+            "Origin",
+            "Referer",
+            "X-Gateway-Admin",
+            "Authorization",
+        ] {
+            let mut d = descriptor();
+            d.protocol_profile.auth_placement = AuthPlacement::Header;
+            d.protocol_profile.auth_header = Some(header.into());
+            assert!(d.validate().is_err(), "{header}");
+            d.protocol_profile.auth_placement = AuthPlacement::Bearer;
+            d.protocol_profile.auth_header = None;
+            d.protocol_profile.api_version_header = Some(header.into());
+            d.protocol_profile.api_version = Some("1".into());
+            assert!(d.validate().is_err(), "{header}");
+        }
+        let mut d = descriptor();
+        d.protocol_profile.auth_placement = AuthPlacement::Header;
+        d.protocol_profile.auth_header = Some("X-Api-Key".into());
+        d.protocol_profile.api_version_header = Some("x-api-key".into());
+        d.protocol_profile.api_version = Some("1".into());
+        assert!(d.validate().is_err());
+    }
+
+    #[test]
+    fn profile_survives_json_and_toml_round_trip() {
+        let mut d = descriptor();
+        d.protocol_profile.chat_path = "v1/messages".into();
+        d.protocol_profile.models_path = "v1/models".into();
+        d.protocol_profile.auth_placement = AuthPlacement::Header;
+        d.protocol_profile.auth_header = Some("X-Api-Key".into());
+        d.protocol_profile.api_version_header = Some("anthropic-version".into());
+        d.protocol_profile.api_version = Some("2023-06-01".into());
+        d.validate().unwrap();
+
+        let json = serde_json::to_string(&d).unwrap();
+        assert_eq!(serde_json::from_str::<PluginDescriptor>(&json).unwrap(), d);
+        let toml_text = toml::to_string(&d).unwrap();
+        assert_eq!(toml::from_str::<PluginDescriptor>(&toml_text).unwrap(), d);
+    }
+}

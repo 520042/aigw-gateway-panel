@@ -1,0 +1,1203 @@
+//! OpenAI text-chat transport for administrator-configured sources.
+//!
+//! Incoming HTTP headers/targets are deliberately not part of this API. `secret`
+//! must come from credential storage, never from a caller's Authorization header.
+//! Successful chat bodies stay streaming: the caller must bound JSON collection,
+//! inspect JSON/chunks with [`inspect_chat_json`], and require an actual `[DONE]`
+//! for SSE completion. Function tools are transported, never executed; vision and
+//! Responses are unsupported.
+
+mod security;
+mod sse;
+
+pub use sse::{SseDecoder, MAX_SSE_FRAME_BYTES};
+
+use gateway_contracts::SourceInput;
+use gateway_domain::{AuthKind, CanonicalRequest, Source, Usage};
+use reqwest::{header, Client, RequestBuilder, Response};
+use serde_json::Value;
+use std::{fmt, time::Duration};
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const READ_TIMEOUT: Duration = Duration::from_secs(30);
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(300);
+const MODELS_TIMEOUT: Duration = Duration::from_secs(20);
+const ERROR_BODY_TIMEOUT: Duration = Duration::from_secs(2);
+const MAX_MODELS_BYTES: usize = 1024 * 1024;
+const MAX_ERROR_BYTES: usize = 64 * 1024;
+pub const MAX_REQUEST_BYTES: usize = 2 * 1024 * 1024;
+pub const MAX_TOOL_DEFINITIONS: usize = 128;
+pub const MAX_TOOL_CALLS: usize = 128;
+pub const MAX_TOOL_SCHEMA_BYTES: usize = 64 * 1024;
+pub const MAX_TOOL_ARGUMENT_BYTES: usize = 64 * 1024;
+const MAX_MODELS: usize = 4096;
+
+/// A stable, safe error description. No upstream body, URL or credential is kept.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RelayError {
+    pub code: String,
+    pub status: u16,
+    pub retryable: bool,
+}
+
+/// How to address and authenticate one upstream.
+///
+/// This is the transport view of a plugin's protocol profile. It intentionally
+/// mirrors only the parts the relay acts on, so the transport crate does not
+/// depend on the plugin crates.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TransportProfile {
+    pub chat_path: String,
+    pub models_path: String,
+    pub auth: AuthPlacement,
+    pub api_version_header: Option<String>,
+    pub api_version: Option<String>,
+    /// Renames/relocations applied to the outbound request body only.
+    pub request_fields: RequestFieldMap,
+}
+
+/// Upstream names for canonical request fields, plus constant additions.
+///
+/// Response decoding is deliberately unchanged: a manifest may describe how a
+/// request is shaped, never how a response is trusted.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RequestFieldMap {
+    pub model: Option<String>,
+    pub messages: Option<String>,
+    pub stream: Option<String>,
+    pub max_tokens: Option<String>,
+    pub temperature: Option<String>,
+    pub tools: Option<String>,
+    pub tool_choice: Option<String>,
+    pub fixed: std::collections::BTreeMap<String, String>,
+}
+
+/// Where the credential goes on the wire.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AuthPlacement {
+    Bearer,
+    Header(String),
+    None,
+}
+
+impl Default for TransportProfile {
+    fn default() -> Self {
+        Self {
+            chat_path: "chat/completions".into(),
+            models_path: "models".into(),
+            auth: AuthPlacement::Bearer,
+            api_version_header: None,
+            api_version: None,
+            request_fields: RequestFieldMap::default(),
+        }
+    }
+}
+
+impl RelayError {
+    fn new(code: &'static str, status: u16, retryable: bool) -> Self {
+        Self {
+            code: code.into(),
+            status,
+            retryable,
+        }
+    }
+
+    fn invalid_response() -> Self {
+        Self::new("upstream_invalid_response", 502, false)
+    }
+
+    fn invalid_request() -> Self {
+        Self::new("invalid_plugin_profile", 500, false)
+    }
+
+    fn from_transport(error: reqwest::Error) -> Self {
+        // Preserve our DNS policy failures without exposing reqwest's URL-bearing
+        // Display string. All other errors are reduced to fixed public codes.
+        let mut source = std::error::Error::source(&error);
+        while let Some(cause) = source {
+            if let Some(relay) = cause.downcast_ref::<Self>() {
+                return relay.clone();
+            }
+            source = cause.source();
+        }
+        if error.is_timeout() {
+            Self::new("upstream_timeout", 504, true)
+        } else if error.is_connect() {
+            Self::new("upstream_connection_failed", 502, true)
+        } else {
+            Self::new("upstream_transport_error", 502, true)
+        }
+    }
+}
+
+impl fmt::Display for RelayError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("relay request failed")
+    }
+}
+
+impl std::error::Error for RelayError {}
+
+/// Validate syntax and literal addresses without performing a network lookup.
+/// DNS names are rechecked by the guarded resolver at each new connection.
+/// `allow_private` is an administrator-only setting, not a request parameter.
+/// An API prefix such as `https://example.com/v1/` is accepted as-is; `/v1`
+/// is never added automatically. URL credentials, query strings and fragments
+/// (including empty ones) are rejected rather than silently removed.
+pub fn validate_source(input: &SourceInput) -> Result<(), RelayError> {
+    security::base_url(&input.base_url, input.allow_private)?;
+    if input.auth_kind == AuthKind::Bearer {
+        if let Some(secret) = input.secret.as_deref().filter(|s| !s.is_empty()) {
+            bearer_value(secret)?;
+        }
+    }
+    Ok(())
+}
+
+/// Separate client pools prevent private-address permissions from crossing
+/// source policies. Both clients disable proxies, redirects and request retries.
+#[derive(Clone)]
+pub struct OpenAiRelay {
+    public_client: Client,
+    private_client: Client,
+}
+
+impl OpenAiRelay {
+    pub fn new() -> Result<Self, RelayError> {
+        Ok(Self {
+            public_client: build_client(false)?,
+            private_client: build_client(true)?,
+        })
+    }
+
+    pub fn validate_source(input: &SourceInput) -> Result<(), RelayError> {
+        validate_source(input)
+    }
+
+    fn client(&self, source: &Source) -> &Client {
+        if source.allow_private {
+            &self.private_client
+        } else {
+            &self.public_client
+        }
+    }
+
+    /// Fetch and validate a bounded OpenAI `/models` response.
+    pub async fn models(
+        &self,
+        source: &Source,
+        secret: Option<&str>,
+    ) -> Result<Vec<String>, RelayError> {
+        self.models_with_profile(source, secret, &TransportProfile::default())
+            .await
+    }
+
+    /// Same as [`Self::models`], addressed by a plugin's protocol profile.
+    pub async fn models_with_profile(
+        &self,
+        source: &Source,
+        secret: Option<&str>,
+        profile: &TransportProfile,
+    ) -> Result<Vec<String>, RelayError> {
+        validate_profile(profile)?;
+        let url = security::endpoint_with_path(source, &profile.models_path)?;
+        let request = authenticate_with(
+            self.client(source).get(url),
+            source.auth_kind,
+            secret,
+            profile,
+        )?
+        .header(header::ACCEPT, "application/json")
+        .timeout(MODELS_TIMEOUT);
+        let response =
+            check_status(request.send().await.map_err(RelayError::from_transport)?).await?;
+        let bytes = read_bounded(response, MAX_MODELS_BYTES).await?;
+        let value: Value =
+            serde_json::from_slice(&bytes).map_err(|_| RelayError::invalid_response())?;
+        inspect_error(&value)?;
+        let data = value
+            .get("data")
+            .and_then(Value::as_array)
+            .ok_or_else(RelayError::invalid_response)?;
+        if data.len() > MAX_MODELS {
+            return Err(RelayError::new("upstream_response_too_large", 502, false));
+        }
+        let mut models = Vec::with_capacity(data.len());
+        for model in data {
+            let id = model
+                .get("id")
+                .and_then(Value::as_str)
+                .filter(|id| !id.trim().is_empty() && id.len() <= 400)
+                .ok_or_else(RelayError::invalid_response)?;
+            // Do not silently discard malformed entries or alter model identifiers.
+            models.push(id.to_owned());
+        }
+        Ok(models)
+    }
+
+    /// Forward every field in the canonical text-chat request, without rewriting
+    /// the model, roles, sampling parameters, or stream flag. Unsupported fields
+    /// must already have failed the domain's deny_unknown_fields deserialization.
+    /// HTTP errors are sanitized here; 200 JSON errors are inspected by the caller.
+    pub async fn send(
+        &self,
+        source: &Source,
+        request: &CanonicalRequest,
+        secret: Option<&str>,
+    ) -> Result<Response, RelayError> {
+        self.send_with_profile(source, request, secret, &TransportProfile::default())
+            .await
+    }
+
+    /// Same as [`Self::send`], addressed by a plugin's protocol profile.
+    pub async fn send_with_profile(
+        &self,
+        source: &Source,
+        request: &CanonicalRequest,
+        secret: Option<&str>,
+        profile: &TransportProfile,
+    ) -> Result<Response, RelayError> {
+        validate_request(request)?;
+        validate_profile(profile)?;
+        let url = security::endpoint_with_path(source, &profile.chat_path)?;
+        let outbound = authenticate_with(
+            self.client(source).post(url),
+            source.auth_kind,
+            secret,
+            profile,
+        )?
+        .header(
+            header::ACCEPT,
+            if request.stream {
+                "text/event-stream"
+            } else {
+                "application/json"
+            },
+        )
+        .json(&request_body(request, &profile.request_fields)?);
+        check_status(outbound.send().await.map_err(RelayError::from_transport)?).await
+    }
+}
+
+/// Build the outbound body, renaming mapped fields and adding fixed constants.
+///
+/// Only slots the gateway already understands can be renamed, and nothing is
+/// invented: absent optional fields stay absent so an upstream never receives a
+/// `null` it did not ask for.
+fn request_body(
+    request: &CanonicalRequest,
+    fields: &RequestFieldMap,
+) -> Result<serde_json::Value, RelayError> {
+    let name = |mapped: &Option<String>, canonical: &str| {
+        mapped.clone().unwrap_or_else(|| canonical.to_owned())
+    };
+    let mut body = serde_json::Map::new();
+    body.insert(
+        name(&fields.model, "model"),
+        serde_json::json!(request.model),
+    );
+    body.insert(
+        name(&fields.messages, "messages"),
+        serde_json::to_value(&request.messages).map_err(|_| RelayError::invalid_request())?,
+    );
+    // Always sent, matching the canonical serialization this replaces: an upstream
+    // that sees no `stream` member may behave differently from one that sees false.
+    body.insert(
+        name(&fields.stream, "stream"),
+        serde_json::Value::Bool(request.stream),
+    );
+    if let Some(max_tokens) = request.max_tokens {
+        body.insert(
+            name(&fields.max_tokens, "max_tokens"),
+            serde_json::json!(max_tokens),
+        );
+    }
+    if let Some(temperature) = request.temperature {
+        body.insert(
+            name(&fields.temperature, "temperature"),
+            serde_json::json!(temperature),
+        );
+    }
+    if let Some(tools) = &request.tools {
+        body.insert(
+            name(&fields.tools, "tools"),
+            serde_json::to_value(tools).map_err(|_| RelayError::invalid_request())?,
+        );
+    }
+    if let Some(choice) = &request.tool_choice {
+        body.insert(
+            name(&fields.tool_choice, "tool_choice"),
+            serde_json::to_value(choice).map_err(|_| RelayError::invalid_request())?,
+        );
+    }
+    for (key, value) in &fields.fixed {
+        body.insert(key.clone(), serde_json::Value::String(value.clone()));
+    }
+    Ok(serde_json::Value::Object(body))
+}
+
+fn validate_profile(profile: &TransportProfile) -> Result<(), RelayError> {
+    let invalid = || RelayError::new("invalid_plugin_profile", 500, false);
+    let validate_name = |name: &str| -> Result<(), RelayError> {
+        if name.is_empty()
+            || name.len() > 64
+            || !name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        {
+            return Err(invalid());
+        }
+        header::HeaderName::from_bytes(name.as_bytes()).map_err(|_| invalid())?;
+        if matches!(
+            name.to_ascii_lowercase().as_str(),
+            "host"
+                | "content-type"
+                | "content-length"
+                | "connection"
+                | "transfer-encoding"
+                | "accept"
+                | "te"
+                | "trailer"
+                | "upgrade"
+                | "keep-alive"
+                | "proxy-authorization"
+                | "proxy-authenticate"
+                | "expect"
+                | "origin"
+                | "referer"
+                | "x-gateway-admin"
+                | "authorization"
+        ) {
+            return Err(invalid());
+        }
+        Ok(())
+    };
+    if let AuthPlacement::Header(name) = &profile.auth {
+        validate_name(name)?;
+    }
+    match (&profile.api_version_header, &profile.api_version) {
+        (None, None) => {}
+        (Some(name), Some(value)) => {
+            validate_name(name)?;
+            if value.is_empty() || value.len() > 128 || value.chars().any(char::is_control) {
+                return Err(invalid());
+            }
+            header::HeaderValue::from_str(value).map_err(|_| invalid())?;
+            if let AuthPlacement::Header(auth_name) = &profile.auth {
+                if name.eq_ignore_ascii_case(auth_name) {
+                    return Err(invalid());
+                }
+            }
+        }
+        _ => return Err(invalid()),
+    }
+    // Field names are re-validated here as well: a caller can construct a profile
+    // directly, so the relay cannot rely on descriptor validation having run.
+    for name in [
+        &profile.request_fields.model,
+        &profile.request_fields.messages,
+        &profile.request_fields.stream,
+        &profile.request_fields.max_tokens,
+        &profile.request_fields.temperature,
+        &profile.request_fields.tools,
+        &profile.request_fields.tool_choice,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if name.is_empty()
+            || name.len() > 64
+            || name
+                .chars()
+                .any(|c| c.is_control() || matches!(c, '.' | '[' | ']' | '"' | '\\'))
+        {
+            return Err(invalid());
+        }
+    }
+    let mut seen: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
+    for name in [
+        &profile.request_fields.model,
+        &profile.request_fields.messages,
+        &profile.request_fields.stream,
+        &profile.request_fields.max_tokens,
+        &profile.request_fields.temperature,
+        &profile.request_fields.tools,
+        &profile.request_fields.tool_choice,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if !seen.insert(name.as_str()) {
+            return Err(invalid());
+        }
+    }
+    for (key, value) in &profile.request_fields.fixed {
+        if key.is_empty()
+            || key.len() > 64
+            || seen.contains(key.as_str())
+            || key
+                .chars()
+                .any(|c| c.is_control() || matches!(c, '.' | '[' | ']' | '"' | '\\'))
+            || value.len() > 4096
+        {
+            return Err(invalid());
+        }
+    }
+    Ok(())
+}
+
+fn build_client(allow_private: bool) -> Result<Client, RelayError> {
+    Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .retry(reqwest::retry::never())
+        .connect_timeout(CONNECT_TIMEOUT)
+        .read_timeout(READ_TIMEOUT)
+        .timeout(REQUEST_TIMEOUT)
+        .pool_idle_timeout(Duration::from_secs(30))
+        .pool_max_idle_per_host(8)
+        .dns_resolver(std::sync::Arc::new(security::GuardedResolver::new(
+            allow_private,
+        )))
+        .build()
+        .map_err(|_| RelayError::new("relay_initialization_failed", 500, false))
+}
+
+fn bearer_value(secret: &str) -> Result<header::HeaderValue, RelayError> {
+    if secret.is_empty() || secret.len() > 8192 || !secret.bytes().all(|b| b.is_ascii_graphic()) {
+        return Err(RelayError::new("source_secret_invalid", 400, false));
+    }
+    let mut value = header::HeaderValue::from_str(&format!("Bearer {secret}"))
+        .map_err(|_| RelayError::new("source_secret_invalid", 400, false))?;
+    value.set_sensitive(true);
+    Ok(value)
+}
+
+/// Applies the credential according to the plugin's declared placement.
+///
+/// The source's own `auth_kind` still governs whether a credential is expected at
+/// all: a profile cannot make the gateway send a stored secret for a source the
+/// user configured as unauthenticated.
+fn authenticate_with(
+    mut request: RequestBuilder,
+    kind: AuthKind,
+    secret: Option<&str>,
+    profile: &TransportProfile,
+) -> Result<RequestBuilder, RelayError> {
+    if let (Some(name), Some(value)) = (&profile.api_version_header, &profile.api_version) {
+        let name = header::HeaderName::from_bytes(name.as_bytes())
+            .map_err(|_| RelayError::new("invalid_plugin_profile", 500, false))?;
+        let value = header::HeaderValue::from_str(value)
+            .map_err(|_| RelayError::new("invalid_plugin_profile", 500, false))?;
+        request = request.header(name, value);
+    }
+    match kind {
+        AuthKind::None => Ok(request),
+        AuthKind::Bearer => {
+            let secret = secret
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| RelayError::new("source_secret_missing", 503, false))?;
+            match &profile.auth {
+                AuthPlacement::Bearer => {
+                    Ok(request.header(header::AUTHORIZATION, bearer_value(secret)?))
+                }
+                AuthPlacement::Header(name) => {
+                    let name = header::HeaderName::from_bytes(name.as_bytes())
+                        .map_err(|_| RelayError::new("invalid_plugin_profile", 500, false))?;
+                    if secret.is_empty()
+                        || secret.len() > 8192
+                        || !secret.bytes().all(|b| b.is_ascii_graphic())
+                    {
+                        return Err(RelayError::new("source_secret_invalid", 400, false));
+                    }
+                    let mut value = header::HeaderValue::from_str(secret)
+                        .map_err(|_| RelayError::new("source_secret_invalid", 400, false))?;
+                    value.set_sensitive(true);
+                    Ok(request.header(name, value))
+                }
+                // The profile may suppress a credential, but it can never add one
+                // to a source that declares none, and it can never downgrade to
+                // sending the secret in a query string or body.
+                AuthPlacement::None => Ok(request),
+            }
+        }
+    }
+}
+
+/// Validate the entire supported transport contract before routing or networking.
+/// Limits count UTF-8/wire bytes, not characters. Tool results must answer pending
+/// assistant calls exactly once before any subsequent non-tool message. A final
+/// assistant tool-call message is allowed (the gateway never follows it up).
+pub fn validate_request(request: &CanonicalRequest) -> Result<(), RelayError> {
+    use gateway_domain::{ToolChoice, ToolChoiceMode};
+    use std::collections::{HashMap, HashSet};
+    let invalid = || RelayError::new("invalid_request", 400, false);
+    if request.model.trim().is_empty()
+        || request.model.len() > 400
+        || request.messages.is_empty()
+        || request.messages.len() > 256
+        || request.max_tokens == Some(0)
+        || request
+            .temperature
+            .is_some_and(|v| !v.is_finite() || !(0.0..=2.0).contains(&v))
+    {
+        return Err(invalid());
+    }
+    let mut definitions = HashSet::new();
+    if let Some(tools) = &request.tools {
+        if tools.is_empty() || tools.len() > MAX_TOOL_DEFINITIONS {
+            return Err(invalid());
+        }
+        for tool in tools {
+            let function = &tool.function;
+            if !valid_tool_name(&function.name) || !definitions.insert(function.name.as_str()) {
+                return Err(invalid());
+            }
+            if let Some(parameters) = &function.parameters {
+                if serde_json::to_vec(parameters).map_err(|_| invalid())?.len()
+                    > MAX_TOOL_SCHEMA_BYTES
+                {
+                    return Err(invalid());
+                }
+            }
+        }
+    }
+    match &request.tool_choice {
+        Some(ToolChoice::Named(choice)) if !definitions.contains(choice.function.name.as_str()) => {
+            return Err(invalid())
+        }
+        Some(ToolChoice::Mode(ToolChoiceMode::Auto | ToolChoiceMode::Required))
+            if definitions.is_empty() =>
+        {
+            return Err(invalid())
+        }
+        _ => {}
+    }
+    let mut pending = HashMap::new();
+    let mut ids = HashSet::new();
+    let mut total_calls = 0usize;
+    for message in &request.messages {
+        if message
+            .name
+            .as_ref()
+            .is_some_and(|name| !valid_tool_name(name))
+        {
+            return Err(invalid());
+        }
+        if message.role == "tool" {
+            if message.content.as_str().is_none()
+                || message.tool_calls.is_some()
+                || message.name.is_some()
+            {
+                return Err(invalid());
+            }
+            let id = message
+                .tool_call_id
+                .as_deref()
+                .filter(|id| valid_tool_id(id))
+                .ok_or_else(invalid)?;
+            if pending.remove(id).is_none() {
+                return Err(invalid());
+            }
+            continue;
+        }
+        if !pending.is_empty() || message.tool_call_id.is_some() {
+            return Err(invalid());
+        }
+        match message.role.as_str() {
+            "system" | "developer" | "user" => {
+                if message.content.as_str().is_none() || message.tool_calls.is_some() {
+                    return Err(invalid());
+                }
+            }
+            "assistant" => {
+                if let Some(calls) = &message.tool_calls {
+                    if calls.is_empty() || calls.len() > MAX_TOOL_CALLS {
+                        return Err(invalid());
+                    }
+                    total_calls += calls.len();
+                    if total_calls > MAX_TOOL_CALLS {
+                        return Err(invalid());
+                    }
+                    for call in calls {
+                        if !valid_tool_id(&call.id)
+                            || !valid_tool_name(&call.function.name)
+                            || call.function.arguments.len() > MAX_TOOL_ARGUMENT_BYTES
+                            || !ids.insert(call.id.as_str())
+                        {
+                            return Err(invalid());
+                        }
+                        pending.insert(call.id.as_str(), ());
+                    }
+                } else if message.content.as_str().is_none() {
+                    return Err(invalid());
+                }
+            }
+            _ => return Err(invalid()),
+        }
+    }
+    if !pending.is_empty()
+        && !request
+            .messages
+            .last()
+            .is_some_and(|message| message.role == "assistant" && message.tool_calls.is_some())
+    {
+        return Err(invalid());
+    }
+    // Serialization includes schemas, descriptions, IDs, argument escaping and
+    // all message text; none can bypass the aggregate bound.
+    if serde_json::to_vec(request).map_err(|_| invalid())?.len() > MAX_REQUEST_BYTES {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
+fn valid_tool_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+fn valid_tool_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+async fn check_status(response: Response) -> Result<Response, RelayError> {
+    let status = response.status();
+    if status.is_success() && status.as_u16() != 204 && status.as_u16() != 205 {
+        return Ok(response);
+    }
+    let error = match status.as_u16() {
+        300..=399 => RelayError::new("upstream_redirect_blocked", 502, false),
+        401 | 403 => RelayError::new("upstream_authentication_failed", 502, false),
+        408 | 504 => RelayError::new("upstream_timeout", 504, true),
+        429 => RelayError::new("upstream_rate_limited", 429, true),
+        400..=499 => RelayError::new("upstream_request_rejected", status.as_u16(), false),
+        500..=599 => RelayError::new("upstream_unavailable", 502, true),
+        _ => RelayError::invalid_response(),
+    };
+    // Consume only small, promptly arriving error bodies for connection reuse.
+    // They are never logged, parsed as public messages, or returned to callers.
+    let _ = tokio::time::timeout(ERROR_BODY_TIMEOUT, read_bounded(response, MAX_ERROR_BYTES)).await;
+    Err(error)
+}
+
+async fn read_bounded(mut response: Response, limit: usize) -> Result<Vec<u8>, RelayError> {
+    if response
+        .content_length()
+        .is_some_and(|length| length > limit as u64)
+    {
+        return Err(RelayError::new("upstream_response_too_large", 502, false));
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(RelayError::from_transport)? {
+        if chunk.len() > limit.saturating_sub(bytes.len()) {
+            return Err(RelayError::new("upstream_response_too_large", 502, false));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
+}
+
+fn inspect_error(value: &Value) -> Result<(), RelayError> {
+    if !value.is_object() {
+        return Err(RelayError::invalid_response());
+    }
+    let Some(error) = value.get("error").filter(|error| !error.is_null()) else {
+        return Ok(());
+    };
+    // Match only known upstream codes; arbitrary provider text stays private.
+    let code = error
+        .get("code")
+        .and_then(Value::as_str)
+        .or_else(|| error.get("type").and_then(Value::as_str));
+    Err(match code {
+        Some("rate_limit_exceeded" | "rate_limit_error") => {
+            RelayError::new("upstream_rate_limited", 429, true)
+        }
+        Some("insufficient_quota") => RelayError::new("upstream_quota_exceeded", 429, false),
+        Some("invalid_api_key" | "authentication_error" | "permission_denied") => {
+            RelayError::new("upstream_authentication_failed", 502, false)
+        }
+        Some("invalid_request_error" | "context_length_exceeded") => {
+            RelayError::new("upstream_request_rejected", 400, false)
+        }
+        Some("server_error" | "api_error" | "overloaded_error") => {
+            RelayError::new("upstream_unavailable", 502, true)
+        }
+        _ => RelayError::new("upstream_error", 502, false),
+    })
+}
+
+/// Detect OpenAI error envelopes even with HTTP 200, and reject non-chat JSON.
+/// Both non-streaming completions and streaming delta/usage-only chunks are
+/// accepted; this intentionally does not require a `message` member.
+pub fn inspect_chat_json(value: &Value) -> Result<(), RelayError> {
+    inspect_error(value)?;
+    let choices = value
+        .get("choices")
+        .and_then(Value::as_array)
+        .ok_or_else(RelayError::invalid_response)?;
+    for choice in choices {
+        if !choice.is_object()
+            || choice
+                .get("finish_reason")
+                .is_some_and(|v| !v.is_null() && !v.as_str().is_some_and(|s| !s.is_empty()))
+        {
+            return Err(RelayError::invalid_response());
+        }
+        if let Some(message) = choice.get("message") {
+            inspect_message(message)?;
+        } else if let Some(delta) = choice.get("delta") {
+            inspect_delta(delta)?;
+        } else if !choice.get("finish_reason").is_some_and(Value::is_string) {
+            return Err(RelayError::invalid_response());
+        }
+    }
+    Ok(())
+}
+
+/// Require a complete non-streaming assistant response (not a delta or usage-only
+/// frame). Tool-only, text-only and mixed responses retain their upstream shape.
+pub fn inspect_chat_completion(value: &Value) -> Result<(), RelayError> {
+    inspect_chat_json(value)?;
+    let choices = value["choices"]
+        .as_array()
+        .ok_or_else(RelayError::invalid_response)?;
+    if choices.is_empty() {
+        return Err(RelayError::invalid_response());
+    }
+    for choice in choices {
+        inspect_message(
+            choice
+                .get("message")
+                .ok_or_else(RelayError::invalid_response)?,
+        )?;
+    }
+    Ok(())
+}
+
+fn inspect_message(message: &Value) -> Result<(), RelayError> {
+    if !message.is_object()
+        || message["role"] != "assistant"
+        || message.get("function_call").is_some()
+    {
+        return Err(RelayError::invalid_response());
+    }
+    let text = match message.get("content") {
+        None | Some(Value::Null) => false,
+        Some(Value::String(_)) => true,
+        _ => return Err(RelayError::invalid_response()),
+    };
+    if let Some(calls) = message.get("tool_calls") {
+        let calls = calls
+            .as_array()
+            .filter(|calls| !calls.is_empty() && calls.len() <= MAX_TOOL_CALLS)
+            .ok_or_else(RelayError::invalid_response)?;
+        let mut ids = std::collections::HashSet::new();
+        for call in calls {
+            if call["type"] != "function"
+                || !call["id"]
+                    .as_str()
+                    .is_some_and(|id| valid_tool_id(id) && ids.insert(id))
+                || !call["function"]["name"]
+                    .as_str()
+                    .is_some_and(valid_tool_name)
+                || !call["function"]["arguments"]
+                    .as_str()
+                    .is_some_and(|args| args.len() <= MAX_TOOL_ARGUMENT_BYTES)
+            {
+                return Err(RelayError::invalid_response());
+            }
+        }
+    } else if !text {
+        return Err(RelayError::invalid_response());
+    }
+    Ok(())
+}
+
+fn inspect_delta(delta: &Value) -> Result<(), RelayError> {
+    if !delta.is_object()
+        || delta.get("function_call").is_some()
+        || delta.get("role").is_some_and(|role| role != "assistant")
+        || delta
+            .get("content")
+            .is_some_and(|content| !content.is_null() && !content.is_string())
+    {
+        return Err(RelayError::invalid_response());
+    }
+    if let Some(calls) = delta.get("tool_calls") {
+        let calls = calls
+            .as_array()
+            .filter(|calls| !calls.is_empty() && calls.len() <= MAX_TOOL_CALLS)
+            .ok_or_else(RelayError::invalid_response)?;
+        let mut indices = std::collections::HashSet::new();
+        for call in calls {
+            if !call.is_object()
+                || !call["index"]
+                    .as_u64()
+                    .is_some_and(|i| i < MAX_TOOL_CALLS as u64 && indices.insert(i))
+                || call.get("type").is_some_and(|kind| kind != "function")
+                || call
+                    .get("id")
+                    .is_some_and(|id| !id.as_str().is_some_and(valid_tool_id))
+            {
+                return Err(RelayError::invalid_response());
+            }
+            if let Some(function) = call.get("function") {
+                if !function.is_object()
+                    || function.get("name").is_some_and(|name| {
+                        !name
+                            .as_str()
+                            .is_some_and(|s| s.is_empty() || valid_tool_name(s))
+                    })
+                    || function.get("arguments").is_some_and(|args| {
+                        !args
+                            .as_str()
+                            .is_some_and(|s| s.len() <= MAX_TOOL_ARGUMENT_BYTES)
+                    })
+                {
+                    return Err(RelayError::invalid_response());
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Extract reported Chat Completions token counters, without inventing usage or
+/// deriving totals from partial data. Negative, fractional and missing values
+/// remain `None`.
+pub fn usage_from_openai(value: &Value) -> Usage {
+    let usage = &value["usage"];
+    Usage {
+        input_tokens: usage.get("prompt_tokens").and_then(Value::as_u64),
+        output_tokens: usage.get("completion_tokens").and_then(Value::as_u64),
+        total_tokens: usage.get("total_tokens").and_then(Value::as_u64),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gateway_domain::ChatMessage;
+    use serde_json::json;
+
+    #[test]
+    fn errors_do_not_expose_upstream_messages_or_urls() {
+        let error = inspect_chat_json(&json!({"error":{"code":"secret-provider-code", "message":"Bearer secret https://private/"}})).unwrap_err();
+        assert_eq!(error.code, "upstream_error");
+        assert_eq!(error.to_string(), "relay request failed");
+        assert!(!format!("{error:?}").contains("secret"));
+        assert_eq!(
+            inspect_chat_json(&json!({"error":{"type":"rate_limit_error"}}))
+                .unwrap_err()
+                .status,
+            429
+        );
+        assert!(
+            !inspect_chat_json(&json!({"error":{"code":"insufficient_quota"}}))
+                .unwrap_err()
+                .retryable
+        );
+    }
+
+    #[test]
+    fn accepts_chat_stream_and_usage_chunks_but_not_other_json() {
+        for value in [
+            json!({"choices":[{"message":{"role":"assistant","content":"ok"}}]}),
+            json!({"choices":[{"delta":{"content":"ok"}}]}),
+            json!({"choices":[], "usage":{"prompt_tokens":0}}),
+        ] {
+            assert!(inspect_chat_json(&value).is_ok());
+        }
+        for value in [
+            json!(null),
+            json!([]),
+            json!({}),
+            json!({"choices":[1]}),
+            json!({"error":false,"choices":[]}),
+        ] {
+            assert!(inspect_chat_json(&value).is_err());
+        }
+    }
+
+    #[test]
+    fn usage_is_optional_exact_and_not_estimated() {
+        let usage = usage_from_openai(
+            &json!({"usage":{"prompt_tokens":0,"completion_tokens":7,"total_tokens":7}}),
+        );
+        assert_eq!(usage.input_tokens, Some(0));
+        assert_eq!(usage.output_tokens, Some(7));
+        assert_eq!(usage.total_tokens, Some(7));
+        let usage =
+            usage_from_openai(&json!({"usage":{"prompt_tokens":-1,"completion_tokens":1.5}}));
+        assert!(
+            usage.input_tokens.is_none()
+                && usage.output_tokens.is_none()
+                && usage.total_tokens.is_none()
+        );
+        assert!(usage_from_openai(&Value::Null).total_tokens.is_none());
+    }
+
+    #[test]
+    fn unsupported_fields_and_non_text_messages_cannot_be_silently_dropped() {
+        for extra in [
+            "response_format",
+            "functions",
+            "function_call",
+            "parallel_tool_calls",
+            "top_p",
+            "stop",
+            "stream_options",
+            "max_completion_tokens",
+        ] {
+            let mut value = json!({"model":"m","messages":[{"role":"user","content":"hi"}]});
+            value[extra] = json!(true);
+            assert!(
+                serde_json::from_value::<CanonicalRequest>(value).is_err(),
+                "{extra}"
+            );
+        }
+        for message in [
+            json!({"role":"user","content":[{"type":"text","text":"hi"}]}),
+            json!({"role":"assistant","content":"hi","function_call":{}}),
+            json!({"role":"user","content":"hi","unknown":"caller"}),
+        ] {
+            assert!(serde_json::from_value::<CanonicalRequest>(
+                json!({"model":"m","messages":[message]})
+            )
+            .is_err());
+        }
+    }
+
+    fn tool_request() -> Value {
+        json!({"model":"m","messages":[
+            {"role":"user","name":"caller","content":"lookup"},
+            {"role":"assistant","content":null,"tool_calls":[{"id":"call_1","type":"function","function":{"name":"lookup","arguments":"{ \"x\":1 }"}}]},
+            {"role":"tool","tool_call_id":"call_1","content":"result"},
+            {"role":"assistant","content":"done"}
+        ],"tools":[{"type":"function","function":{"name":"lookup","parameters":{"type":"object"},"strict":true}}],
+        "tool_choice":{"type":"function","function":{"name":"lookup"}}})
+    }
+
+    fn check_request(value: Value) -> bool {
+        serde_json::from_value::<CanonicalRequest>(value)
+            .is_ok_and(|request| validate_request(&request).is_ok())
+    }
+
+    #[test]
+    fn validates_roles_choices_names_ids_and_tool_history_without_executing_arguments() {
+        assert!(check_request(tool_request()));
+        for choice in [json!("none"), json!("auto"), json!("required")] {
+            let mut value = tool_request();
+            value["tool_choice"] = choice;
+            assert!(check_request(value));
+        }
+        for (pointer, bad) in [
+            ("/messages/0/role", json!("function")),
+            ("/messages/0/content", Value::Null),
+            ("/messages/0/name", json!("bad name")),
+            ("/messages/1/tool_calls/0/id", json!("bad id")),
+            ("/messages/1/tool_calls/0/function/name", json!("bad.name")),
+            ("/messages/1/tool_calls", json!([])),
+            ("/messages/2/tool_call_id", json!("unknown")),
+            ("/messages/2/content", Value::Null),
+            ("/tools/0/function/name", json!("")),
+            ("/tool_choice/function/name", json!("missing")),
+        ] {
+            let mut value = tool_request();
+            *value.pointer_mut(pointer).unwrap() = bad;
+            assert!(!check_request(value), "{pointer}");
+        }
+        for role in ["user", "system", "developer", "tool"] {
+            let mut value = tool_request();
+            value["messages"][1]["role"] = json!(role);
+            assert!(!check_request(value));
+        }
+        let mut value = tool_request();
+        value["messages"][0]["tool_call_id"] = json!("call_1");
+        assert!(!check_request(value));
+        let mut value = tool_request();
+        value["messages"][2]["name"] = json!("lookup");
+        assert!(!check_request(value));
+        let mut value = tool_request();
+        value["messages"].as_array_mut().unwrap().remove(2);
+        assert!(!check_request(value)); // interrupted call/result sequence
+        let mut value = tool_request();
+        value["messages"].as_array_mut().unwrap().truncate(2);
+        assert!(check_request(value)); // no gateway follow-up
+        let mut value = tool_request();
+        let result = value["messages"][2].clone();
+        value["messages"].as_array_mut().unwrap().insert(3, result);
+        assert!(!check_request(value)); // duplicate result
+        let mut value = tool_request();
+        let call = value["messages"][1]["tool_calls"][0].clone();
+        value["messages"][1]["tool_calls"]
+            .as_array_mut()
+            .unwrap()
+            .push(call);
+        assert!(!check_request(value));
+        let mut value = tool_request();
+        let tool = value["tools"][0].clone();
+        value["tools"].as_array_mut().unwrap().push(tool);
+        assert!(!check_request(value));
+        for choice in [
+            json!("auto"),
+            json!("required"),
+            json!({"type":"function","function":{"name":"lookup"}}),
+        ] {
+            let mut value = tool_request();
+            value.as_object_mut().unwrap().remove("tools");
+            value["tool_choice"] = choice;
+            assert!(!check_request(value));
+        }
+        // Multiple calls may be answered in any order, but not partially.
+        let mut multi = tool_request();
+        let mut second = multi["messages"][1]["tool_calls"][0].clone();
+        second["id"] = json!("call_2");
+        multi["messages"][1]["tool_calls"]
+            .as_array_mut()
+            .unwrap()
+            .push(second);
+        multi["messages"].as_array_mut().unwrap().truncate(3);
+        assert!(!check_request(multi.clone()));
+        multi["messages"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"role":"tool","tool_call_id":"call_2","content":"second"}));
+        assert!(check_request(multi.clone()));
+        multi["messages"].as_array_mut().unwrap().swap(2, 3);
+        assert!(check_request(multi));
+        // Arguments are an opaque string, not an execution/schema validation API.
+        let mut value = tool_request();
+        value["messages"][1]["tool_calls"][0]["function"]["arguments"] =
+            json!("partial or invalid JSON");
+        assert!(check_request(value));
+    }
+
+    #[test]
+    fn enforces_tool_and_aggregate_byte_limits_including_escaped_arguments() {
+        let mut value = tool_request();
+        value["messages"][1]["tool_calls"][0]["function"]["arguments"] =
+            json!("x".repeat(MAX_TOOL_ARGUMENT_BYTES));
+        assert!(check_request(value.clone()));
+        value["messages"][1]["tool_calls"][0]["function"]["arguments"] =
+            json!("x".repeat(MAX_TOOL_ARGUMENT_BYTES + 1));
+        assert!(!check_request(value));
+        let mut value = tool_request();
+        value["tools"][0]["function"]["parameters"] =
+            json!({"x":"a".repeat(MAX_TOOL_SCHEMA_BYTES - 8)});
+        assert!(check_request(value.clone()));
+        value["tools"][0]["function"]["parameters"]["x"] = json!("a".repeat(MAX_TOOL_SCHEMA_BYTES));
+        assert!(!check_request(value));
+        for count in [MAX_TOOL_DEFINITIONS, MAX_TOOL_DEFINITIONS + 1] {
+            let mut value = tool_request();
+            value["tools"] = json!((0..count)
+                .map(|i| json!({"type":"function","function":{"name":format!("f_{i}")}}))
+                .collect::<Vec<_>>());
+            value["tool_choice"] = json!("auto");
+            assert_eq!(check_request(value), count == MAX_TOOL_DEFINITIONS);
+        }
+        for count in [MAX_TOOL_CALLS, MAX_TOOL_CALLS + 1] {
+            let mut value = tool_request();
+            value["messages"].as_array_mut().unwrap().truncate(2);
+            value["messages"][1]["tool_calls"] = json!((0..count).map(|i| json!({"id":format!("c_{i}"),"type":"function","function":{"name":"lookup","arguments":"{}"}})).collect::<Vec<_>>());
+            assert_eq!(check_request(value), count == MAX_TOOL_CALLS);
+        }
+        let mut value = tool_request();
+        value["tools"][0]["function"]["description"] = json!("x".repeat(MAX_REQUEST_BYTES));
+        assert!(!check_request(value));
+        let mut request: CanonicalRequest = serde_json::from_value(tool_request()).unwrap();
+        let size = serde_json::to_vec(&request).unwrap().len();
+        request.messages[0].content = "x".repeat(MAX_REQUEST_BYTES - size + "lookup".len()).into();
+        assert_eq!(
+            serde_json::to_vec(&request).unwrap().len(),
+            MAX_REQUEST_BYTES
+        );
+        assert!(validate_request(&request).is_ok());
+        request.messages[0].content =
+            format!("{}x", request.messages[0].content.as_str().unwrap()).into();
+        assert!(validate_request(&request).is_err());
+    }
+
+    #[test]
+    fn inspects_tool_only_mixed_completions_and_partial_tool_deltas() {
+        let call = json!({"id":"c","type":"function","function":{"name":"f","arguments":"{}"},"provider_extra":true});
+        for content in [None, Some(Value::Null), Some(json!("checking"))] {
+            let mut message = json!({"role":"assistant","tool_calls":[call.clone()]});
+            if let Some(content) = content {
+                message["content"] = content;
+            }
+            assert!(inspect_chat_completion(
+                &json!({"choices":[{"message":message,"finish_reason":"tool_calls"}]})
+            )
+            .is_ok());
+        }
+        for delta in [
+            json!({"role":"assistant","content":null}),
+            json!({"tool_calls":[{"index":0,"id":"c","type":"function","function":{"name":"f","arguments":""}}]}),
+            json!({"tool_calls":[{"index":0,"function":{"arguments":"{\"x\":"}}]}),
+            json!({"content":"checking","tool_calls":[{"index":0,"function":{"arguments":"1}"}}]}),
+            json!({}),
+        ] {
+            assert!(inspect_chat_json(&json!({"choices":[{"delta":delta}]})).is_ok());
+        }
+        assert!(
+            inspect_chat_json(&json!({"choices":[{"delta":{},"finish_reason":"tool_calls"}]}))
+                .is_ok()
+        );
+        for message in [
+            json!({"role":"assistant","content":null}),
+            json!({"role":"assistant","tool_calls":[]}),
+            json!({"role":"assistant","content":[],"tool_calls":[call.clone()]}),
+            json!({"role":"assistant","tool_calls":[{"id":"c","type":"function","function":{"name":"f","arguments":{}}}]}),
+            json!({"role":"assistant","tool_calls":[call.clone(),call]}),
+        ] {
+            assert!(inspect_chat_completion(&json!({"choices":[{"message":message}]})).is_err());
+        }
+        for delta in [
+            json!({"tool_calls":null}),
+            json!({"tool_calls":[{"index":-1}]}),
+            json!({"tool_calls":[{"index":0,"function":{"arguments":{}}}]}),
+            json!({"content":[]}),
+        ] {
+            assert!(inspect_chat_json(&json!({"choices":[{"delta":delta}]})).is_err());
+        }
+        assert!(inspect_chat_completion(&json!({"choices":[]})).is_err());
+        assert!(inspect_chat_completion(&json!({"choices":[{"delta":{}}]})).is_err());
+    }
+
+    #[test]
+    fn typed_requests_reject_unsupported_roles_and_nonfinite_sampling() {
+        let mut request = CanonicalRequest {
+            model: "m".into(),
+            messages: vec![ChatMessage {
+                role: "user".into(),
+                content: "hi".into(),
+                ..Default::default()
+            }],
+            stream: false,
+            max_tokens: None,
+            temperature: Some(0.0),
+            ..Default::default()
+        };
+        assert!(validate_request(&request).is_ok());
+        for temperature in [f32::NAN, f32::INFINITY, -0.1, 2.1] {
+            request.temperature = Some(temperature);
+            assert_eq!(
+                validate_request(&request).unwrap_err().code,
+                "invalid_request"
+            );
+        }
+        request.temperature = None;
+        request.messages[0].role = "tool".into();
+        assert!(validate_request(&request).is_err());
+    }
+}

@@ -1,0 +1,74 @@
+export type AuthKind = 'none' | 'bearer';
+export interface Source {
+  id: string; name: string; base_url: string; auth_kind: AuthKind;
+  /** Adapter plugin bound to this source, e.g. `openai-compatible`. */
+  plugin_id: string;
+  enabled: boolean; allow_private: boolean; is_demo: boolean; models: string[];
+  has_secret: boolean; status: string; last_error: string | null; updated_at: number;
+}
+export interface SourceInput {
+  name: string; base_url: string; auth_kind: AuthKind; plugin_id?: string; enabled: boolean;
+  allow_private: boolean; models: string[]; secret?: string | null; clear_secret: boolean;
+  verification?: VerificationSettings;
+}
+/** Manifest text is display-only; it never contains source credentials. */
+export interface LocalizedText { default: string; translations?: Record<string, string> }
+export type PluginFieldKind = 'text' | 'url' | 'secret' | 'number' | 'boolean' | { select: { options: string[] } };
+export type HostBinding = 'base_url' | 'secret' | 'allow_private';
+export interface PluginField {
+  id: string; label: LocalizedText; kind: PluginFieldKind; required: boolean; sensitive: boolean;
+  description?: LocalizedText | null; binding?: HostBinding | null;
+}
+export interface PluginSchema { fields: PluginField[] }
+export interface ProtocolProfile {
+  chat_path: string; models_path: string; auth_placement: 'bearer' | 'header' | 'none';
+  auth_header?: string | null; api_version_header?: string | null; api_version?: string | null;
+}
+/** A registered adapter descriptor. Describes fields; never carries a credential. */
+export interface Plugin {
+  id: string; version: string; api_version: number; name: string;
+  description: string | null; adapter_kind: string;
+  chat: boolean; embeddings: boolean; streaming: boolean; tool_calling: boolean; vision: boolean;
+  built_in: boolean; manifest: string | null;
+  name_i18n?: LocalizedText; description_i18n?: LocalizedText | null;
+  auth_schema?: PluginSchema; source_schema?: PluginSchema; protocol_profile?: ProtocolProfile;
+  runnable?: boolean; unavailable_reason?: string | null;
+}
+export interface SkippedPlugin { manifest: string; code: string }
+export interface PluginList { plugins: Plugin[]; skipped: SkippedPlugin[] }
+export interface AccessKey { id: string; label: string; prefix: string; enabled: boolean; created_at: number }
+export interface KeyCreated { key: AccessKey; token: string }
+export interface Usage { input_tokens?: number | null; output_tokens?: number | null; total_tokens?: number | null }
+export interface RequestRecord {
+  id: string; source_id: string; model: string; key_id: string | null; status: string; status_code: number;
+  error_code: string | null; stream: boolean; ttfb_ms: number | null;
+  duration_ms: number; usage: Usage; created_at: number;
+}
+export interface Health {
+  version: string; mode: string; database: string; encryption: string;
+  sources: number; enabled_sources: number; requests: number;
+  plugins: number; skipped_plugins: number;
+  admin_auth_required: boolean; data_auth_required: boolean; limitations: string[];
+}
+export type VerificationStatus = 'available' | 'unavailable' | 'inconclusive' | 'stale';
+export interface VerificationSettings { enabled: boolean; models: string[] }
+export interface VerificationCheck {
+  source_id: string; model: string; revision: string | number; status: VerificationStatus;
+  checked_at: number; duration_ms: number; request_id: string; error_code: string | null;
+}
+export interface VerificationJob {
+  id: string; batch_id: string; source_id: string; model: string; revision: string | number;
+  automatic: boolean; status: string; created_at: number; request_id: string; error_code: string | null;
+}
+export interface VerificationBatch {
+  id: string; source_id: string; trigger: string; status: string; total: number;
+  queued: number; running: number; completed: number; cancelled: number; created_at: number; jobs: VerificationJob[];
+}
+export interface VerificationState {
+  settings: VerificationSettings; revision: string | number; checks: VerificationCheck[];
+  batches: VerificationBatch[]; automatic_attempts_today: number; daily_limit: number;
+}
+export interface SourceTest { status: VerificationStatus | 'verified'; model: string; request_id: string; applied: boolean }
+/** Endpoint reachability probe: no completion tokens are spent. */
+export interface EndpointProbe { reachable: boolean; model_count: number; duration_ms: number; error_code: string | null }
+export interface ErrorBody { error: { code: string; message: string; request_id: string; retryable: boolean } }

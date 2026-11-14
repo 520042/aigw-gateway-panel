@@ -1,0 +1,335 @@
+use crate::{sources, ApiError, GatewayContext};
+use axum::extract::FromRequest;
+use axum::{
+    body::Body,
+    extract::{rejection::JsonRejection, State},
+    http::header,
+    response::{IntoResponse, Response},
+    Json,
+};
+use bytes::Bytes;
+use futures_util::StreamExt;
+use gateway_domain::{new_id, now_ms, CanonicalRequest, RequestRecord, SourceRecord, Usage};
+use gateway_relay::{
+    inspect_chat_completion, inspect_chat_json, usage_from_openai, validate_request, SseDecoder,
+};
+use serde_json::{json, Value};
+use std::{
+    convert::Infallible,
+    time::{Duration, Instant},
+};
+use tokio::sync::mpsc;
+use tokio_stream::wrappers::ReceiverStream;
+
+const BODY_LIMIT: usize = 8 * 1024 * 1024;
+
+pub async fn chat(
+    State(state): State<GatewayContext>,
+    request: axum::extract::Request,
+) -> Result<Response, ApiError> {
+    // Read the attribution recorded by the client-key layer, then hand the
+    // untouched request to the JSON extractor.
+    let key_id = request
+        .extensions()
+        .get::<crate::attribution::ClientIdentity>()
+        .map(|identity| identity.key_id.clone());
+    let body: Result<Json<CanonicalRequest>, JsonRejection> =
+        Json::<CanonicalRequest>::from_request(request, &state).await;
+    let Json(request) = body.map_err(|_| ApiError::new(400, "INVALID_CHAT_REQUEST"))?;
+    execute_attributed(state, request, key_id).await
+}
+
+struct Journal {
+    state: GatewayContext,
+    source_snapshot: SourceRecord,
+    record: RequestRecord,
+    start: Instant,
+    finished: bool,
+}
+impl Journal {
+    fn finish(&mut self, status: &str, http_status: u16, error: Option<&str>) {
+        self.record.status = status.into();
+        self.record.status_code = http_status;
+        self.record.error_code = error.map(String::from);
+        self.record.duration_ms = self.start.elapsed().as_millis() as u64;
+        self.state.metrics.record_request(status);
+        if self.state.store.record(&self.record).is_err() {
+            eprintln!("request_record_persist_failed id={}", self.record.id);
+        }
+        if status == "success" {
+            let _ = self.state.store.set_source_status_if_current(
+                &self.source_snapshot,
+                "verified",
+                None,
+            );
+        } else if status == "error" {
+            let code = error.unwrap_or("UPSTREAM_ERROR");
+            let health = if http_status == 401 || http_status == 403 {
+                "auth_error"
+            } else {
+                "error"
+            };
+            let _ = self.state.store.set_source_status_if_current(
+                &self.source_snapshot,
+                health,
+                Some(code),
+            );
+        }
+        self.finished = true;
+    }
+}
+impl Drop for Journal {
+    fn drop(&mut self) {
+        if !self.finished {
+            self.finish("cancelled", 499, Some("CLIENT_CANCELLED"));
+        }
+    }
+}
+
+async fn execute_attributed(
+    state: GatewayContext,
+    mut request: CanonicalRequest,
+    key_id: Option<String>,
+) -> Result<Response, ApiError> {
+    validate_request(&request).map_err(|_| ApiError::new(400, "INVALID_CHAT_REQUEST"))?;
+    let (model, selected) = request
+        .model
+        .split_once('@')
+        .map_or((request.model.as_str(), None), |(m, s)| (m, Some(s)));
+    let candidates: Vec<_> = state
+        .store
+        .sources()
+        .map_err(ApiError::storage)?
+        .into_iter()
+        .filter(|s| {
+            s.enabled && selected.is_none_or(|id| id == s.id) && s.models.iter().any(|m| m == model)
+        })
+        .collect();
+    if candidates.is_empty() {
+        return Err(ApiError::new(404, "MODEL_NOT_FOUND"));
+    }
+    if candidates.len() != 1 {
+        return Err(ApiError::new(409, "AMBIGUOUS_MODEL"));
+    }
+    let record = state
+        .store
+        .source(&candidates[0].id)
+        .map_err(ApiError::storage)?
+        .ok_or_else(|| ApiError::new(404, "SOURCE_NOT_FOUND"))?;
+    // Destination, auth and credential must come from one atomic store snapshot.
+    let source = record.source.clone();
+    if !source.enabled || !source.models.iter().any(|candidate| candidate == model) {
+        return Err(ApiError::new(409, "SOURCE_CHANGED"));
+    }
+    // A source bound to an adapter this build no longer ships must not be
+    // forwarded through a different adapter just because one is available.
+    request.model = model.to_string();
+    sources::validate_chat(&state, &source, &request)?;
+    let profile = sources::transport_profile(&state, &source)?;
+    let secret = sources::secret(&state, &record)?;
+    let request_id = new_id("req_");
+    let mut journal = Journal {
+        state: state.clone(),
+        source_snapshot: record,
+        start: Instant::now(),
+        finished: false,
+        record: RequestRecord {
+            id: request_id.clone(),
+            source_id: source.id.clone(),
+            model: request.model.clone(),
+            key_id: key_id.clone(),
+            status: "running".into(),
+            status_code: 200,
+            error_code: None,
+            stream: request.stream,
+            ttfb_ms: None,
+            duration_ms: 0,
+            usage: Usage::default(),
+            created_at: now_ms(),
+        },
+    };
+    let upstream = match state
+        .relay
+        .send_with_profile(&source, &request, secret.as_deref(), &profile)
+        .await
+    {
+        Ok(response) => response,
+        Err(error) => {
+            journal.finish("error", error.status, Some(&error.code));
+            return Err(ApiError::from(error).request(&request_id));
+        }
+    };
+    let mime = upstream
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|s| s.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+    if request.stream && !mime.starts_with("text/event-stream")
+        || !request.stream && !mime.starts_with("application/json")
+    {
+        journal.finish("error", 502, Some("UNEXPECTED_CONTENT_TYPE"));
+        return Err(ApiError::new(502, "UNEXPECTED_CONTENT_TYPE").request(&request_id));
+    }
+    if !request.stream {
+        let mut stream = upstream.bytes_stream();
+        let mut body = Vec::new();
+        loop {
+            let next = tokio::time::timeout(Duration::from_secs(60), stream.next()).await;
+            match next {
+                Ok(Some(Ok(chunk))) => {
+                    journal
+                        .record
+                        .ttfb_ms
+                        .get_or_insert(journal.start.elapsed().as_millis() as u64);
+                    if body.len() + chunk.len() > BODY_LIMIT {
+                        journal.finish("error", 502, Some("RESPONSE_TOO_LARGE"));
+                        return Err(ApiError::new(502, "RESPONSE_TOO_LARGE").request(&request_id));
+                    }
+                    body.extend_from_slice(&chunk);
+                }
+                Ok(None) => break,
+                _ => {
+                    journal.finish("error", 502, Some("UPSTREAM_READ_FAILED"));
+                    return Err(ApiError::new(502, "UPSTREAM_READ_FAILED").request(&request_id));
+                }
+            }
+        }
+        let value: Value = match serde_json::from_slice(&body) {
+            Ok(v) => v,
+            Err(_) => {
+                journal.finish("error", 502, Some("INVALID_UPSTREAM_JSON"));
+                return Err(ApiError::new(502, "INVALID_UPSTREAM_JSON").request(&request_id));
+            }
+        };
+        if let Err(error) = inspect_chat_completion(&value) {
+            journal.finish("error", error.status, Some(&error.code));
+            return Err(ApiError::from(error).request(&request_id));
+        }
+        journal.record.usage = usage_from_openai(&value);
+        journal.finish("success", 200, None);
+        // Return original bytes, including provider extensions and exact numeric
+        // values/formatting; inspection is not a response transformation.
+        let mut response = Body::from(body).into_response();
+        response
+            .headers_mut()
+            .insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
+        response
+            .headers_mut()
+            .insert("x-gateway-request-id", request_id.parse().unwrap());
+        return Ok(response);
+    }
+    let (tx, rx) = mpsc::channel::<Result<Bytes, Infallible>>(8);
+    tokio::spawn(async move {
+        let mut stream = upstream.bytes_stream();
+        let mut decoder = SseDecoder::new();
+        let mut saw_completion = false;
+        loop {
+            let next = tokio::select! {
+                _ = tx.closed() => {
+                    journal.finish("cancelled", 499, Some("CLIENT_CANCELLED"));
+                    return;
+                },
+                next = tokio::time::timeout(Duration::from_secs(60), stream.next()) => next,
+            };
+            let frames = match next {
+                Ok(Some(Ok(chunk))) => {
+                    journal
+                        .record
+                        .ttfb_ms
+                        .get_or_insert(journal.start.elapsed().as_millis() as u64);
+                    match decoder.push(&chunk) {
+                        Ok(frames) => frames,
+                        Err(_) => {
+                            fail_stream(&tx, &mut journal, "INVALID_SSE").await;
+                            return;
+                        }
+                    }
+                }
+                Ok(None) => {
+                    fail_stream(&tx, &mut journal, "STREAM_TRUNCATED").await;
+                    return;
+                }
+                _ => {
+                    fail_stream(&tx, &mut journal, "UPSTREAM_READ_FAILED").await;
+                    return;
+                }
+            };
+            for frame in frames {
+                if frame == "[DONE]" {
+                    if !saw_completion {
+                        fail_stream(&tx, &mut journal, "STREAM_TRUNCATED").await;
+                        return;
+                    }
+                    if tx
+                        .send(Ok(Bytes::from_static(b"data: [DONE]\n\n")))
+                        .await
+                        .is_ok()
+                    {
+                        journal.finish("success", 200, None);
+                    }
+                    return;
+                }
+                let value: Value = match serde_json::from_str(&frame) {
+                    Ok(value) => value,
+                    Err(_) => {
+                        fail_stream(&tx, &mut journal, "INVALID_SSE").await;
+                        return;
+                    }
+                };
+                if let Err(error) = inspect_chat_json(&value) {
+                    fail_stream(&tx, &mut journal, &error.code).await;
+                    return;
+                }
+                saw_completion |=
+                    value
+                        .get("choices")
+                        .and_then(Value::as_array)
+                        .is_some_and(|choices| {
+                            choices.iter().any(|choice| {
+                                choice.get("finish_reason").is_some_and(Value::is_string)
+                            })
+                        });
+                let usage = usage_from_openai(&value);
+                if usage.input_tokens.is_some() || usage.output_tokens.is_some() {
+                    journal.record.usage = usage;
+                }
+                if tx
+                    .send(Ok(Bytes::from(format!(
+                        "data: {}\n\n",
+                        frame.replace('\n', "\ndata: ")
+                    ))))
+                    .await
+                    .is_err()
+                {
+                    return;
+                }
+            }
+        }
+    });
+    let mut response = Body::from_stream(ReceiverStream::new(rx)).into_response();
+    response
+        .headers_mut()
+        .insert(header::CONTENT_TYPE, "text/event-stream".parse().unwrap());
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        "no-cache, no-transform".parse().unwrap(),
+    );
+    response
+        .headers_mut()
+        .insert("x-accel-buffering", "no".parse().unwrap());
+    response
+        .headers_mut()
+        .insert("x-gateway-request-id", request_id.parse().unwrap());
+    Ok(response)
+}
+
+async fn fail_stream(
+    tx: &mpsc::Sender<Result<Bytes, Infallible>>,
+    journal: &mut Journal,
+    code: &str,
+) {
+    journal.finish("error", 502, Some(code));
+    let error = json!({"error":{"code":code,"message":code,"request_id":journal.record.id,"retryable":false}});
+    let _ = tx.send(Ok(Bytes::from(format!("data: {error}\n\n")))).await;
+}

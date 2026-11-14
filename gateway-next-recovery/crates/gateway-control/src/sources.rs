@@ -1,0 +1,487 @@
+use crate::{ApiError, GatewayContext};
+use axum::{
+    extract::{Path, State},
+    http::StatusCode,
+    Json,
+};
+use gateway_contracts::{SourceInput, TestInput};
+use gateway_domain::{new_id, now_ms, AuthKind, Source, SourceRecord, VerificationSettings};
+use serde_json::{json, Value};
+
+pub async fn list(State(state): State<GatewayContext>) -> Result<Json<Vec<Source>>, ApiError> {
+    Ok(Json(state.store.sources().map_err(ApiError::storage)?))
+}
+
+pub async fn create(
+    State(state): State<GatewayContext>,
+    Json(input): Json<SourceInput>,
+) -> Result<(StatusCode, Json<Source>), ApiError> {
+    let saved = save(&state, new_id("src_"), input, None)?;
+    Ok((StatusCode::CREATED, Json(saved)))
+}
+
+pub async fn update(
+    State(state): State<GatewayContext>,
+    Path(id): Path<String>,
+    Json(input): Json<SourceInput>,
+) -> Result<Json<Source>, ApiError> {
+    let old = state
+        .store
+        .source(&id)
+        .map_err(ApiError::storage)?
+        .ok_or_else(|| ApiError::new(404, "SOURCE_NOT_FOUND"))?;
+    if old.source.is_demo {
+        return Err(ApiError::new(400, "DEMO_READ_ONLY"));
+    }
+    Ok(Json(save(&state, id, input, Some(old))?))
+}
+
+fn save(
+    state: &GatewayContext,
+    id: String,
+    mut input: SourceInput,
+    old: Option<SourceRecord>,
+) -> Result<Source, ApiError> {
+    input.name = input.name.trim().into();
+    input.base_url = input.base_url.trim().trim_end_matches('/').into();
+    input.models = input
+        .models
+        .into_iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    input.models.sort();
+    input.models.dedup();
+    if input.name.is_empty()
+        || input.name.len() > 120
+        || input.models.len() > 1000
+        || input
+            .models
+            .iter()
+            .any(|s| s.len() > 256 || s.contains('@'))
+        || input.secret.as_ref().is_some_and(|s| s.len() > 65536)
+    {
+        return Err(ApiError::new(400, "INVALID_SOURCE"));
+    }
+    let plugin_id = resolve_plugin(state, &input, old.as_ref())?;
+    let descriptor = runnable_plugin(state, &plugin_id, 400)?;
+    if input
+        .models
+        .iter()
+        .any(|model| !descriptor.model_policy.allows(model))
+    {
+        return Err(ApiError::new(400, "PLUGIN_MODEL_NOT_ALLOWED"));
+    }
+    gateway_relay::validate_source(&input)?;
+    let changed_plugin = old
+        .as_ref()
+        .is_some_and(|r| r.source.plugin_id != plugin_id);
+    let changed_destination = old
+        .as_ref()
+        .is_some_and(|r| r.source.base_url != input.base_url);
+    let secret = input.secret.as_deref().filter(|s| !s.is_empty());
+    // Never move an existing credential to a new host merely by editing a URL.
+    if ((changed_plugin && old.as_ref().is_some_and(|r| r.encrypted_secret.is_some()))
+        || (changed_destination && input.auth_kind == AuthKind::Bearer))
+        && secret.is_none()
+        && !input.clear_secret
+    {
+        return Err(ApiError::new(400, "SECRET_REENTRY_REQUIRED"));
+    }
+    let encrypted = if input.clear_secret || input.auth_kind == AuthKind::None {
+        None
+    } else if let Some(secret) = secret {
+        Some(state.vault.encrypt(secret, &id).map_err(ApiError::vault)?)
+    } else {
+        old.as_ref().and_then(|r| r.encrypted_secret.clone())
+    };
+    validate_bound_values(descriptor, &input.base_url, encrypted.is_some())?;
+    if input.auth_kind == AuthKind::Bearer && encrypted.is_none() {
+        return Err(ApiError::new(400, "SECRET_REQUIRED"));
+    }
+    let old_settings = state
+        .store
+        .verification_settings(&id)
+        .map_err(ApiError::storage)?;
+    let was_enabled = old_settings.enabled;
+    let previous_models = old.as_ref().map(|record| record.source.models.clone());
+    let next_settings = input.verification.clone();
+    if let Some(settings) = &next_settings {
+        validate_verification_settings(settings, &input.models)?;
+    }
+    let source = Source {
+        id,
+        name: input.name,
+        base_url: input.base_url,
+        auth_kind: input.auth_kind,
+        plugin_id,
+        enabled: input.enabled,
+        allow_private: input.allow_private,
+        is_demo: false,
+        models: input.models,
+        has_secret: encrypted.is_some(),
+        status: "untested".into(),
+        last_error: None,
+        updated_at: now_ms(),
+    };
+    let saved = if let Some(expected) = old {
+        state
+            .store
+            .save_source_with_verification_if_current(
+                &expected,
+                source,
+                encrypted,
+                next_settings.as_ref(),
+            )
+            .map_err(ApiError::storage)?
+            .ok_or_else(|| ApiError::new(409, "SOURCE_CHANGED"))?
+    } else {
+        state
+            .store
+            .save_source_with_verification(source, encrypted, next_settings.as_ref())
+            .map_err(ApiError::storage)?
+    };
+    let newly_selected = previous_models
+        .as_ref()
+        .is_some_and(|previous| saved.models.iter().any(|model| !previous.contains(model)));
+    if previous_models.is_none()
+        || newly_selected
+        || (!was_enabled
+            && next_settings
+                .as_ref()
+                .is_some_and(|settings| settings.enabled))
+    {
+        enqueue_automatic(state, &saved, "source_saved")?;
+    }
+    Ok(saved)
+}
+
+fn validate_verification_settings(
+    settings: &VerificationSettings,
+    models: &[String],
+) -> Result<(), ApiError> {
+    let selected: std::collections::HashSet<_> = settings.models.iter().collect();
+    if selected.len() > 20
+        || selected.len() != settings.models.len()
+        || settings.models.iter().any(|m| !models.contains(m))
+        || (settings.enabled && selected.is_empty())
+    {
+        return Err(ApiError::new(400, "INVALID_VERIFICATION_SELECTION"));
+    }
+    Ok(())
+}
+
+/// Resolves the adapter a source is bound to.
+///
+/// An omitted `plugin_id` keeps whatever the source already used, or the
+/// built-in adapter for a new source. A named plugin must be registered: the
+/// gateway never falls back to a different adapter, because silently routing a
+/// source through an adapter it did not ask for is how a credential ends up at
+/// the wrong upstream.
+fn resolve_plugin(
+    state: &GatewayContext,
+    input: &SourceInput,
+    old: Option<&SourceRecord>,
+) -> Result<String, ApiError> {
+    let requested = input
+        .plugin_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned)
+        .or_else(|| old.map(|record| record.source.plugin_id.clone()))
+        .unwrap_or_else(|| gateway_plugin_registry::default_plugin_id().to_owned());
+    if !state.plugins.contains(&requested) {
+        return Err(ApiError::new(400, "PLUGIN_NOT_AVAILABLE"));
+    }
+    Ok(requested)
+}
+
+pub(crate) fn runnable_plugin<'a>(
+    state: &'a GatewayContext,
+    plugin_id: &str,
+    status: u16,
+) -> Result<&'a gateway_plugin_api::PluginDescriptor, ApiError> {
+    let Some(descriptor) = state.plugins.get(plugin_id).map(|p| &p.descriptor) else {
+        // Count it here so the metric reflects real rejections rather than
+        // requiring a separate instrumentation point at every call site.
+        state.metrics.record_rejection("PLUGIN_NOT_AVAILABLE");
+        return Err(ApiError::new(status, "PLUGIN_NOT_AVAILABLE"));
+    };
+    if let Some(reason) = descriptor.unavailable_reason() {
+        state.metrics.record_rejection(reason);
+        return Err(ApiError::new(status, reason));
+    }
+    Ok(descriptor)
+}
+
+fn validate_bound_values(
+    descriptor: &gateway_plugin_api::PluginDescriptor,
+    base_url: &str,
+    has_secret: bool,
+) -> Result<(), ApiError> {
+    use gateway_plugin_api::FieldBinding;
+    let (auth, source) = descriptor.effective_schemas();
+    for field in auth
+        .fields
+        .iter()
+        .chain(&source.fields)
+        .filter(|field| field.required)
+    {
+        match field.binding {
+            Some(FieldBinding::BaseUrl) if base_url.trim().is_empty() => {
+                return Err(ApiError::new(400, "BASE_URL_REQUIRED"))
+            }
+            Some(FieldBinding::Secret) if !has_secret => {
+                return Err(ApiError::new(400, "SECRET_REQUIRED"))
+            }
+            // allow_private is a strongly typed bool in both input and storage:
+            // false is a present value, not a missing required field.
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_chat(
+    state: &GatewayContext,
+    source: &Source,
+    request: &gateway_domain::CanonicalRequest,
+) -> Result<(), ApiError> {
+    let descriptor = runnable_plugin(state, &source.plugin_id, 503)?;
+    if !descriptor.model_policy.allows(&request.model) {
+        return Err(ApiError::new(400, "PLUGIN_MODEL_NOT_ALLOWED"));
+    }
+    let uses_tools = request.tools.is_some()
+        || request.tool_choice.is_some()
+        || request.messages.iter().any(|message| {
+            message.role == "tool" || message.tool_calls.is_some() || message.tool_call_id.is_some()
+        });
+    if (request.stream && !descriptor.capabilities.streaming)
+        || (uses_tools && !descriptor.capabilities.tool_calling)
+    {
+        return Err(ApiError::new(400, "PLUGIN_CAPABILITY_UNSUPPORTED"));
+    }
+    validate_bound_values(descriptor, &source.base_url, source.has_secret)
+}
+
+fn enqueue_automatic(
+    state: &GatewayContext,
+    saved: &Source,
+    trigger: &str,
+) -> Result<(), ApiError> {
+    let id = &saved.id;
+    let settings = state
+        .store
+        .verification_settings(id)
+        .map_err(ApiError::storage)?;
+    let snapshot = state
+        .store
+        .probe_source(id)
+        .map_err(ApiError::storage)?
+        .ok_or_else(|| ApiError::new(404, "SOURCE_NOT_FOUND"))?;
+    if serde_json::to_value(&snapshot.record.source).ok() != serde_json::to_value(saved).ok() {
+        return Ok(()); // A later edit must not inherit this event's permission to probe.
+    }
+    if settings.enabled && snapshot.record.source.enabled && !snapshot.record.source.is_demo {
+        state
+            .store
+            .enqueue_verification(id, snapshot.revision, &settings.models, trigger, true)
+            .map_err(|_| ApiError::new(409, "VERIFICATION_NOT_QUEUED"))?;
+    }
+    Ok(())
+}
+
+/// Probe one endpoint without spending chat quota.
+///
+/// Asks the upstream for its model list. That exercises DNS, TLS, reachability,
+/// the configured path, and the credential — everything an endpoint needs — while
+/// costing no completion tokens. It deliberately does not judge any model: use
+/// the per-model verification for that.
+pub async fn probe_endpoint(
+    State(state): State<GatewayContext>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    let record = state
+        .store
+        .source(&id)
+        .map_err(ApiError::storage)?
+        .ok_or_else(|| ApiError::new(404, "SOURCE_NOT_FOUND"))?;
+    let source = record.source.clone();
+    if !source.enabled {
+        return Err(ApiError::new(409, "SOURCE_DISABLED"));
+    }
+    let profile = transport_profile(&state, &source)?;
+    let secret = secret(&state, &record)?;
+    let started = std::time::Instant::now();
+    match state
+        .relay
+        .models_with_profile(&source, secret.as_deref(), &profile)
+        .await
+    {
+        Ok(models) => {
+            let duration_ms = started.elapsed().as_millis() as u64;
+            let _ = state
+                .store
+                .set_source_status_if_current(&record, "verified", None);
+            Ok(Json(json!({
+                "reachable": true,
+                "model_count": models.len(),
+                "duration_ms": duration_ms,
+                "error_code": Value::Null,
+            })))
+        }
+        Err(error) => {
+            let duration_ms = started.elapsed().as_millis() as u64;
+            // Endpoint reachability and credential validity are distinct failures;
+            // report which one happened without echoing upstream text.
+            let health = match error.code.as_str() {
+                "upstream_authentication_failed" => "auth_error",
+                "upstream_rate_limited" | "upstream_quota_exceeded" => "error",
+                _ => "error",
+            };
+            let _ = state
+                .store
+                .set_source_status_if_current(&record, health, Some(&error.code));
+            Ok(Json(json!({
+                "reachable": false,
+                "model_count": 0,
+                "duration_ms": duration_ms,
+                "error_code": error.code,
+            })))
+        }
+    }
+}
+
+pub async fn delete(
+    State(state): State<GatewayContext>,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    if !state.store.delete_source(&id).map_err(ApiError::storage)? {
+        return Err(ApiError::new(404, "SOURCE_NOT_FOUND"));
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub fn secret(state: &GatewayContext, record: &SourceRecord) -> Result<Option<String>, ApiError> {
+    record
+        .encrypted_secret
+        .as_ref()
+        .map(|encrypted| {
+            state
+                .vault
+                .decrypt(encrypted, &record.source.id)
+                .map_err(ApiError::vault)
+        })
+        .transpose()
+}
+
+/// The transport profile of the plugin a source is bound to.
+///
+/// An unregistered plugin is an error, never a silent default: a source has no
+/// defined upstream behaviour without the adapter it was bound to.
+pub fn transport_profile(
+    state: &GatewayContext,
+    source: &Source,
+) -> Result<gateway_relay::TransportProfile, ApiError> {
+    let descriptor = runnable_plugin(state, &source.plugin_id, 503)?;
+    validate_bound_values(descriptor, &source.base_url, source.has_secret)?;
+    state
+        .plugins
+        .transport_profile(&source.plugin_id)
+        .map(|profile| gateway_relay::TransportProfile {
+            chat_path: profile.chat_path,
+            models_path: profile.models_path,
+            auth: match profile.auth {
+                gateway_plugin_registry::RelayAuth::Bearer => gateway_relay::AuthPlacement::Bearer,
+                gateway_plugin_registry::RelayAuth::Header(name) => {
+                    gateway_relay::AuthPlacement::Header(name)
+                }
+                gateway_plugin_registry::RelayAuth::None => gateway_relay::AuthPlacement::None,
+            },
+            api_version_header: profile.api_version_header,
+            api_version: profile.api_version,
+            request_fields: gateway_relay::RequestFieldMap {
+                model: profile.request_fields.model,
+                messages: profile.request_fields.messages,
+                stream: profile.request_fields.stream,
+                max_tokens: profile.request_fields.max_tokens,
+                temperature: profile.request_fields.temperature,
+                tools: profile.request_fields.tools,
+                tool_choice: profile.request_fields.tool_choice,
+                fixed: profile.request_fields.fixed,
+            },
+        })
+        .ok_or_else(|| ApiError::new(503, "PLUGIN_NOT_AVAILABLE"))
+}
+
+pub async fn sync_models(
+    State(state): State<GatewayContext>,
+    Path(id): Path<String>,
+) -> Result<Json<Source>, ApiError> {
+    let record = state
+        .store
+        .source(&id)
+        .map_err(ApiError::storage)?
+        .ok_or_else(|| ApiError::new(404, "SOURCE_NOT_FOUND"))?;
+    if !record.source.enabled {
+        return Err(ApiError::new(409, "SOURCE_DISABLED"));
+    }
+    let profile = transport_profile(&state, &record.source)?;
+    let descriptor = runnable_plugin(&state, &record.source.plugin_id, 503)?;
+    let secret = secret(&state, &record)?;
+    let mut models = state
+        .relay
+        .models_with_profile(&record.source, secret.as_deref(), &profile)
+        .await?;
+    models.sort();
+    models.dedup();
+    if models.iter().any(|model| {
+        model.trim() != model || model.is_empty() || model.len() > 256 || model.contains('@')
+    }) {
+        return Err(ApiError::new(502, "INVALID_MODEL_ID"));
+    }
+    models.retain(|model| descriptor.model_policy.allows(model));
+    // Apply only to the unchanged snapshot; never resurrect or overwrite a newer source.
+    let saved = state
+        .store
+        .update_models_with_verification_if_current(&record, models)
+        .map_err(ApiError::storage)?
+        .ok_or_else(|| ApiError::new(409, "SOURCE_CHANGED"))?;
+    enqueue_automatic(&state, &saved, "models_synced")?;
+    Ok(Json(saved))
+}
+
+pub async fn test(
+    State(state): State<GatewayContext>,
+    Path(id): Path<String>,
+    Json(input): Json<TestInput>,
+) -> Result<Json<Value>, ApiError> {
+    Ok(Json(
+        crate::verification::test_model(state, id, input.model).await?,
+    ))
+}
+
+pub async fn models(State(state): State<GatewayContext>) -> Result<Json<Value>, ApiError> {
+    let sources = state.store.sources().map_err(ApiError::storage)?;
+    let mut data = Vec::new();
+    for source in sources.iter().filter(|source| source.enabled) {
+        let Ok(descriptor) = runnable_plugin(&state, &source.plugin_id, 503) else {
+            continue;
+        };
+        if validate_bound_values(descriptor, &source.base_url, source.has_secret).is_err() {
+            continue;
+        }
+        for model in source
+            .models
+            .iter()
+            .filter(|model| descriptor.model_policy.allows(model))
+        {
+            data.push(
+                json!({"id":format!("{model}@{}", source.id),"object":"model",
+                "created":source.updated_at/1000,"owned_by":source.id}),
+            );
+        }
+    }
+    Ok(Json(json!({"object":"list","data":data})))
+}

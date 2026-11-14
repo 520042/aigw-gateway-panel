@@ -1,0 +1,67 @@
+import { adminToken, notifyAuthRequired } from './auth';
+import type { AccessKey, EndpointProbe, Health, KeyCreated, PluginList, RequestRecord, Source, SourceInput, SourceTest, VerificationState, VerificationBatch, VerificationSettings } from './types';
+import type { MessageKey } from '../i18n';
+
+export class ApiError extends Error {
+  constructor(public status: number, public code: string, public requestId = '', public kind: MessageKey = 'httpError') {
+    super(code);
+    this.name = 'ApiError';
+  }
+}
+export function object(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === 'object' ? value as Record<string, unknown> : {};
+}
+export async function apiRequest(path: string, init: RequestInit = {}): Promise<Response> {
+  const headers = new Headers(init.headers);
+  if (!headers.has('Accept')) headers.set('Accept', 'application/json');
+  if (init.body || ['POST', 'PUT', 'PATCH'].includes(init.method ?? '')) headers.set('Content-Type', 'application/json');
+  const token = adminToken();
+  if (token) headers.set('X-Gateway-Admin', token);
+  let response: Response;
+  try {
+    response = await fetch(`/api/v1${path}`, { ...init, headers, credentials: 'same-origin', cache: 'no-store', redirect: 'error' });
+  } catch (error) {
+    if (init.signal?.aborted) throw error;
+    throw new ApiError(0, 'NETWORK_ERROR', '', 'networkError');
+  }
+  init.signal?.throwIfAborted();
+  if (response.status === 401 && token === adminToken()) notifyAuthRequired();
+  if (!response.ok) {
+    const data: unknown = await response.json().catch(() => null);
+    const detail = object(object(data).error);
+    throw new ApiError(response.status, typeof detail.code === 'string' ? detail.code : `HTTP_${response.status}`,
+      typeof detail.request_id === 'string' ? detail.request_id : response.headers.get('X-Gateway-Request-Id') ?? '',
+      response.status === 401 ? 'authError' : 'httpError');
+  }
+  return response;
+}
+async function json<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await apiRequest(path, init);
+  if (response.status === 204) return undefined as T;
+  try { return await response.json() as T; } catch { throw new ApiError(response.status, 'INVALID_JSON', '', 'unexpectedResponse'); }
+}
+const body = (value: unknown) => JSON.stringify(value);
+const idPath = (kind: string, id: string) => `/${kind}/${encodeURIComponent(id)}`;
+export const api = {
+  health: (signal?: AbortSignal) => json<Health>('/health', { signal }),
+  plugins: (signal?: AbortSignal) => json<PluginList>('/plugins', { signal }),
+  sources: (signal?: AbortSignal) => json<Source[]>('/sources', { signal }),
+  saveSource: (input: SourceInput, id?: string) => json<Source>(id ? idPath('sources', id) : '/sources', { method: id ? 'PUT' : 'POST', body: body(input) }),
+  deleteSource: (id: string) => json<void>(idPath('sources', id), { method: 'DELETE' }),
+  syncSource: (id: string) => json<Source>(`${idPath('sources', id)}/sync`, { method: 'POST' }),
+  probeSource: (id: string) => json<EndpointProbe>(`${idPath('sources', id)}/probe`, { method: 'POST' }),
+  testSource: (id: string, model: string) => json<SourceTest>(`${idPath('sources', id)}/test`, { method: 'POST', body: body({ model }) }),
+  verification: (id: string, signal?: AbortSignal) => json<VerificationState>(`${idPath('sources', id)}/verification`, { signal }),
+  verifyModels: (id: string, models: string[]) => json<VerificationBatch | null>(`${idPath('sources', id)}/verification`, { method: 'POST', body: body({ models }) }),
+  stopVerification: (id: string, batch_id?: string) => json<{ cancelled: number }>(`${idPath('sources', id)}/verification/stop`, { method: 'POST', body: body({ batch_id }) }),
+  keys: (signal?: AbortSignal) => json<AccessKey[]>('/keys', { signal }),
+  createKey: (label: string) => json<KeyCreated>('/keys', { method: 'POST', body: body({ label }) }),
+  rotateKey: (id: string) => json<KeyCreated>(`${idPath('keys', id)}/rotate`, { method: 'POST' }),
+  enableKey: (id: string, enabled: boolean) => json<AccessKey>(idPath('keys', id), { method: 'PATCH', body: body({ enabled }) }),
+  deleteKey: (id: string) => json<void>(idPath('keys', id), { method: 'DELETE' }),
+  requests: (signal?: AbortSignal) => json<RequestRecord[]>('/requests', { signal }),
+};
+export function sourceInput(source: Source, enabled = source.enabled, verification?: VerificationSettings): SourceInput {
+  return { name: source.name, base_url: source.base_url, auth_kind: source.auth_kind, plugin_id: source.plugin_id, enabled,
+    allow_private: source.allow_private, models: source.models, clear_secret: false, ...(verification ? { verification } : {}) };
+}

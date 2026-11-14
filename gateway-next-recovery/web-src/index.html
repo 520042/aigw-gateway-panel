@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark light" />
+    <script>
+      (function () {
+        var theme = 'dark', language = 'zh';
+        try {
+          var savedTheme = localStorage.getItem('gateway.console.theme');
+          if (savedTheme === 'light' || savedTheme === 'dark') theme = savedTheme;
+        } catch (_) {}
+        try { if (localStorage.getItem('gateway.console.language') === 'en') language = 'en'; } catch (_) {}
+        document.documentElement.dataset.theme = theme;
+        document.documentElement.lang = language === 'en' ? 'en' : 'zh-CN';
+        document.documentElement.style.colorScheme = theme;
+      })();
+    </script>
+    <style>html{background:#0c0b12;color:#efedf7;color-scheme:dark}html[data-theme=light]{background:#f6f3fb;color:#2b243c;color-scheme:light}body{margin:0}</style>
+    <title>gateway·next — 控制台 / Console</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <noscript>请启用 JavaScript 以使用控制台。 Enable JavaScript to use the console.</noscript>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
