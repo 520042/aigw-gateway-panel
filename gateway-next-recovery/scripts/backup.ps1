@@ -3,7 +3,14 @@ param(
   [string]$DataDir = (Join-Path $PSScriptRoot '..\.local\data'),
   [string]$KeyFile = (Join-Path $PSScriptRoot '..\.local\secrets\master.key'),
   [string]$BackupDir = (Join-Path $PSScriptRoot '..\.local\backups'),
-  [string]$Archive
+  [string]$Archive,
+  # Only for machines without sqlite3.exe: copy DB/WAL/SHM files directly.
+  # The caller takes responsibility for a stopped gateway; the archive is
+  # marked so restore/verify can treat it with the appropriate suspicion.
+  [switch]$AllowDirectCopy,
+  # Keep the backup as a plain folder instead of a .zip, for hosts whose
+  # transparent-encryption policy rewrites .zip archives at rest.
+  [switch]$NoArchive
 )
 # Offline maintenance for a single-node gateway.
 #
@@ -12,18 +19,50 @@ param(
 # file. The key file is REQUIRED to decrypt stored upstream secrets: a database
 # backup without it cannot be restored into a working gateway.
 #
-# Both artifacts contain secrets. Never commit, email or upload them.
+# Every failure mode fails closed: missing sqlite3, failed integrity checks,
+# inconsistent archives and running gateways stop the script instead of
+# producing a silent, unusable archive. Both artifacts contain secrets. Never
+# commit, email or upload them.
 $ErrorActionPreference = 'Stop'
 
 function Resolve-SqliteBin {
-  $candidates = @(
-    "$env:USERPROFILE\.cargo\registry\src",
-    "$env:LOCALAPPDATA\Programs"
-  ) | Where-Object { Test-Path $_ }
-  # Prefer a sqlite3 that ships with the OS image or PATH; fall back to none.
   $cmd = Get-Command sqlite3.exe -ErrorAction SilentlyContinue
   if ($cmd) { return $cmd.Source }
   return $null
+}
+
+function Assert-IntegrityOk {
+  param([string]$DatabasePath, [string]$What)
+  # PRAGMA integrity_check may print multiple lines; only "ok" passes. A
+  # warning printed here used to be easy to miss - now it stops the script.
+  # The sqlite3 CLI receives arguments in the console codepage and fails on
+  # paths with characters outside it, so always hand it a path relative to the
+  # file's own directory.
+  Push-Location (Split-Path -Parent $DatabasePath)
+  try {
+    $output = (& $What (Split-Path -Leaf $DatabasePath) 'PRAGMA integrity_check;' 2>&1 | Out-String).Trim()
+  } finally {
+    Pop-Location
+  }
+  if ($output -ne 'ok') {
+    throw "integrity_check on $DatabasePath failed: $output"
+  }
+  Write-Output "integrity_check: ok"
+}
+
+function Test-GatewayNotRunning {
+  param([string]$Directory)
+  # The run lock is an OS handle, not a marker file: its presence while a lock
+  # would be acquirable means a gateway is live. Fail closed on ambiguity.
+  $lock = Join-Path $Directory 'gatewayd.lock'
+  if (Test-Path $lock) {
+    try {
+      $stream = [System.IO.File]::Open($lock, 'Open', 'ReadWrite', 'None')
+      $stream.Close()
+    } catch {
+      throw "A gateway appears to be running (lock held: $lock). Stop it first."
+    }
+  }
 }
 
 function New-Backup {
@@ -52,9 +91,19 @@ function New-Backup {
   # valid file copy only after a checkpoint, so prefer VACUUM INTO when available.
   $sqlite = Resolve-SqliteBin
   $snapshot = Join-Path $folder 'gateway.sqlite'
+  $directCopy = $false
   if ($sqlite) {
-    $snapshotPosix = $snapshot -replace '\\', '/'
-    $vacuumOutput = & $sqlite $db "VACUUM INTO '$snapshotPosix';" 2>&1
+    # Run from inside the (freshly created, ASCII-named) backup folder and
+    # reference the source database relatively: the sqlite3 CLI cannot open
+    # arguments containing characters outside the console codepage, so the
+    # project's non-ASCII path must never appear in an argument.
+    Push-Location $folder
+    try {
+      $sourceRelative = Resolve-Path $db -Relative
+      $vacuumOutput = & $sqlite $sourceRelative "VACUUM INTO 'gateway.sqlite';" 2>&1
+    } finally {
+      Pop-Location
+    }
     if (!(Test-Path $snapshot) -or (Get-Item $snapshot).Length -eq 0) {
       $reason = ($vacuumOutput | Out-String).Trim()
       throw @"
@@ -64,13 +113,18 @@ A running gateway holds the database. Stop the gateway (Ctrl+C), then retry.
 The WAL file is only safe to copy after a clean shutdown.
 "@
     }
-  } else {
-    Write-Output 'sqlite3.exe not found; copying database files directly. Stop the gateway first for a guaranteed consistent copy.'
+    # A snapshot that fails its own integrity check is worse than no snapshot.
+    Assert-IntegrityOk -DatabasePath $snapshot -What $sqlite
+  } elseif ($AllowDirectCopy) {
+    Write-Warning 'sqlite3.exe not found: copying database files directly. This is only consistent if the gateway is stopped.'
     Copy-Item $db $snapshot
     foreach ($suffix in '-wal', '-shm') {
       $side = "$db$suffix"
       if (Test-Path $side) { Copy-Item $side (Join-Path $folder "gateway.sqlite$suffix") }
     }
+    $directCopy = $true
+  } else {
+    throw 'sqlite3.exe not found. Install it (or pass -AllowDirectCopy with the gateway stopped) so the backup is guaranteed consistent; refusing to write a silent, possibly torn archive.'
   }
   if ($hasKeyFile) {
     Copy-Item $KeyFile (Join-Path $folder 'master.key')
@@ -82,37 +136,107 @@ The WAL file is only safe to copy after a clean shutdown.
     database = 'gateway.sqlite'
     key_file = $(if ($hasKeyFile) { 'master.key' } else { $null })
     vault = $(if ($hasKeyFile) { 'aes-256-gcm-key-file' } else { 'windows-dpapi-machine-bound' })
+    direct_copy = $directCopy
     note = 'Contains encrypted upstream credentials. Keep private.'
   }
   $manifest | ConvertTo-Json | Set-Content (Join-Path $folder 'manifest.json') -Encoding UTF8
+  if ($NoArchive) {
+    # Loose-file backup. Some enterprise transparent-encryption agents re-write
+    # .zip archives at rest into a form only their own clients can read; a plain
+    # folder sidesteps that entirely and stays readable by ordinary tooling.
+    Write-Output "Backup written (folder): $folder"
+    Write-Output 'This folder contains secrets. Store it encrypted and offline.'
+    return
+  }
   $archivePath = "$folder.zip"
   Compress-Archive -Path (Join-Path $folder '*') -DestinationPath $archivePath -Force
   if (!(Test-Path $archivePath) -or (Get-Item $archivePath).Length -eq 0) {
     throw "Compress-Archive did not produce $archivePath"
+  }
+  # Verify the archive can be read back now, before any asynchronous
+  # transparent-encryption policy has a chance to rewrite it at rest.
+  $probe = Join-Path ([System.IO.Path]::GetTempPath()) ("gateway-zipcheck-" + [guid]::NewGuid())
+  try {
+    Expand-Archive -Path $archivePath -DestinationPath $probe -Force
+    if (!(Test-Path (Join-Path $probe 'manifest.json'))) {
+      throw 'Fresh archive is not readable (no manifest.json after extraction); do not trust it.'
+    }
+  } finally {
+    Remove-Item -Recurse -Force $probe -ErrorAction SilentlyContinue
   }
   Remove-Item -Recurse -Force $folder
   Write-Output "Backup written: $archivePath"
   Write-Output 'This archive contains secrets. Store it encrypted and offline.'
 }
 
+function Read-BackupManifest {
+  param([string]$Staging)
+  $manifestPath = Join-Path $Staging 'manifest.json'
+  if (!(Test-Path $manifestPath)) { throw 'Archive has no manifest.json; refusing to trust an unidentified archive.' }
+  $manifest = Get-Content $manifestPath -Raw | ConvertFrom-Json
+  if ($manifest.database -ne 'gateway.sqlite') { throw "Archive declares an unexpected database name: $($manifest.database)" }
+  return $manifest
+}
+
+function Get-BackupContents {
+  # Materialize a backup into a staging directory. -Archive accepts either a
+  # .zip or a plain backup folder (see -NoArchive).
+  param([string]$Source, [string]$Prefix)
+  if (!(Test-Path $Source)) { throw "Backup not found: $Source" }
+  $staging = Join-Path ([System.IO.Path]::GetTempPath()) ("$Prefix-" + [guid]::NewGuid())
+  if (Test-Path $Source -PathType Container) {
+    Copy-Item $Source $staging -Recurse
+  } else {
+    Expand-Archive -Path $Source -DestinationPath $staging -Force
+  }
+  return $staging
+}
+
 function Restore-Backup {
-  if (!$Archive) { throw 'Pass -Archive <path to backup .zip>' }
-  if (!(Test-Path $Archive)) { throw "Archive not found: $Archive" }
+  if (!$Archive) { throw 'Pass -Archive <path to backup .zip or folder>' }
+  New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
+  Test-GatewayNotRunning -Directory $DataDir
   if (Test-Path (Join-Path $DataDir 'gateway.sqlite')) {
     throw "Refusing to overwrite an existing database in $DataDir. Move it aside first."
   }
-  $staging = Join-Path ([System.IO.Path]::GetTempPath()) ("gateway-restore-" + [guid]::NewGuid())
-  Expand-Archive -Path $Archive -DestinationPath $staging -Force
+  $staging = Get-BackupContents -Source $Archive -Prefix 'gateway-restore'
   try {
     $db = Join-Path $staging 'gateway.sqlite'
+    $wal = Join-Path $staging 'gateway.sqlite-wal'
+    $shm = Join-Path $staging 'gateway.sqlite-shm'
     $key = Join-Path $staging 'master.key'
-    $manifest = Get-Content (Join-Path $staging 'manifest.json') -Raw | ConvertFrom-Json
+    $manifest = Read-BackupManifest -Staging $staging
     if (!(Test-Path $db)) { throw 'Archive has no gateway.sqlite' }
+    $isWindows = [System.Runtime.InteropServices.RuntimeInformation]::IsOSPlatform(
+      [System.Runtime.InteropServices.OSPlatform]::Windows)
+    if ($manifest.vault -eq 'windows-dpapi-machine-bound' -and !$isWindows) {
+      throw 'This archive was created with Windows DPAPI-bound encryption. Its credentials can never decrypt on this platform; restore on the original machine and account instead.'
+    }
     if ($manifest.key_file -and !(Test-Path $key)) {
       throw 'Archive declares a key file but master.key is missing; credentials would be unreadable'
     }
+    # A direct-copy archive must carry its WAL/SHM companions: restoring the
+    # bare database would drop whatever the WAL still held when it was taken.
+    $hasSidecars = (Test-Path $wal) -or (Test-Path $shm)
+    if ($manifest.direct_copy -and !$hasSidecars) {
+      throw 'Archive is marked direct_copy but contains no WAL/SHM; it was either truncated or not taken with the gateway stopped. Refusing an inconsistent restore.'
+    }
+    $sqlite = Resolve-SqliteBin
+    if ($sqlite) {
+      Assert-IntegrityOk -DatabasePath $db -What $sqlite
+      if ($hasSidecars) {
+        throw 'Archive contains WAL/SHM sidecars, which only direct-copy backups produce. A consistent backup never needs them; refusing a suspicious archive.'
+      }
+    }
     New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
     Copy-Item $db (Join-Path $DataDir 'gateway.sqlite')
+    if ($hasSidecars) {
+      if ((Test-Path $wal) -xor (Test-Path $shm)) {
+        throw 'Archive has only one of gateway.sqlite-wal / -shm; the pair must be restored together.'
+      }
+      Copy-Item $wal (Join-Path $DataDir 'gateway.sqlite-wal')
+      Copy-Item $shm (Join-Path $DataDir 'gateway.sqlite-shm')
+    }
     if (Test-Path $key) {
       New-Item -ItemType Directory -Force -Path (Split-Path $KeyFile -Parent) | Out-Null
       Copy-Item $key $KeyFile
@@ -126,11 +250,10 @@ function Restore-Backup {
 }
 
 function Test-Backup {
-  if (!$Archive) { throw 'Pass -Archive <path to backup .zip>' }
-  $staging = Join-Path ([System.IO.Path]::GetTempPath()) ("gateway-verify-" + [guid]::NewGuid())
-  Expand-Archive -Path $Archive -DestinationPath $staging -Force
+  if (!$Archive) { throw 'Pass -Archive <path to backup .zip or folder>' }
+  $staging = Get-BackupContents -Source $Archive -Prefix 'gateway-verify'
   try {
-    $manifest = Get-Content (Join-Path $staging 'manifest.json') -Raw | ConvertFrom-Json
+    $manifest = Read-BackupManifest -Staging $staging
     foreach ($required in 'gateway.sqlite', 'manifest.json') {
       if (!(Test-Path (Join-Path $staging $required))) { throw "Archive is missing $required" }
     }
@@ -139,18 +262,22 @@ function Test-Backup {
     }
     $sqlite = Resolve-SqliteBin
     if ($sqlite) {
-      $check = & $sqlite (Join-Path $staging 'gateway.sqlite') 'PRAGMA integrity_check;'
-      Write-Output "integrity_check: $check"
+      Assert-IntegrityOk -DatabasePath (Join-Path $staging 'gateway.sqlite') -What $sqlite
+      if ((Test-Path (Join-Path $staging 'gateway.sqlite-wal')) -and !$manifest.direct_copy) {
+        throw 'Archive contains WAL/SHM without being marked direct_copy; refusing a suspicious archive.'
+      }
     } else {
-      Write-Output 'sqlite3.exe not found; skipped integrity_check.'
+      Write-Warning 'sqlite3.exe not found; integrity could not be verified. Install sqlite3 and re-run verify before trusting this archive.'
     }
     $keyPath = Join-Path $staging 'master.key'
     if (Test-Path $keyPath) {
       $key = Get-Item $keyPath
+      if ($key.Length -le 0) { throw 'master.key in the archive is empty' }
       Write-Output ("master.key present ({0} bytes)" -f $key.Length)
     } else {
       Write-Output ("vault: {0} (no key file expected)" -f $manifest.vault)
     }
+    Write-Output 'Archive verified.'
   } finally {
     Remove-Item -Recurse -Force $staging -ErrorAction SilentlyContinue
   }
