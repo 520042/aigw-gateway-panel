@@ -1,0 +1,32 @@
+# systemd unit for a single-node gateway on a Linux server.
+#
+# Install:
+#   sudo cp deploy/gatewayd.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now gatewayd
+#
+# Secrets: put the admin token in /etc/gateway/gatewayd.env (mode 600), never
+# in this unit file or in the repository:
+#   GATEWAY_ADMIN_TOKEN=<at least 24 chars>
+[Unit]
+Description=gateway-next personal AI aggregation relay
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=gateway
+Group=gateway
+EnvironmentFile=-/etc/gateway/gatewayd.env
+ExecStart=/usr/local/bin/gatewayd --host 127.0.0.1 --port 8830 --data-dir /var/lib/gateway --key-file /etc/gateway/master.key
+Restart=on-failure
+RestartSec=3
+# The gateway is meant to sit behind a TLS reverse proxy (nginx/Caddy) that
+# also supplies the Host allowlist via --allow-host.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/gateway
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
