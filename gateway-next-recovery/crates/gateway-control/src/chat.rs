@@ -53,6 +53,20 @@ impl Journal {
         self.record.error_code = error.map(String::from);
         self.record.duration_ms = self.start.elapsed().as_millis() as u64;
         self.state.metrics.record_request(status);
+        // One structured line per completed call, carrying the same request id
+        // the client saw. Only allowlisted fields are emitted.
+        crate::reqlog::emit(&crate::reqlog::RequestLog {
+            request_id: &self.record.id,
+            route: "/v1/chat/completions",
+            method: "POST",
+            status: http_status,
+            error_code: error,
+            key_id: self.record.key_id.as_deref(),
+            source_id: Some(&self.record.source_id),
+            model: Some(&self.record.model),
+            stream: Some(self.record.stream),
+            duration_ms: self.record.duration_ms,
+        });
         if self.state.store.record(&self.record).is_err() {
             eprintln!("request_record_persist_failed id={}", self.record.id);
         }

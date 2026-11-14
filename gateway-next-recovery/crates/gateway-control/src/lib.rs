@@ -6,6 +6,7 @@ pub mod error;
 mod keys;
 pub mod metrics;
 mod oauth;
+pub mod reqlog;
 mod routes;
 mod sources;
 pub mod subscriptions;
