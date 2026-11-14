@@ -314,7 +314,7 @@ pub async fn probe_endpoint(
         return Err(ApiError::new(409, "SOURCE_DISABLED"));
     }
     let profile = transport_profile(&state, &source)?;
-    let secret = secret(&state, &record)?;
+    let secret = crate::subscriptions::resolve_credential(&state, &record).await?;
     let started = std::time::Instant::now();
     let (auth, models_endpoint, reachable, status, error_code, model_count) = match state
         .relay
@@ -454,7 +454,7 @@ pub async fn sync_models(
     }
     let profile = transport_profile(&state, &record.source)?;
     let descriptor = runnable_plugin(&state, &record.source.plugin_id, 503)?;
-    let secret = secret(&state, &record)?;
+    let secret = crate::subscriptions::resolve_credential(&state, &record).await?;
     let mut models = state
         .relay
         .models_with_profile(&record.source, secret.as_deref(), &profile)

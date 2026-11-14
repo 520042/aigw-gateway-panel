@@ -5,6 +5,7 @@ pub mod error;
 mod keys;
 pub mod metrics;
 mod sources;
+pub mod subscriptions;
 pub mod verification;
 
 use axum::{
@@ -34,6 +35,8 @@ pub struct GatewayContext {
     pub allowed_hosts: Arc<Vec<String>>,
     /// Process counters for the metrics endpoint.
     pub metrics: Arc<metrics::Metrics>,
+    /// Per-account refresh locks so concurrent 401s drive one token request.
+    pub subscription_refresh: Arc<subscriptions::RefreshSingleFlight>,
 }
 
 pub fn router(state: GatewayContext) -> Router {
@@ -48,6 +51,22 @@ pub fn router(state: GatewayContext) -> Router {
         .route("/api/v1/sources/:id/sync", post(sources::sync_models))
         .route("/api/v1/sources/:id/probe", post(sources::probe_endpoint))
         .route("/api/v1/sources/:id/test", post(sources::test))
+        .route(
+            "/api/v1/sources/:id/subscription",
+            axum::routing::put(subscriptions::link_source),
+        )
+        .route(
+            "/api/v1/subscriptions",
+            get(subscriptions::list).post(subscriptions::create),
+        )
+        .route(
+            "/api/v1/subscriptions/:id",
+            axum::routing::delete(subscriptions::delete),
+        )
+        .route(
+            "/api/v1/subscriptions/:id/refresh",
+            post(subscriptions::refresh),
+        )
         .route(
             "/api/v1/sources/:id/verification",
             get(verification::state).post(verification::enqueue),
@@ -95,7 +114,9 @@ async fn health(State(state): State<GatewayContext>) -> Result<Json<Health>, Api
         data_auth_required: true,
         limitations: vec![
             "text_chat_only".into(),
-            "subscriptions_not_implemented".into(),
+            // Generic OAuth2/static-token accounts exist; no specific platform
+            // is claimed as verified until its real flow has been exercised.
+            "subscriptions_generic_only".into(),
             "request_history_latest_200".into(),
             // Plugin support is descriptor-only; claiming otherwise would imply
             // third-party adapters already run inside this process.

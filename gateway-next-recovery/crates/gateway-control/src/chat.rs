@@ -1,4 +1,4 @@
-use crate::{sources, ApiError, GatewayContext};
+use crate::{sources, subscriptions, ApiError, GatewayContext};
 use axum::extract::FromRequest;
 use axum::{
     body::Body,
@@ -126,11 +126,13 @@ async fn execute_attributed(
     request.model = model.to_string();
     sources::validate_chat(&state, &source, &request)?;
     let profile = sources::transport_profile(&state, &source)?;
-    let secret = sources::secret(&state, &record)?;
     let request_id = new_id("req_");
     let mut journal = Journal {
         state: state.clone(),
-        source_snapshot: record,
+        source_snapshot: SourceRecord {
+            source: record.source.clone(),
+            encrypted_secret: record.encrypted_secret.clone(),
+        },
         start: Instant::now(),
         finished: false,
         record: RequestRecord {
@@ -148,15 +150,37 @@ async fn execute_attributed(
             created_at: now_ms(),
         },
     };
-    let upstream = match state
-        .relay
-        .send_with_profile(&source, &request, secret.as_deref(), &profile)
-        .await
-    {
-        Ok(response) => response,
-        Err(error) => {
-            journal.finish("error", error.status, Some(&error.code));
-            return Err(ApiError::from(error).request(&request_id));
+    // At most one authenticated retry, and only for sources backed by a
+    // subscription account whose token expired mid-flight: a 401 proves the
+    // upstream did not execute the request (no double billing), and nothing
+    // has been sent to the client yet (nothing to replay).
+    let mut retried_auth = false;
+    let upstream = loop {
+        let secret = subscriptions::resolve_credential(&state, &record).await?;
+        match state
+            .relay
+            .send_with_profile(&source, &request, secret.as_deref(), &profile)
+            .await
+        {
+            Ok(response) => break response,
+            Err(error) => {
+                let can_retry = !retried_auth
+                    && error.code == "upstream_authentication_failed"
+                    && state
+                        .store
+                        .subscription_for_source(&source.id)
+                        .map_err(ApiError::storage)?
+                        .is_some();
+                retried_auth = true;
+                if !can_retry {
+                    journal.finish("error", error.status, Some(&error.code));
+                    return Err(ApiError::from(error).request(&request_id));
+                }
+                if !subscriptions::refresh_from_401(&state, &source.id).await? {
+                    journal.finish("error", error.status, Some(&error.code));
+                    return Err(ApiError::from(error).request(&request_id));
+                }
+            }
         }
     };
     let mime = upstream

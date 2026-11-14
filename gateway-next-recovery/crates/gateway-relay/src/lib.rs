@@ -277,6 +277,34 @@ impl OpenAiRelay {
         .json(&request_body(request, &profile.request_fields)?);
         check_status(outbound.send().await.map_err(RelayError::from_transport)?).await
     }
+
+    /// POST a form to an OAuth2 token endpoint the administrator configured,
+    /// through the same guarded transport as chat traffic: private addresses
+    /// need explicit opt-in, redirects are refused and the answer is bounded.
+    /// The response body is returned for the caller to interpret; error
+    /// payloads are deliberately not echoed — only the sanitized code is.
+    pub async fn token_request(
+        &self,
+        url: &str,
+        allow_private: bool,
+        form: &[(&str, &str)],
+    ) -> Result<serde_json::Value, RelayError> {
+        security::base_url(url, allow_private)?;
+        let client = if allow_private {
+            &self.private_client
+        } else {
+            &self.public_client
+        };
+        let request = client
+            .post(url)
+            .header(header::ACCEPT, "application/json")
+            .form(form)
+            .timeout(MODELS_TIMEOUT);
+        let response =
+            check_status(request.send().await.map_err(RelayError::from_transport)?).await?;
+        let bytes = read_bounded(response, MAX_MODELS_BYTES).await?;
+        serde_json::from_slice(&bytes).map_err(|_| RelayError::invalid_response())
+    }
 }
 
 /// Build the outbound body, renaming mapped fields and adding fixed constants.

@@ -17,7 +17,9 @@ export function statusLabel(status: string, t: Translator): string {
     windows_dpapi: 'dpapi', aes_256_gcm: 'aesGcm', aes256gcm_key_file: 'aesGcm', untested: 'statusUnverified',
     auth_error: 'authFailed', running: 'running', text_chat_only: 'textOnly',
     reachable: 'statusReachable', path_error: 'statusPathError', unreachable: 'statusUnreachable',
-    subscriptions_not_implemented: 'noSubscriptions', request_history_latest_200: 'recent200',
+    active: 'statusActive', expiring: 'statusExpiring', expired: 'statusExpired', invalid: 'statusInvalid',
+    unknown: 'statusUnknown',
+    subscriptions_generic_only: 'subscriptionsGenericOnly', request_history_latest_200: 'recent200',
     plugins_descriptor_only: 'pluginRuntimeLimit',
   };
   return keys[status.toLowerCase()] ? t(keys[status.toLowerCase()]) : status;

@@ -141,6 +141,7 @@ async fn main() -> anyhow::Result<()> {
         admin_token: args.admin_token.map(Arc::new),
         allowed_hosts: Arc::new(allowed_hosts),
         metrics: Arc::new(gateway_control::metrics::Metrics::new()),
+        subscription_refresh: Arc::default(),
     };
     let verifier = gateway_control::verification::VerificationRunner::start(state.clone())
         .map_err(|_| anyhow::anyhow!("verification worker initialization failed"))?;

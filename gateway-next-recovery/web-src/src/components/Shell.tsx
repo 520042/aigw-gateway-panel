@@ -1,12 +1,12 @@
-import { Activity, ArrowRightLeft, Boxes, ChevronRight, KeyRound, LayoutDashboard, LogOut, Network } from 'lucide-react';
+import { Activity, ArrowRightLeft, Boxes, ChevronRight, KeyRound, LayoutDashboard, LogOut, Network, UserCheck } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useHealth } from '../lib/queries';
 import { usePreferences } from './Preferences';
 import { useAuth } from './Auth';
 import { PreferenceControls } from './PreferenceControls';
-export const pages = ['overview', 'sources', 'plugins', 'keys', 'activity'] as const;
+export const pages = ['overview', 'sources', 'plugins', 'subscriptions', 'keys', 'activity'] as const;
 export type Page = typeof pages[number];
-const icons = { overview: LayoutDashboard, sources: Network, plugins: Boxes, keys: KeyRound, activity: Activity };
+const icons = { overview: LayoutDashboard, sources: Network, plugins: Boxes, subscriptions: UserCheck, keys: KeyRound, activity: Activity };
 export interface ShellProps { page: Page; children: ReactNode }
 export function Shell({ page, children }: ShellProps) {
   const { t } = usePreferences();

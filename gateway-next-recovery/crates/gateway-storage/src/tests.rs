@@ -57,7 +57,7 @@ fn opens_wal_versioned_database_and_restarts_without_reinitializing() -> Result<
     );
     assert_eq!(
         inspection.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))?,
-        5
+        6
     );
     assert_eq!(
         store
@@ -74,7 +74,7 @@ fn opens_wal_versioned_database_and_restarts_without_reinitializing() -> Result<
     assert_eq!(reopened.sources()?.len(), 1);
     assert_eq!(
         inspection.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))?,
-        5
+        6
     );
     assert!(Store::open(Path::new("")).is_err());
     assert!(Store::open(dir.path()).is_err());
@@ -796,10 +796,12 @@ fn withdrawn_key_limits_v5_database_is_repaired_forward() -> Result<()> {
 
     let store = Store::open(&path)?;
     let inspection = Connection::open(&path)?;
-    // Attribution repaired without bumping the recorded version.
+    // The legacy database migrates forward like any other: the newer
+    // migrations (006+) run normally, and the introspection repair only fills
+    // the attribution gap that its same-numbered 005 left behind.
     assert_eq!(
         inspection.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))?,
-        5
+        6
     );
     let columns: Vec<String> = inspection
         .prepare("SELECT name FROM pragma_table_info('requests')")?
@@ -834,5 +836,51 @@ fn withdrawn_key_limits_v5_database_is_repaired_forward() -> Result<()> {
         )?,
         "key_old"
     );
+    Ok(())
+}
+
+/// Subscription accounts: metadata + vault pointer storage, source linkage,
+/// renewal state and the unlink-before-delete rule.
+#[test]
+fn subscription_accounts_store_link_and_renew() -> Result<()> {
+    let dir = tempdir()?;
+    let store = Store::open(&dir.path().join("gateway.db"))?;
+    store.save_source(source_fixture("source-a"), None)?;
+    store.save_source(source_fixture("source-b"), None)?;
+    let account = gateway_domain::SubscriptionAccount {
+        id: "sub_1".into(),
+        platform: gateway_domain::PLATFORM_OAUTH2.into(),
+        name: "订阅账号".into(),
+        status: "unknown".into(),
+        expires_at: None,
+        last_refresh_at: None,
+        last_refresh_error: None,
+        linked_sources: 0,
+        linked_source_ids: Vec::new(),
+        created_at: 1,
+        updated_at: 1,
+    };
+    store.create_subscription(&account, "ciphertext-v1".into())?;
+    assert_eq!(store.subscription_accounts()?[0].id, "sub_1");
+
+    store.set_source_subscription("source-a", Some("sub_1"))?;
+    store.set_source_subscription("source-b", Some("sub_1"))?;
+    assert_eq!(store.subscription_accounts()?[0].linked_sources, 2);
+    assert_eq!(
+        store.subscription_for_source("source-a")?.as_deref(),
+        Some("sub_1")
+    );
+
+    store.save_subscription_renewal("sub_1", "ciphertext-v2".into(), Some(99), "active", None)?;
+    let (renewed, ciphertext) = store.subscription_credential("sub_1")?.unwrap();
+    assert_eq!(ciphertext, "ciphertext-v2");
+    assert_eq!(renewed.status, "active");
+    assert_eq!(renewed.expires_at, Some(99));
+
+    // Linkage removal never touches sources; delete clears the mapping.
+    store.delete_subscription("sub_1")?;
+    assert!(store.subscription_for_source("source-a")?.is_none());
+    assert!(store.subscription_accounts()?.is_empty());
+    assert_eq!(store.sources()?.len(), 2);
     Ok(())
 }

@@ -74,6 +74,7 @@ impl Harness {
             admin_token: None,
             allowed_hosts: Arc::new(vec!["localhost".into()]),
             metrics: Arc::new(gateway_control::metrics::Metrics::new()),
+            subscription_refresh: Arc::default(),
         };
         state
             .store

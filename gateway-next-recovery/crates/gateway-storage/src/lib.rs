@@ -3,6 +3,7 @@ mod migrations;
 mod plugin_execution;
 mod requests;
 mod sources;
+mod subscription;
 mod verification;
 
 use anyhow::{anyhow, ensure, Result};

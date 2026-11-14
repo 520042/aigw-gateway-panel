@@ -1,5 +1,5 @@
 import { adminToken, notifyAuthRequired } from './auth';
-import type { AccessKey, EndpointProbe, Health, KeyCreated, PluginList, RequestRecord, Source, SourceInput, SourceTest, VerificationState, VerificationBatch, VerificationSettings } from './types';
+import type { AccessKey, EndpointProbe, Health, KeyCreated, PluginList, RequestRecord, Source, SourceInput, SourceTest, SubscriptionAccount, SubscriptionInput, SubscriptionRefreshOutcome, VerificationState, VerificationBatch, VerificationSettings } from './types';
 import type { MessageKey } from '../i18n';
 
 export class ApiError extends Error {
@@ -59,6 +59,11 @@ export const api = {
   rotateKey: (id: string) => json<KeyCreated>(`${idPath('keys', id)}/rotate`, { method: 'POST' }),
   enableKey: (id: string, enabled: boolean) => json<AccessKey>(idPath('keys', id), { method: 'PATCH', body: body({ enabled }) }),
   deleteKey: (id: string) => json<void>(idPath('keys', id), { method: 'DELETE' }),
+  subscriptions: (signal?: AbortSignal) => json<SubscriptionAccount[]>('/subscriptions', { signal }),
+  createSubscription: (input: SubscriptionInput) => json<SubscriptionAccount>('/subscriptions', { method: 'POST', body: body(input) }),
+  deleteSubscription: (id: string) => json<void>(idPath('subscriptions', id), { method: 'DELETE' }),
+  refreshSubscription: (id: string) => json<{ outcome: SubscriptionRefreshOutcome; account: SubscriptionAccount }>(`${idPath('subscriptions', id)}/refresh`, { method: 'POST' }),
+  linkSourceSubscription: (sourceId: string, accountId: string | null) => json<Source>(`${idPath('sources', sourceId)}/subscription`, { method: 'PUT', body: body({ account_id: accountId }) }),
   requests: (signal?: AbortSignal) => json<RequestRecord[]>('/requests', { signal }),
 };
 export function sourceInput(source: Source, enabled = source.enabled, verification?: VerificationSettings): SourceInput {

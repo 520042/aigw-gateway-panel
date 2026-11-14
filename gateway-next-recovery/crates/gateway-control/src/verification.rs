@@ -172,7 +172,7 @@ async fn run_job(
         retire_obsolete(state, &job, &journal);
         return;
     }
-    let secret = match sources::secret(state, &snapshot.record) {
+    let secret = match crate::subscriptions::resolve_credential(state, &snapshot.record).await {
         Ok(secret) => secret,
         Err(_) => {
             finish_job(

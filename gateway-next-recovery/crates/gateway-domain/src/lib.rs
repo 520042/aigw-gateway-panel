@@ -1,4 +1,6 @@
+pub mod subscription;
 pub mod verification;
+pub use subscription::*;
 pub use verification::*;
 
 use rand::RngCore;

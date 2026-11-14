@@ -38,6 +38,32 @@ export interface SkippedPlugin { manifest: string; code: string }
 export interface PluginList { plugins: Plugin[]; skipped: SkippedPlugin[] }
 export interface AccessKey { id: string; label: string; prefix: string; enabled: boolean; created_at: number }
 export interface KeyCreated { key: AccessKey; token: string }
+/** Subscription account metadata. Credential bytes never leave the vault. */
+export interface SubscriptionAccount {
+  id: string;
+  platform: 'oauth2' | 'static_token';
+  name: string;
+  status: 'active' | 'expiring' | 'expired' | 'invalid' | 'unknown' | string;
+  expires_at: number | null;
+  last_refresh_at: number | null;
+  last_refresh_error: string | null;
+  linked_sources: number;
+  /** Ids of every source linked to this account (any enabled state). */
+  linked_source_ids: string[];
+  created_at: number;
+  updated_at: number;
+}
+export type SubscriptionCredentialInput =
+  | { kind: 'oauth2'; token_endpoint: string; client_id: string; client_secret?: string | null; refresh_token: string; scope?: string | null }
+  | { kind: 'static_token'; token: string; expires_at?: number | null };
+export interface SubscriptionInput {
+  platform: 'oauth2' | 'static_token';
+  name: string;
+  allow_private: boolean;
+  credential: SubscriptionCredentialInput;
+}
+export type SubscriptionRefreshOutcome = 'renewed' | 'already_fresh' | 'not_refreshable';
+export type SubscriptionPlatform = 'oauth2' | 'static_token';
 export interface Usage { input_tokens?: number | null; output_tokens?: number | null; total_tokens?: number | null }
 export interface RequestRecord {
   id: string; source_id: string; model: string; key_id: string | null; status: string; status_code: number;
