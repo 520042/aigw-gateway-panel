@@ -749,3 +749,90 @@ fn store_is_send_sync_and_cross_connection_revocation_is_immediate() -> Result<(
     assert!(!store.verify_key(&replacement)?);
     Ok(())
 }
+
+/// A database from the withdrawn key-limits build recorded user_version=5 with
+/// a different migration 005, so it never gained `requests.key_id`. Opening it
+/// must repair the attribution schema without rewriting migration history and
+/// without touching obsolete key-limits artifacts or existing rows.
+#[test]
+fn withdrawn_key_limits_v5_database_is_repaired_forward() -> Result<()> {
+    let dir = tempdir()?;
+    let path = dir.path().join("legacy.db");
+    let connection = Connection::open(&path)?;
+    // Schema produced by the withdrawn build: migrations 001-004, then its own
+    // same-numbered 005 (key limits instead of request attribution).
+    for migration in [
+        include_str!("../migrations/001_initial.sql"),
+        include_str!("../migrations/002_verification.sql"),
+        include_str!("../migrations/003_source_plugin.sql"),
+        include_str!("../migrations/004_plugin_execution.sql"),
+    ] {
+        connection.execute_batch(migration)?;
+    }
+    connection.execute_batch(
+        "ALTER TABLE access_keys ADD COLUMN per_minute INTEGER;
+         ALTER TABLE access_keys ADD COLUMN per_day INTEGER;
+         CREATE TABLE key_daily_usage (
+             key_id TEXT PRIMARY KEY,
+             day TEXT NOT NULL,
+             units INTEGER NOT NULL DEFAULT 0
+         );
+         PRAGMA user_version = 5;",
+    )?;
+    connection.execute(
+        "INSERT INTO sources (id, name, base_url, auth_kind, enabled, allow_private, is_demo,
+            models, encrypted_secret, status, last_error, updated_at, plugin_id)
+         VALUES ('legacy', 'legacy', 'https://example.invalid/v1', 'bearer', 1, 0, 1, '[]',
+            NULL, 'configured', NULL, 1, 'openai-compatible')",
+        [],
+    )?;
+    connection.execute(
+        "INSERT INTO requests (id, source_id, model, status, status_code, stream, duration_ms,
+            created_at)
+         VALUES ('req_legacy', 'legacy', 'test-model', 'completed', 200, 0, 5, 7)",
+        [],
+    )?;
+    drop(connection);
+
+    let store = Store::open(&path)?;
+    let inspection = Connection::open(&path)?;
+    // Attribution repaired without bumping the recorded version.
+    assert_eq!(
+        inspection.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))?,
+        5
+    );
+    let columns: Vec<String> = inspection
+        .prepare("SELECT name FROM pragma_table_info('requests')")?
+        .query_map([], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    assert!(columns.iter().any(|name| name == "key_id"));
+    assert!(inspection
+        .query_row(
+            "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'requests_by_key'",
+            [],
+            |row| row.get::<_, String>(0)
+        )
+        .is_ok());
+    // Obsolete key-limits artifacts are preserved, not silently destroyed.
+    assert!(inspection
+        .query_row(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'key_daily_usage'",
+            [],
+            |row| row.get::<_, String>(0)
+        )
+        .is_ok());
+    assert_eq!(store.requests()?[0].id, "req_legacy");
+    // The repaired schema accepts attributed records.
+    let mut record = request_fixture("req_new", 8);
+    record.key_id = Some("key_old".into());
+    store.record(&record)?;
+    assert_eq!(
+        inspection.query_row(
+            "SELECT key_id FROM requests WHERE id = 'req_new'",
+            [],
+            |row| row.get::<_, String>(0)
+        )?,
+        "key_old"
+    );
+    Ok(())
+}

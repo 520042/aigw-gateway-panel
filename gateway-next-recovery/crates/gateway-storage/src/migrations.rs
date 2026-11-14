@@ -30,7 +30,36 @@ pub fn apply(connection: &mut Connection) -> Result<()> {
             .pragma_update(None, "user_version", (index + 1) as i64)
             .map_err(|_| anyhow!("database schema version update failed"))?;
     }
+    apply_attribution_repair(&transaction)?;
     transaction
         .commit()
         .map_err(|_| anyhow!("database migration commit failed"))
+}
+
+/// Repair databases created while the withdrawn key-limits build shipped a
+/// different `005_key_limits.sql` under the same migration number.
+///
+/// Migrations are selected by `user_version` alone: such a database recorded
+/// version 5 without ever adding `requests.key_id`, so version-based replay
+/// silently skips the attribution step and later `key_id` queries would fail.
+/// Rewriting migration 005 again is forbidden — executed history is immutable —
+/// so the repair is introspection-based and idempotent instead: apply the
+/// attribution SQL only when the column is genuinely missing. Obsolete
+/// key-limits artifacts (per-key limit columns and usage tables) are left in
+/// place untouched; the application no longer reads them.
+fn apply_attribution_repair(connection: &Connection) -> Result<()> {
+    let missing: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('requests') WHERE name = 'key_id'",
+            [],
+            |row| row.get(0),
+        )
+        .map(|count: i64| 1 - count.min(1))
+        .map_err(|_| anyhow!("database schema inspection failed"))?;
+    if missing == 0 {
+        return Ok(());
+    }
+    connection
+        .execute_batch(MIGRATIONS[4])
+        .map_err(|_| anyhow!("database migration failed"))
 }
