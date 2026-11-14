@@ -115,22 +115,31 @@ export function UsagePage() {
   return (
     <>
       <div className="grid g4 mb-3">
-        <Kpi label="请求数" value={fmt(d.requests)} />
+        {/* token 总量原先单独占一张卡（3 个数字 100px 高），而这里每一格的 hint
+            本来就在报数字——合并进「请求数」的副行，省一张卡还不丢信息。 */}
+        <Kpi label="请求数" value={fmt(d.requests)}
+          hint={`tokens ${fmt(d.tokensIn)} in / ${fmt(d.tokensOut)} out`} />
         <Kpi label="成功" value={fmt(d.success)} tone="ok" />
         <Kpi label="失败" value={fmt(d.failed)} tone={d.failed ? 'err' : undefined} hint={`另有 ${fmt(d.cancelled)} 次客户端取消`} />
         <Kpi label="成功率" value={`${rate}%`} tone={rate >= 90 ? 'ok' : 'warn'} />
       </div>
 
-      <div className="grid g2">
-        <Card title="首字节 TTFB">
-          <div className="vl">{ms(d.ttfb?.p50)}</div>
-          <div className="faint small">p95 {ms(d.ttfb?.p95)} · {fmt(d.ttfb?.samples ?? 0)} 次流式样本</div>
-        </Card>
-        <Card title="整轮耗时">
-          <div className="vl">{ms(d.latency?.p50)}</div>
-          <div className="faint small">p95 {ms(d.latency?.p95)} · {fmt(d.latency?.samples ?? 0)} 次样本</div>
-        </Card>
-      </div>
+      {/* 首字节和整轮耗时原先各占一张卡，每张只放一个数字，一屏里两片空白。
+          合并成一张两列：两个数并排着看反而更容易比较（首字节 vs 总耗时）。 */}
+      <Card title="延迟" extra={<span className="faint small" style={{ fontWeight: 400, marginLeft: 'auto' }}>首字节 = 第一个 token 到达 · 整轮 = 请求到结束</span>}>
+        <div className="grid g2">
+          <div>
+            <div className="faint small">首字节 p50</div>
+            <div className="vl">{ms(d.ttfb?.p50)}</div>
+            <div className="faint small">p95 {ms(d.ttfb?.p95)} · {fmt(d.ttfb?.samples ?? 0)} 次流式样本</div>
+          </div>
+          <div>
+            <div className="faint small">整轮 p50</div>
+            <div className="vl">{ms(d.latency?.p50)}</div>
+            <div className="faint small">p95 {ms(d.latency?.p95)} · {fmt(d.latency?.samples ?? 0)} 次样本</div>
+          </div>
+        </div>
+      </Card>
 
       <Card title="输出 tokens 趋势" extra={<span className="faint small" style={{ fontWeight: 400, marginLeft: 'auto' }}>最近 {trend.length} 条 · 悬停看单条明细</span>}>
         <Trend values={trend} stamps={stamps} />
@@ -195,14 +204,6 @@ export function UsagePage() {
             {r.failed > 0 && <span className="pill err">{fmt(r.failed)} 失败</span>}
           </div>
         ))}
-      </Card>
-
-      <Card title="token 用量">
-        <div className="mini-grid">
-          <div className="mini"><b>输入</b><span className="mono">{fmt(d.tokensIn)}</span></div>
-          <div className="mini"><b>输出</b><span className="mono">{fmt(d.tokensOut)}</span></div>
-          <div className="mini"><b>合计</b><span className="mono">{fmt(d.tokensIn + d.tokensOut)}</span></div>
-        </div>
       </Card>
     </>
   );

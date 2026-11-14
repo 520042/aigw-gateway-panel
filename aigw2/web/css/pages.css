@@ -19,6 +19,10 @@
 body { line-height: 1.65; letter-spacing: .005em; }
 
 /* 数字与 ID 一律等宽，保证纵向对齐 */
+/* Card 里的裸 .vl（用量页「延迟」两个数字）：原来只有 .kpi .vl 定义了字号，
+     卡片里就退回正文字号——同一个「p50 大数字」在总览是 20px、在用量页是 14px。 */
+.card .vl { font-size: var(--fs-xl); font-weight: 680; letter-spacing: -.03em; margin: var(--sp-2) 0 var(--sp-1); line-height: 1.1; }
+
 .mono, .kpi .vl, table td, .vl {
   font-variant-numeric: tabular-nums;
   font-feature-settings: "tnum" 1;
