@@ -50,13 +50,30 @@ impl Drop for VerificationRunner {
 }
 
 async fn worker(state: GatewayContext, mut shutdown: watch::Receiver<bool>) {
+    // A failing store must be visible, but a long outage would otherwise spam
+    // the log once per poll tick, so only the first error in a row is printed.
+    let mut last_claim_failed = false;
     loop {
         if *shutdown.borrow() {
             return;
         }
         match state.store.claim_verification_job() {
-            Ok(Some(job)) => run_job(&state, job, &mut shutdown).await,
-            Ok(None) | Err(_) => {
+            Ok(Some(job)) => {
+                last_claim_failed = false;
+                run_job(&state, job, &mut shutdown).await;
+            }
+            Ok(None) => {
+                last_claim_failed = false;
+                tokio::select! {
+                    _ = shutdown.changed() => return,
+                    _ = tokio::time::sleep(POLL) => {}
+                }
+            }
+            Err(error) => {
+                if !last_claim_failed {
+                    eprintln!("verification_claim_failed error={error}");
+                }
+                last_claim_failed = true;
                 tokio::select! {
                     _ = shutdown.changed() => return,
                     _ = tokio::time::sleep(POLL) => {}
@@ -100,7 +117,12 @@ impl Journal {
         self.record.status_code = http;
         self.record.error_code = code.map(str::to_owned);
         self.record.duration_ms = self.started.elapsed().as_millis() as u64;
-        let _ = self.state.store.record(&self.record);
+        if let Err(error) = self.state.store.record(&self.record) {
+            eprintln!(
+                "verification_record_persist_failed id={} error={error}",
+                self.record.id
+            );
+        }
         self.finished = true;
     }
 }
@@ -180,7 +202,8 @@ async fn run_job(
                 &job,
                 &mut journal,
                 Outcome::error(503, "verification_credential_unavailable"),
-            );
+            )
+            .await;
             return;
         }
     };
@@ -228,7 +251,7 @@ async fn run_job(
             result = &mut future => break result,
         }
     };
-    finish_job(state, &job, &mut journal, outcome);
+    finish_job(state, &job, &mut journal, outcome).await;
 }
 fn check(
     job: &VerificationJob,
@@ -270,21 +293,40 @@ fn retire_obsolete(state: &GatewayContext, job: &VerificationJob, journal: &Jour
         );
     }
 }
-fn finish_job(
+async fn finish_job(
     state: &GatewayContext,
     job: &VerificationJob,
     journal: &mut Journal,
     outcome: Outcome,
 ) {
-    let applied = state
-        .store
-        .complete_verification_job(
+    // The completion write is the job's only exit from `running`: a storage
+    // failure here must not be mislabelled as "cancelled" while the row stays
+    // running forever (it would occupy worker slots indefinitely). Retry a
+    // bounded number of times, then fail loudly instead of pretending.
+    let mut applied = false;
+    for attempt in 0..3u32 {
+        match state.store.complete_verification_job(
             job,
             &check(job, journal, outcome.status, outcome.code.clone()),
-        )
-        .unwrap_or(false);
+        ) {
+            Ok(true) => {
+                applied = true;
+                break;
+            }
+            // Superseded by a newer configuration: no retry can change that.
+            Ok(false) => break,
+            Err(error) => {
+                eprintln!(
+                    "verification_completion_failed attempt={} job={} error={error}",
+                    attempt + 1,
+                    job.id
+                );
+                tokio::time::sleep(Duration::from_millis(100 * u64::from(attempt + 1))).await;
+            }
+        }
+    }
     if !applied {
-        journal.finish("cancelled", 499, Some("verification_cancelled"));
+        journal.finish("error", 500, Some("verification_completion_failed"));
         return;
     }
     if outcome.pause_batch()
