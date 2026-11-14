@@ -91,6 +91,8 @@ export function Runtime() {
   const { data, error, loading, reload } = useAsync<RuntimeCfg>(() => api.get('/api/runtime'), []);
   const [draft, setDraft] = useState<Record<string, number>>({});
   const [msg, setMsg] = useState('');
+  // 高级项折叠状态。null = 还没手动开合过，按「有没有非默认值」自动决定。
+  const [advOpen, setAdvOpen] = useState<boolean | null>(null);
 
   // ★ /api/runtime 的形状是 `cfg: { fields: [...], max_inflight: 2, ... }` ——
   //   fields 与实际值都在 cfg 里（第一版把 fields 当成顶层，结果表单全空）。
@@ -115,34 +117,55 @@ export function Runtime() {
     } catch (e) { setMsg('保存失败：' + (e instanceof Error ? e.message : String(e))); }
   };
 
+  // 7 个参数一律平铺时，最常改的（并发/超时/重试）和几乎不动的（三个 rpm 限流）
+  // 混在一起，卡片 400px 高、每次都要从一堆「0 = 不限」里找想改的那一个。
+  // 分成「常用」和「限流与选号」：后者默认收起，但如果已经设过非默认值就自动展开
+  // ——不然用户会以为设置丢了。
+  const allFields = data.cfg.fields ?? [];
+  const BASIC_FIELDS = ['max_inflight', 'upstream_timeout_s', 'max_account_tries'];
+  const basicFields = allFields.filter((f) => BASIC_FIELDS.includes(f.name));
+  const advFields = allFields.filter((f) => !BASIC_FIELDS.includes(f.name));
+  const advTouched = advFields.some((f) => (draft[f.name] ?? f.default) !== f.default);
+  const showAdv = advOpen ?? advTouched;
+
+  const fieldRow = (f: typeof allFields[number]) => {
+    const meta = FIELD[f.name];
+    return (
+      <div className="runtime-row" key={f.name}>
+        <div className="runtime-label" title={`${f.name} · 默认 ${f.default}`}>
+          <b>{meta?.cn ?? f.name}</b>
+          <span className="faint fs-xs">
+            {HINTS[f.name] ?? ''}
+            {` · 范围 ${f.min}–${f.max}，默认 ${f.default}`}
+          </span>
+        </div>
+        <span className="rt-input">
+          <input
+            className="q mono rt-num" type="number"
+            min={f.min} max={f.max}
+            value={draft[f.name] ?? f.default}
+            onChange={(e) => setDraft((d) => ({ ...d, [f.name]: Number(e.target.value) }))}
+          />
+          {meta?.unit && <span className="rt-unit faint fs-xs">{meta.unit}</span>}
+        </span>
+      </div>
+    );
+  };
+
   return (
     <>
       <Card title="并发与限流" extra={<span className="faint small" style={{ fontWeight: 400, marginLeft: 'auto' }}>改完立即生效</span>}>
-        <div className="runtime-grid">
-          {(data.cfg.fields ?? []).map((f) => {
-            const meta = FIELD[f.name];
-            return (
-              <div className="runtime-row" key={f.name}>
-                <div className="runtime-label" title={`${f.name} · 默认 ${f.default}`}>
-                  <b>{meta?.cn ?? f.name}</b>
-                  <span className="faint fs-xs">
-                    {HINTS[f.name] ?? ''}
-                    {` · 范围 ${f.min}–${f.max}，默认 ${f.default}`}
-                  </span>
-                </div>
-                <span className="rt-input">
-                  <input
-                    className="q mono rt-num" type="number"
-                    min={f.min} max={f.max}
-                    value={draft[f.name] ?? f.default}
-                    onChange={(e) => setDraft((d) => ({ ...d, [f.name]: Number(e.target.value) }))}
-                  />
-                  {meta?.unit && <span className="rt-unit faint fs-xs">{meta.unit}</span>}
-                </span>
-              </div>
-            );
-          })}
-        </div>
+        <div className="runtime-grid">{basicFields.map(fieldRow)}</div>
+        {advFields.length > 0 && (
+          <details className="src-notes mt-2" open={showAdv}
+            onToggle={(e) => setAdvOpen((e.currentTarget as HTMLDetailsElement).open)}>
+            <summary>
+              限流与选号 · {advFields.length} 项
+              <span className="faint">{advTouched ? '（已设置过非默认值）' : '（当前都是默认，不用动）'}</span>
+            </summary>
+            <div className="runtime-grid mt-2">{advFields.map(fieldRow)}</div>
+          </details>
+        )}
         <div className="row mt-3">
           <button className="btn pri" onClick={save}>保存并立即生效</button>
           <button className="btn gh" onClick={reload}>刷新</button>
