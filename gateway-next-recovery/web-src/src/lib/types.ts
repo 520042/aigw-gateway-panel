@@ -66,6 +66,23 @@ export type SubscriptionRefreshOutcome = 'renewed' | 'already_fresh' | 'not_refr
 export type SubscriptionPlatform = 'oauth2' | 'static_token';
 /** Explicit model route: a stable alias pinned to one (source, model) pair. */
 export interface ModelRoute { alias: string; source_id: string; model: string; last_used_at: number | null }
+
+/** PKCE authorization start: open the URL, the provider redirects to the gateway. */
+export interface PkceStartInput {
+  name: string; authorize_endpoint: string; token_endpoint: string; client_id: string;
+  client_secret?: string | null; scope?: string | null; redirect_uri: string; allow_private: boolean;
+}
+export interface PkceStart { authorization_id: string; authorization_url: string; expires_in: number }
+/** Device-code authorization start: show the code, then poll. */
+export interface DeviceStartInput {
+  name: string; device_authorization_endpoint: string; token_endpoint: string; client_id: string;
+  client_secret?: string | null; scope?: string | null; allow_private: boolean;
+}
+export interface DeviceStart {
+  authorization_id: string; user_code: string; verification_uri: string;
+  interval_seconds: number; expires_in: number;
+}
+export interface DevicePoll { status: 'pending' | 'authorized' }
 export interface Usage { input_tokens?: number | null; output_tokens?: number | null; total_tokens?: number | null }
 export interface RequestRecord {
   id: string; source_id: string; model: string; key_id: string | null; status: string; status_code: number;

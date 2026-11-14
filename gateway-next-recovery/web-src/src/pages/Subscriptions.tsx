@@ -10,6 +10,7 @@ import {
   EmptyState, ErrorNotice, Field, Loading, PageHeading, RefreshButton, StatusBadge,
 } from '../components/UI';
 import type { SubscriptionInput, SubscriptionPlatform } from '../lib/types';
+import { AuthorizationPanel } from './subscriptions/AuthorizationPanel';
 
 type Platform = SubscriptionPlatform;
 /** What the create form holds before it becomes an API input. */
@@ -122,6 +123,7 @@ export function SubscriptionsPage() {
       </form>
       {create.error && <ErrorNotice error={create.error} />}
     </section>
+    <AuthorizationPanel />
     {notice && <div role="status" className="notice notice-success">{notice}</div>}
     {query.error && <ErrorNotice error={query.error} retry={() => { void query.refetch(); }} />}
     <section className="panel">{query.isPending ? <Loading /> : !query.data?.length ? <EmptyState title={t('noSubscriptions')} description={t('noSubscriptionsDesc')} /> : <div className="stack">{query.data.map(account => <article className="panel subscription-row" data-testid={`subscription-${account.id}`} key={account.id}>

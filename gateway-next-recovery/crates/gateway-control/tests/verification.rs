@@ -112,6 +112,7 @@ fn context(dir: &std::path::Path) -> GatewayContext {
         allowed_hosts: Arc::new(vec!["localhost".into()]),
         metrics: Arc::new(gateway_control::metrics::Metrics::new()),
         subscription_refresh: Arc::default(),
+        auth_flows: Arc::default(),
     }
 }
 fn source(ctx: &GatewayContext, server: &Mock, id: &str, models: &[&str]) {

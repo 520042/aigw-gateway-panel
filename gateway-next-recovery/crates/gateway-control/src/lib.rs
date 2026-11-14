@@ -5,6 +5,7 @@ mod chat;
 pub mod error;
 mod keys;
 pub mod metrics;
+mod oauth;
 mod routes;
 mod sources;
 pub mod subscriptions;
@@ -39,6 +40,8 @@ pub struct GatewayContext {
     pub metrics: Arc<metrics::Metrics>,
     /// Per-account refresh locks so concurrent 401s drive one token request.
     pub subscription_refresh: Arc<subscriptions::RefreshSingleFlight>,
+    /// In-memory pending OAuth authorizations (single-use, expiring).
+    pub auth_flows: Arc<oauth::AuthFlows>,
 }
 
 pub fn router(state: GatewayContext) -> Router {
@@ -68,6 +71,20 @@ pub fn router(state: GatewayContext) -> Router {
         .route(
             "/api/v1/subscriptions/:id/refresh",
             post(subscriptions::refresh),
+        )
+        // Standard authorization flows against endpoints the operator names.
+        .route("/api/v1/subscriptions/oauth/pkce", post(oauth::pkce_start))
+        .route(
+            "/api/v1/subscriptions/oauth/callback",
+            get(oauth::oauth_callback),
+        )
+        .route(
+            "/api/v1/subscriptions/oauth/device",
+            post(oauth::device_start),
+        )
+        .route(
+            "/api/v1/subscriptions/oauth/device/:id",
+            get(oauth::device_poll),
         )
         .route(
             "/api/v1/sources/:id/verification",

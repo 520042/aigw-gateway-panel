@@ -1,0 +1,145 @@
+import { useEffect, useRef, useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { ExternalLink, KeyRound, Smartphone } from 'lucide-react';
+import { api } from '../../lib/api';
+import { queryClient, queryKeys } from '../../lib/queries';
+import { usePreferences } from '../../components/Preferences';
+import { ErrorNotice, Field } from '../../components/UI';
+import type { DeviceStart, PkceStart } from '../../lib/types';
+
+type Flow = 'pkce' | 'device';
+
+/** Standard authorization flows. Endpoints are always operator-supplied:
+ * no platform is assumed, and the gateway never discovers them. */
+export function AuthorizationPanel() {
+  const { t } = usePreferences();
+  const [flow, setFlow] = useState<Flow>('pkce');
+  const [name, setName] = useState('');
+  const [authorizeEndpoint, setAuthorizeEndpoint] = useState('');
+  const [deviceEndpoint, setDeviceEndpoint] = useState('');
+  const [tokenEndpoint, setTokenEndpoint] = useState('');
+  const [clientId, setClientId] = useState('');
+  const [clientSecret, setClientSecret] = useState('');
+  const [scope, setScope] = useState('');
+  const [allowPrivate, setAllowPrivate] = useState(false);
+  const [pkce, setPkce] = useState<PkceStart | null>(null);
+  const [device, setDevice] = useState<DeviceStart | null>(null);
+  const [polling, setPolling] = useState(false);
+  const pollTimer = useRef<number | null>(null);
+
+  useEffect(() => () => { if (pollTimer.current !== null) window.clearTimeout(pollTimer.current); }, []);
+
+  const redirectUri = (() => {
+    if (typeof window === 'undefined') return '';
+    return `${window.location.origin}/api/v1/subscriptions/oauth/callback`;
+  })();
+
+  const startPkce = useMutation({
+    mutationFn: async () => api.startPkceAuthorization({
+      name: name.trim(), authorize_endpoint: authorizeEndpoint.trim(),
+      token_endpoint: tokenEndpoint.trim(), client_id: clientId.trim(),
+      ...(clientSecret.trim() ? { client_secret: clientSecret.trim() } : {}),
+      ...(scope.trim() ? { scope: scope.trim() } : {}),
+      redirect_uri: redirectUri, allow_private: allowPrivate,
+    }),
+    onSuccess: result => setPkce(result),
+  });
+  const startDevice = useMutation({
+    mutationFn: async () => api.startDeviceAuthorization({
+      name: name.trim(), device_authorization_endpoint: deviceEndpoint.trim(),
+      token_endpoint: tokenEndpoint.trim(), client_id: clientId.trim(),
+      ...(clientSecret.trim() ? { client_secret: clientSecret.trim() } : {}),
+      ...(scope.trim() ? { scope: scope.trim() } : {}),
+      allow_private: allowPrivate,
+    }),
+    onSuccess: result => { setDevice(result); schedulePoll(result); },
+  });
+
+  function schedulePoll(auth: DeviceStart) {
+    setPolling(true);
+    const tick = async () => {
+      try {
+        const result = await api.pollDeviceAuthorization(auth.authorization_id);
+        if (result.status === 'authorized') {
+          setPolling(false);
+          setDevice(null);
+          void queryClient.invalidateQueries({ queryKey: queryKeys.subscriptions });
+          return;
+        }
+      } catch {
+        // A refused or expired attempt stops polling; the account list shows
+        // the authoritative state, so a stale pending block is cleared.
+        setPolling(false);
+        setDevice(null);
+        void queryClient.invalidateQueries({ queryKey: queryKeys.subscriptions });
+        return;
+      }
+      pollTimer.current = window.setTimeout(tick, Math.max(1, auth.interval_seconds) * 1000);
+    };
+    pollTimer.current = window.setTimeout(tick, Math.max(1, auth.interval_seconds) * 1000);
+  }
+
+  function refreshAccounts() {
+    void queryClient.invalidateQueries({ queryKey: queryKeys.subscriptions });
+  }
+
+  const busy = startPkce.isPending || startDevice.isPending;
+  const canSubmit = Boolean(name.trim() && tokenEndpoint.trim() && clientId.trim()
+    && (flow === 'pkce' ? authorizeEndpoint.trim() : deviceEndpoint.trim()) && !busy);
+
+  return <section className="panel" data-testid="authorization-panel">
+    <h2><KeyRound size={18} />{t('authorizationTitle')}</h2>
+    <p className="hint">{t('authorizationHint')}</p>
+    <div className="filter-bar">
+      <select data-testid="authorization-flow" value={flow} onChange={event => { setFlow(event.target.value as Flow); setPkce(null); setDevice(null); }} disabled={busy}>
+        <option value="pkce">{t('authorizationFlowPkce')}</option>
+        <option value="device">{t('authorizationFlowDevice')}</option>
+      </select>
+    </div>
+    <div className="runtime-grid">
+      <Field label={t('subscriptionName')}>
+        <input data-testid="authorization-name" value={name} onChange={event => setName(event.target.value)} placeholder={t('subscriptionNamePlaceholder')} required maxLength={120} disabled={busy} />
+      </Field>
+      <Field label={t('subscriptionClientId')}>
+        <input data-testid="authorization-client-id" value={clientId} onChange={event => setClientId(event.target.value)} required maxLength={256} disabled={busy} />
+      </Field>
+    </div>
+    {flow === 'pkce' ? <Field label={t('authorizationEndpoint')} hint={t('authorizationEndpointHint')}>
+      <input data-testid="authorization-endpoint" type="url" value={authorizeEndpoint} onChange={event => setAuthorizeEndpoint(event.target.value)} placeholder="https://provider.example/authorize" required disabled={busy} />
+    </Field> : <Field label={t('deviceEndpoint')} hint={t('deviceEndpointHint')}>
+      <input data-testid="device-endpoint" type="url" value={deviceEndpoint} onChange={event => setDeviceEndpoint(event.target.value)} placeholder="https://provider.example/device/authorize" required disabled={busy} />
+    </Field>}
+    <div className="runtime-grid">
+      <Field label={t('authorizationTokenEndpoint')} hint={t('authorizationTokenEndpointHint')}>
+        <input data-testid="authorization-token-endpoint" type="url" value={tokenEndpoint} onChange={event => setTokenEndpoint(event.target.value)} placeholder="https://provider.example/token" required disabled={busy} />
+      </Field>
+      <Field label={t('authorizationScope')}>
+        <input data-testid="authorization-scope" value={scope} onChange={event => setScope(event.target.value)} placeholder={t('authorizationScopePlaceholder')} maxLength={512} disabled={busy} />
+      </Field>
+    </div>
+    <Field label={t('subscriptionClientSecret')} hint={t('subscriptionSecretHint')}>
+      <input data-testid="authorization-client-secret" type="password" value={clientSecret} onChange={event => setClientSecret(event.target.value)} autoComplete="new-password" disabled={busy} />
+    </Field>
+    <label className="check-label"><input data-testid="authorization-allow-private" type="checkbox" checked={allowPrivate} onChange={event => setAllowPrivate(event.target.checked)} />{t('subscriptionAllowPrivate')}</label>
+    {flow === 'pkce' && <p className="hint mono">{t('authorizationRedirect', { uri: redirectUri })}</p>}
+    <div className="actions">
+      <button data-testid="authorization-start" className="button button-primary" disabled={!canSubmit} onClick={() => { setPkce(null); setDevice(null); if (flow === 'pkce') startPkce.mutate(); else startDevice.mutate(); }}>
+        {flow === 'pkce' ? <ExternalLink size={16} /> : <Smartphone size={16} />}
+        {t(busy ? 'working' : flow === 'pkce' ? 'authorizationStartPkce' : 'authorizationStartDevice')}
+      </button>
+    </div>
+    {startPkce.error && <ErrorNotice error={startPkce.error} />}
+    {startDevice.error && <ErrorNotice error={startDevice.error} />}
+    {pkce && <div className="notice" role="status" data-testid="pkce-instructions">
+      <p>{t('authorizationOpenUrl')}</p>
+      <p><a className="mono" href={pkce.authorization_url} target="_blank" rel="noreferrer noopener">{pkce.authorization_url}</a></p>
+      <p className="hint">{t('authorizationCallbackHint')}</p>
+      <button className="button button-small" onClick={refreshAccounts}>{t('authorizationRefreshList')}</button>
+    </div>}
+    {device && <div className="notice" role="status" data-testid="device-instructions">
+      <p>{t('authorizationDeviceCode')}: <strong className="mono">{device.user_code}</strong></p>
+      <p><a className="mono" href={device.verification_uri} target="_blank" rel="noreferrer noopener">{device.verification_uri}</a></p>
+      <p className="hint">{polling ? t('authorizationPolling') : t('authorizationPollStopped')}</p>
+    </div>}
+  </section>;
+}

@@ -333,6 +333,79 @@ impl OpenAiRelay {
         let bytes = read_bounded(response, MAX_MODELS_BYTES).await?;
         serde_json::from_slice(&bytes).map_err(|_| RelayError::invalid_response())
     }
+
+    /// Same as [`Self::token_request`], but OAuth error payloads are classified
+    /// instead of flattened. Device-code polling needs the difference between
+    /// `authorization_pending` (keep waiting) and a refused grant.
+    pub async fn token_request_classified(
+        &self,
+        url: &str,
+        allow_private: bool,
+        form: &[(&str, &str)],
+    ) -> Result<serde_json::Value, OAuthFailure> {
+        security::base_url(url, allow_private).map_err(|_| OAuthFailure::Transport)?;
+        let client = if allow_private {
+            &self.private_client
+        } else {
+            &self.public_client
+        };
+        let request = client
+            .post(url)
+            .header(header::ACCEPT, "application/json")
+            .form(form)
+            .timeout(MODELS_TIMEOUT);
+        let response = request.send().await.map_err(|_| OAuthFailure::Transport)?;
+        let status = response.status();
+        if !status.is_success() {
+            let bytes =
+                tokio::time::timeout(ERROR_BODY_TIMEOUT, read_bounded(response, MAX_ERROR_BYTES))
+                    .await
+                    .ok()
+                    .and_then(Result::ok)
+                    .unwrap_or_default();
+            let code = serde_json::from_slice::<serde_json::Value>(&bytes)
+                .ok()
+                .and_then(|value| {
+                    value
+                        .get("error")
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::to_owned)
+                });
+            return Err(match code.as_deref() {
+                Some("authorization_pending") => OAuthFailure::Pending,
+                Some("slow_down") => OAuthFailure::SlowDown,
+                Some("access_denied") => OAuthFailure::Denied,
+                Some("expired_token") => OAuthFailure::Expired,
+                Some("invalid_grant" | "invalid_client" | "unauthorized_client") => {
+                    OAuthFailure::Denied
+                }
+                _ if status.as_u16() == 401 || status.as_u16() == 403 => OAuthFailure::Denied,
+                _ => OAuthFailure::Other,
+            });
+        }
+        let bytes = read_bounded(response, MAX_MODELS_BYTES)
+            .await
+            .map_err(|_| OAuthFailure::Transport)?;
+        serde_json::from_slice(&bytes).map_err(|_| OAuthFailure::Other)
+    }
+}
+
+/// Why a token-endpoint exchange did not produce a token. Codes are fixed so a
+/// caller can act on them without ever seeing provider text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OAuthFailure {
+    /// Device flow: the user has not finished yet.
+    Pending,
+    /// Device flow: the provider asked us to poll less often.
+    SlowDown,
+    /// The grant was refused; the user must re-authorize.
+    Denied,
+    /// The device or authorization code expired.
+    Expired,
+    /// Network or transport failure.
+    Transport,
+    /// Anything else (unexpected status or body).
+    Other,
 }
 
 /// Build the outbound body, renaming mapped fields and adding fixed constants.

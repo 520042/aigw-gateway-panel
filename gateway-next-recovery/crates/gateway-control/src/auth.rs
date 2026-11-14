@@ -40,6 +40,16 @@ pub async fn guard(
         }
     }
     if request.uri().path().starts_with("/api/") {
+        // The OAuth2 callback is opened by the *provider's redirect* in a
+        // browser, which cannot carry the admin header. It is protected by the
+        // single-use, expiring `state` value instead, and it only ever returns
+        // a self-contained HTML page — never API data. Host/Origin checks above
+        // still apply.
+        let is_oauth_callback = request.method() == Method::GET
+            && request.uri().path() == "/api/v1/subscriptions/oauth/callback";
+        if is_oauth_callback {
+            return Ok(next.run(request).await);
+        }
         if let Some(token) = &state.admin_token {
             let supplied = request
                 .headers()
