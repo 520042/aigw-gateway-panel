@@ -65,6 +65,27 @@
 3. **订阅认证 / 异构协议**：新增独立接入模块（遵循 `gateway-plugin-api` 契约扩展），
    网络仍由宿主执行；禁止把平台逻辑堆回 `sources.rs`。
 
+## 订阅凭据的三条来源（P4 边界）
+
+| 来源 | 代码位置 | 说明 |
+|---|---|---|
+| OAuth2 授权流程 | `control/oauth.rs` | PKCE 授权码（RFC 7636）与设备码（RFC 8628）；端点由操作者显式填写，网关不预设平台 |
+| 导入续期凭据 | `control/subscriptions.rs` | 已有 refresh token + token 端点，可自动续期 |
+| 静态凭据 | `control/subscriptions.rs` | 已知过期，不可续期 |
+
+共同点：凭据只进 Vault；来源通过 `source_subscription` 映射表引用账号，
+切换账号会 bump `config_revision` 使旧验证结果失效（迁移 008）；
+临期主动续期、单飞、401 重试一次；对外只回元数据。
+
+待授权状态（PKCE verifier、device code）仅存进程内存、单次使用、有 TTL —
+单节点假设的一部分，不适用于多节点。
+
+## 观测性
+
+每次完成的 `/v1/chat/completions` 输出一行 JSON 到 stderr（`control/reqlog.rs`）：
+固定 13 字段白名单，`request_id` 与响应一致，按设计不含提示词、响应正文、
+上游报文、带查询串 URL 或凭据。结构化日志不替代分布式追踪（未实现）。
+
 ## 前端约束
 
 - 页面只识别**字段类型与能力**（`PluginFields` 按 binding/kind 渲染），
