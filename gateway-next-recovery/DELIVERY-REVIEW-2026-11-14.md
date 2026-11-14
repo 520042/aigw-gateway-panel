@@ -13,6 +13,28 @@
 | P5 | `d0b4ceb` | Anthropic 入口 `/v1/messages`（5 项端到端 + 6 项单测） |
 | P6 | `47d85a3` | 显式模型路由与稳定别名（8 项集成） |
 | P8 | `5b39930` | 部署文件 + 备份恢复演练 |
+| 复核修复 | `c667ac1` `9d9b0d9` `b768932` `479675d` `521a98f` `0010972` | 独立复核发现的 11 类缺陷逐项修复（见下节） |
+
+## 独立复核后的修复（2026-11-14 第二轮）
+
+一份独立复核指出 11 类缺陷，逐条核对后**全部属实**，已修复并重新验收：
+
+| # | 缺陷 | 修复 | 证据 |
+|---|---|---|---|
+| 1 | 别名被同名裸模型静默劫持；歧义分支发送裸名而非 `route.model` | `select_source` 重排：显式@来源 → 别名（权威）→ 唯一直配；目标失效报 409 | routes 集成 9 项 |
+| 2 | Anthropic 入口提前截断 `model@source` | 保留后缀，交共享解析器 | 单测断言纠正 |
+| 3 | Anthropic 截断流向客户端伪装正常结束 | `[DONE]` 先校验 finish_reason，否则发 error 事件 | anthropic 集成 |
+| 4 | Anthropic 失败路径不记请求、usage 缺失记为 0、无 TTFB | 全路径记录 + usage 未知即 null + 流式 ttfb | 同上 |
+| 5 | 探测把 DNS/地址策略失败报成 `reachable: true`；408/504 与传输超时混用；403 被当认证失败 | 三轴分类补 DNS/策略；新增 `upstream_response_timeout`、`upstream_forbidden` | probe 集成 8 项 |
+| 6 | 验证任务完成写入失败被误判为取消 | 重试 3 次，仍失败记 `verification_completion_failed`；claim 错误可⻅ | 单测 + clippy |
+| 7 | 订阅关联后来源无法编辑（SECRET_REQUIRED） | 订阅托管来源豁免本地密钥要求 | 实测编辑返回 200 |
+| 8 | `linked_sources` 计数缺 account 过滤 | 三处查询补 `m.account_id` | 单测 |
+| 9 | 切换订阅账号不失效旧验证结果 | 新增迁移 008（追加式触发器），实测 revision 1→2 | 实测 |
+| 10 | 前端解绑请求 `/sources//subscription`；link 错误不显示 | 以当前关联来源发解绑；展示 `link.error` | 前端测试 |
+| 11 | 备份：无 sqlite3 仍报 verified、恢复可留半成品、直拷不查锁、WAL 判定矛盾、可覆盖他人密钥；Docker 缺 Node 阶段；systemd 密钥在只读 /etc | 全部修正 | 脚本 + 部署文件 |
+
+另修：CanonicalRequest 序列化补 `skip_serializing_if` 并加等价断言；
+OpenAPI 生成器补齐订阅/路由/`/v1/messages`（重跑生成器即可重建契约）。
 
 ## 三条主链路证据
 
@@ -24,11 +46,19 @@
 
 ## 测试总量（全部通过）
 
-- Rust：**165**（storage 43 / relay 22 / control 6+集成 / plugin-api 18 / registry 13+10 等）
-- 前端：**117**（含订阅页 5 项、探测三轴、密钥、偏好、i18n）
-- 契约：**24 路径 / 31 操作**，27 正例 + 84 反例结构校验
-- 真实二进制集成：**endpoint-probe 6 + 主集成 32 + 订阅 10 + Anthropic 5 + 反代 5 + 路由 8 = 66 项**
+- Rust：**165**（storage 43 / relay 22 / control 6 / plugin-api 18 / registry 13+10 / 其他集成测试）
+- 前端：**117**（14 个测试文件，含订阅页、探测三轴、密钥、偏好、i18n）
+- 契约：**24 路径 / 31 操作**，27 正例 + 84 反例结构校验（生成器可重建）
+- 真实二进制集成：**10 套 104 项**
+  - 探测 8 / 路由 9 / 订阅 10 / Anthropic 5 / 主链路 32 /
+    验证 12 / 插件 13 / 请求映射 4 / 插件身份 6 / 观测 5
 - 备份恢复演练：备份→integrity ok→恢复→重启→调用 200 ✅
+- 复核后实测：订阅关联来源可编辑 200、账号切换 revision 1→2
+
+> 构建/测试一律走 `scripts/build.ps1`。注意 bash 的 `HOME` 与
+> `USERPROFILE` 可能不同，手动 cargo 构建须显式
+> `CARGO_TARGET_DIR=C:/Users/<user>/.cache/...`，否则会构建到另一个目录、
+> 运行到旧二进制。
 
 ## 浏览器逐页验收（ZCode 内置浏览器，1280/375、深/浅色）
 
@@ -41,13 +71,19 @@
 1. **真实平台授权与调用**：订阅平台（SOURCE-MATRIX 第 4 行待用户指定）、
    真实 API Key 上游、真实客户端反代（第 3 行）。所有闭环均为模拟上游；
    按规则标注"未完成真实验收"。
-2. **Linux/容器部署**：Dockerfile/systemd 已提供且本地 Windows 全链路等价物已实测，
-   但未在真实 Linux 主机执行——上云时按 deploy/DEPLOY.md 逐步验证。
-3. **真实 agent 客户端**：调用证据来自 curl（OpenAI 与 Anthropic 两种协议形状），
+2. **订阅功能定位（不得夸大）**：当前是"通用 OAuth2 导入续期凭据 + 刷新"，
+   以及"静态凭据"。**没有** Authorization Code + PKCE、Device Code、
+   浏览器回调或任何具体平台 connector；新建账号时 access token 为空，
+   首次取用需先 refresh。不能称为"真实订阅平台授权已完成"。
+3. **Linux/容器部署**：Dockerfile（Node+rust 双阶段）与 systemd 单元已按
+   复核意见修正，但**未在真实 Linux 主机或容器里执行过**——上云时按
+   deploy/DEPLOY.md 逐步验证并记录偏差。CI 仍构建 aigw2，不含本项目。
+4. **真实 agent 客户端**：调用证据来自 curl（OpenAI 与 Anthropic 两种协议形状），
    未接用户实际使用的 agent 软件。
-4. Anthropic 入口未覆盖 vision 等不支持块（按设计拒绝）；多模态仍不在范围。
-5. 前端 i18n 的 `statusUnknown` 等新增键在提交时点未截到最终渲染图
-   （面板逻辑已由 117 项前端测试覆盖）。
+5. **通用响应侧字段映射（原 M3）仍未实现**：Anthropic 是独立的一对协议转换，
+   不等于"任意上游响应形状都能映射"。
+6. **Sidecar 插件宿主（原 M4）不做**；结构化日志/tracing（部分 M5）未实现。
+7. Anthropic 入口未覆盖 vision 等不支持块（按设计拒绝）；多模态不在范围。
 
 ## 安全说明（需用户知悉）
 

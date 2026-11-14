@@ -11,3 +11,5 @@ nul
 /AUDIT-*.md
 /web-src/.build-check/
 /web-src/.mimosa/
+/.audit-target/
+/aigw-gnext-audit/
