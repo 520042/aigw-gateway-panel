@@ -93,9 +93,15 @@ pub async fn delete(
 }
 
 /// Resolve the requested model name to one concrete source record and the
-/// upstream model name. Order: explicit `model@source`, then an unambiguous
-/// direct model match, then an explicit alias route. Ambiguity is an error,
-/// never an automatic pick.
+/// upstream model name to send. Resolution order:
+///
+/// 1. explicit `model@source` — a direct model on that source;
+/// 2. an explicit alias route — **authoritative for that name**: the upstream
+///    model is always `route.model`, so `alias=m → source=B, model=n` sends
+///    `n` even when other sources carry a model literally called `m`. A broken
+///    route target fails loudly instead of silently falling back;
+/// 3. an unambiguous direct model match;
+/// 4. ambiguity is an error, never an automatic pick.
 pub(crate) fn select_source(
     state: &GatewayContext,
     requested: &str,
@@ -111,53 +117,58 @@ pub(crate) fn select_source(
         })
         .cloned()
         .collect();
-    if candidates.len() == 1 {
-        let record = state
-            .store
-            .source(&candidates[0].id)
-            .map_err(ApiError::storage)?
-            .ok_or_else(|| ApiError::new(404, "SOURCE_NOT_FOUND"))?;
-        return Ok((record, model.to_owned()));
-    }
-    if candidates.len() > 1 && selected.is_none() {
-        // The same model lives on several sources: only an explicit route
-        // disambiguates, and it must point at one of the carrying sources.
-        if let Some(route) = state.store.model_route(model).map_err(ApiError::storage)? {
-            if candidates.iter().any(|s| s.id == route.source_id) {
-                let record = state
-                    .store
-                    .source(&route.source_id)
-                    .map_err(ApiError::storage)?
-                    .ok_or_else(|| ApiError::new(404, "SOURCE_NOT_FOUND"))?;
-                return Ok((record, model.to_owned()));
-            }
-        }
-        return Err(ApiError::new(409, "AMBIGUOUS_MODEL"));
-    }
     if candidates.is_empty() {
-        // Alias fallback: the caller used a stable alias, not a raw model id.
-        // With an explicit `@source` the alias must also be pinned there.
+        // The explicit source does not carry the model directly: allow the
+        // alias, but only when the route is pinned to exactly that source.
         if let Some(route) = state.store.model_route(model).map_err(ApiError::storage)? {
             let matches_selection = selected.is_none_or(|id| id == route.source_id);
             if matches_selection {
-                if let Some(record) = state
-                    .store
-                    .source(&route.source_id)
-                    .map_err(ApiError::storage)?
-                {
-                    if record.source.enabled
-                        && record.source.models.iter().any(|m| m == &route.model)
-                    {
-                        state
-                            .store
-                            .touch_model_route(&route.alias)
-                            .map_err(ApiError::storage)?;
-                        return Ok((record, route.model));
-                    }
-                }
+                return resolve_route_target(state, &route);
             }
         }
         return Err(ApiError::new(404, "MODEL_NOT_FOUND"));
     }
-    Err(ApiError::new(409, "AMBIGUOUS_MODEL"))
+    if candidates.len() > 1 {
+        // The same model lives on several sources: only an explicit route
+        // disambiguates, and it must point at one of the carrying sources.
+        if let Some(route) = state.store.model_route(model).map_err(ApiError::storage)? {
+            if candidates.iter().any(|s| s.id == route.source_id) {
+                return resolve_route_target(state, &route);
+            }
+        }
+        return Err(ApiError::new(409, "AMBIGUOUS_MODEL"));
+    }
+    // Exactly one direct candidate, but a route may also exist for this name:
+    // the alias is authoritative, so its target (and health) decides.
+    if let Some(route) = state.store.model_route(model).map_err(ApiError::storage)? {
+        return resolve_route_target(state, &route);
+    }
+    let record = state
+        .store
+        .source(&candidates[0].id)
+        .map_err(ApiError::storage)?
+        .ok_or_else(|| ApiError::new(404, "SOURCE_NOT_FOUND"))?;
+    Ok((record, model.to_owned()))
+}
+
+/// Turn a configured route into a concrete target, recording usage. A route
+/// whose target is disabled or has lost its model must fail loudly: silently
+/// rerouting a pinned alias would break the agent's stability guarantee.
+fn resolve_route_target(
+    state: &GatewayContext,
+    route: &gateway_storage::ModelRoute,
+) -> Result<(gateway_domain::SourceRecord, String), ApiError> {
+    let record = state
+        .store
+        .source(&route.source_id)
+        .map_err(ApiError::storage)?
+        .ok_or_else(|| ApiError::new(409, "ROUTE_TARGET_UNAVAILABLE"))?;
+    if !record.source.enabled || !record.source.models.iter().any(|m| m == &route.model) {
+        return Err(ApiError::new(409, "ROUTE_TARGET_UNAVAILABLE"));
+    }
+    state
+        .store
+        .touch_model_route(&route.alias)
+        .map_err(ApiError::storage)?;
+    Ok((record, route.model.clone()))
 }

@@ -66,7 +66,7 @@ try {
   };
   const base_url = `http://127.0.0.1:${mockPort}/v1`;
   const alpha = (await api('/sources', 'POST', { name: 'A', base_url, auth_kind: 'none', models: ['shared-model', 'unique-model'], enabled: true, allow_private: true })).value.id;
-  const beta = (await api('/sources', 'POST', { name: 'B', base_url, auth_kind: 'none', models: ['shared-model'], enabled: true, allow_private: true })).value.id;
+  const beta = (await api('/sources', 'POST', { name: 'B', base_url, auth_kind: 'none', models: ['shared-model', 'renamed-target'], enabled: true, allow_private: true })).value.id;
   const key = (await api('/keys', 'POST', { label: 'agent' })).value.token;
   const chat = async model => {
     const r = await fetch(base + '/v1/chat/completions', {
@@ -136,6 +136,22 @@ try {
   assert.equal(seenModels.at(-1), 'shared-model');
   assert.equal((await chat(`shared-model@${alpha}`)).status, 200, 'explicit selection must still bypass the route');
   pass('a route on the ambiguous name itself makes bare calls deterministic');
+
+  // 9. The alias is authoritative even when a bare model of the same name
+  //    exists elsewhere, and the upstream model is route.model, not the alias.
+  assert.equal((await api('/routes', 'PUT', { alias: 'unique-model', source_id: beta, model: 'renamed-target' })).status, 201);
+  const hijacked = await chat('unique-model');
+  assert.equal(hijacked.status, 200, JSON.stringify(hijacked.value));
+  assert.equal(seenModels.at(-1), 'renamed-target', 'the upstream must receive route.model');
+  // A stale alias target fails loudly instead of silently rerouting.
+  await api(`/sources/${beta}`, 'PUT', { name: 'B', base_url, auth_kind: 'none', models: ['shared-model'], enabled: true, allow_private: true });
+  const broken = await chat('unique-model');
+  assert.equal(broken.status, 409);
+  assert.equal(broken.value.error.code, 'ROUTE_TARGET_UNAVAILABLE');
+  // Restoring the target model revives the alias.
+  await api(`/sources/${beta}`, 'PUT', { name: 'B', base_url, auth_kind: 'none', models: ['shared-model', 'renamed-target'], enabled: true, allow_private: true });
+  assert.equal((await chat('unique-model')).status, 200);
+  pass('aliases are authoritative, send route.model, and fail loudly when broken');
 
   console.log(`RESULT ${checks} route checks passed`);
 } finally {
