@@ -393,41 +393,31 @@ fn validate_profile(profile: &TransportProfile) -> Result<(), RelayError> {
     }
     // Field names are re-validated here as well: a caller can construct a profile
     // directly, so the relay cannot rely on descriptor validation having run.
-    for name in [
-        &profile.request_fields.model,
-        &profile.request_fields.messages,
-        &profile.request_fields.stream,
-        &profile.request_fields.max_tokens,
-        &profile.request_fields.temperature,
-        &profile.request_fields.tools,
-        &profile.request_fields.tool_choice,
-    ]
-    .into_iter()
-    .flatten()
-    {
-        if name.is_empty()
-            || name.len() > 64
-            || name
+    // Occupied names are the **effective** ones — rename or canonical — for every
+    // slot; validating only explicit renames would miss `model = "messages"`
+    // colliding with the unrenamed messages slot, or `fixed.model` overwriting
+    // the unrenamed model slot.
+    let canonical = [
+        ("model", &profile.request_fields.model),
+        ("messages", &profile.request_fields.messages),
+        ("stream", &profile.request_fields.stream),
+        ("max_tokens", &profile.request_fields.max_tokens),
+        ("temperature", &profile.request_fields.temperature),
+        ("tools", &profile.request_fields.tools),
+        ("tool_choice", &profile.request_fields.tool_choice),
+    ];
+    let mut seen: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
+    for (slot, name) in canonical {
+        let effective: &str = name.as_deref().unwrap_or(slot);
+        if effective.is_empty()
+            || effective.len() > 64
+            || effective
                 .chars()
                 .any(|c| c.is_control() || matches!(c, '.' | '[' | ']' | '"' | '\\'))
         {
             return Err(invalid());
         }
-    }
-    let mut seen: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
-    for name in [
-        &profile.request_fields.model,
-        &profile.request_fields.messages,
-        &profile.request_fields.stream,
-        &profile.request_fields.max_tokens,
-        &profile.request_fields.temperature,
-        &profile.request_fields.tools,
-        &profile.request_fields.tool_choice,
-    ]
-    .into_iter()
-    .flatten()
-    {
-        if !seen.insert(name.as_str()) {
+        if !seen.insert(effective) {
             return Err(invalid());
         }
     }
@@ -1172,6 +1162,107 @@ mod tests {
         }
         assert!(inspect_chat_completion(&json!({"choices":[]})).is_err());
         assert!(inspect_chat_completion(&json!({"choices":[{"delta":{}}]})).is_err());
+    }
+
+    #[test]
+    fn profile_field_collisions_are_judged_by_effective_names() {
+        let fields = |mutate: &dyn Fn(&mut RequestFieldMap)| {
+            let mut profile = TransportProfile::default();
+            mutate(&mut profile.request_fields);
+            validate_profile(&profile).map(|_| ()).map_err(|e| e.code)
+        };
+        let invalid = "invalid_plugin_profile".to_owned();
+        assert_eq!(
+            fields(&|f| f.model = Some("messages".into())),
+            Err(invalid.clone())
+        );
+        assert_eq!(
+            fields(&|f| f.messages = Some("model".into())),
+            Err(invalid.clone())
+        );
+        assert_eq!(
+            fields(&|f| {
+                f.fixed.insert("model".into(), "demo".into());
+            }),
+            Err(invalid.clone())
+        );
+        assert_eq!(
+            fields(&|f| {
+                f.fixed.insert("messages".into(), "[]".into());
+            }),
+            Err(invalid.clone())
+        );
+        // Former canonical names free up once their slot moved away.
+        fields(&|f| {
+            f.model = Some("input".into());
+            f.fixed.insert("model".into(), "demo".into());
+        })
+        .unwrap();
+        // Renaming to a slot's own canonical name is a no-op, not a conflict.
+        fields(&|f| f.messages = Some("messages".into())).unwrap();
+    }
+
+    #[test]
+    fn default_profile_request_body_keeps_the_stock_serialization() {
+        let message = || ChatMessage {
+            role: "user".into(),
+            content: "hi".into(),
+            ..Default::default()
+        };
+        let request = CanonicalRequest {
+            model: "m".into(),
+            messages: vec![message()],
+            stream: false,
+            ..Default::default()
+        };
+        // Optional slots stay absent; stream is always present (false here);
+        // the default map renames nothing and adds nothing.
+        assert_eq!(
+            request_body(&request, &RequestFieldMap::default()).unwrap(),
+            json!({"model":"m","messages":[{"role":"user","content":"hi"}],"stream":false})
+        );
+        let populated = CanonicalRequest {
+            model: "m".into(),
+            messages: vec![message()],
+            stream: true,
+            max_tokens: Some(0),
+            temperature: Some(2.0),
+            ..Default::default()
+        };
+        assert_eq!(
+            request_body(&populated, &RequestFieldMap::default()).unwrap(),
+            json!({"model":"m","messages":[{"role":"user","content":"hi"}],
+                "stream":true,"max_tokens":0,"temperature":2.0})
+        );
+    }
+
+    #[test]
+    fn mapped_profile_renames_targets_and_never_lets_fixed_win() {
+        let fields = RequestFieldMap {
+            model: Some("input".into()),
+            max_tokens: Some("budget".into()),
+            fixed: [("vendor_mode".to_owned(), "on".to_owned())]
+                .into_iter()
+                .collect(),
+            ..Default::default()
+        };
+        let request = CanonicalRequest {
+            model: "m".into(),
+            messages: vec![ChatMessage {
+                role: "user".into(),
+                content: "hi".into(),
+                ..Default::default()
+            }],
+            stream: false,
+            max_tokens: Some(16),
+            temperature: None,
+            ..Default::default()
+        };
+        assert_eq!(
+            request_body(&request, &fields).unwrap(),
+            json!({"input":"m","messages":[{"role":"user","content":"hi"}],
+                "stream":false,"budget":16,"vendor_mode":"on"})
+        );
     }
 
     #[test]

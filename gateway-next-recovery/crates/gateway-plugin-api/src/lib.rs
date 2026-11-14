@@ -402,23 +402,30 @@ impl RequestFieldMap {
     /// a manifest cannot describe a nested path or reach into another field.
     fn validate(&self) -> Result<(), PluginError> {
         let slots = [
-            ("model", &self.model),
-            ("messages", &self.messages),
-            ("stream", &self.stream),
-            ("max_tokens", &self.max_tokens),
-            ("temperature", &self.temperature),
-            ("tools", &self.tools),
-            ("tool_choice", &self.tool_choice),
+            ("model", &self.model, "model"),
+            ("messages", &self.messages, "messages"),
+            ("stream", &self.stream, "stream"),
+            ("max_tokens", &self.max_tokens, "max_tokens"),
+            ("temperature", &self.temperature, "temperature"),
+            ("tools", &self.tools, "tools"),
+            ("tool_choice", &self.tool_choice, "tool_choice"),
         ];
+        // Every slot occupies its **effective** upstream name — the rename when
+        // present, the canonical name otherwise. Validating only explicit
+        // renames would miss `model = "messages"` (model silently overwrites
+        // the unrenamed messages slot) and `fixed.model` overwriting the
+        // unrenamed model slot.
         let mut seen = BTreeSet::new();
-        for (slot, name) in slots {
-            let Some(name) = name else { continue };
-            validate_json_key(&format!("protocol_profile.request_fields.{slot}"), name)?;
-            if !seen.insert(name.as_str()) {
+        for (slot, name, canonical) in slots {
+            let effective = name.as_deref().unwrap_or(canonical);
+            if !seen.insert(effective) {
                 return Err(PluginError::InvalidField {
                     field: format!("protocol_profile.request_fields.{slot}"),
                     reason: "two request fields cannot share one upstream name".into(),
                 });
+            }
+            if let Some(name) = name {
+                validate_json_key(&format!("protocol_profile.request_fields.{slot}"), name)?;
             }
         }
         for (name, value) in &self.fixed {
@@ -426,7 +433,7 @@ impl RequestFieldMap {
             if seen.contains(name.as_str()) {
                 return Err(PluginError::InvalidField {
                     field: format!("protocol_profile.request_fields.fixed.{name}"),
-                    reason: "fixed value would overwrite a mapped field".into(),
+                    reason: "fixed value would overwrite a request field".into(),
                 });
             }
             if value.len() > MAX_TEXT_LEN {
@@ -980,6 +987,70 @@ mod tests {
         assert!(profile.auth_header.is_none());
         // Omitting the table must behave exactly as before profiles existed.
         assert_eq!(descriptor().validate(), Ok(()));
+    }
+
+    #[test]
+    fn request_field_collisions_are_judged_by_effective_names() {
+        let set = |mutate: &dyn Fn(&mut RequestFieldMap)| {
+            let mut d = descriptor();
+            mutate(&mut d.protocol_profile.request_fields);
+            d.validate()
+        };
+        // Renaming a slot onto a slot left at its canonical name must fail:
+        // at build time one value would silently overwrite the other.
+        assert!(matches!(
+            set(&|fields| fields.model = Some("messages".into())),
+            Err(PluginError::InvalidField { .. })
+        ));
+        assert!(matches!(
+            set(&|fields| fields.messages = Some("model".into())),
+            Err(PluginError::InvalidField { .. })
+        ));
+        // Renaming two slots onto the same target keeps failing as before.
+        assert!(matches!(
+            set(&|fields| {
+                fields.model = Some("payload".into());
+                fields.messages = Some("payload".into());
+            }),
+            Err(PluginError::InvalidField { .. })
+        ));
+        // A fixed constant must not occupy any effective slot name, including
+        // canonical names of unrenamed slots.
+        assert!(matches!(
+            set(&|fields| {
+                fields.fixed.insert("model".into(), "demo".into());
+            }),
+            Err(PluginError::InvalidField { .. })
+        ));
+        assert!(matches!(
+            set(&|fields| {
+                fields.fixed.insert("messages".into(), "[]".into());
+            }),
+            Err(PluginError::InvalidField { .. })
+        ));
+        // After the stream slot moved, its former canonical name is free, but
+        // the new target name is now occupied and a constant cannot take it.
+        set(&|fields| {
+            fields.stream = Some("is_stream".into());
+            fields.fixed.insert("stream".into(), "true".into());
+        })
+        .unwrap();
+        assert!(matches!(
+            set(&|fields| {
+                fields.stream = Some("is_stream".into());
+                fields.fixed.insert("is_stream".into(), "true".into());
+            }),
+            Err(PluginError::InvalidField { .. })
+        ));
+        // Once the slot moved away, its former canonical name is free for a
+        // fixed constant: nothing writes it anymore.
+        set(&|fields| {
+            fields.model = Some("input".into());
+            fields.fixed.insert("model".into(), "demo".into());
+        })
+        .unwrap();
+        // Renaming a slot to its own canonical name stays a no-op, not a conflict.
+        set(&|fields| fields.messages = Some("messages".into())).unwrap();
     }
 
     #[test]
