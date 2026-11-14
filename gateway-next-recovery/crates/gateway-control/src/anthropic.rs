@@ -221,7 +221,11 @@ impl AnthropicCall {
                 _ => return Err(unsupported("tool_choice.type")),
             },
         };
-        let mut request = CanonicalRequest {
+        // The explicit `model@source` suffix is kept: routing is a gateway
+        // concern resolved later by the shared select_source, identically to
+        // the native OpenAI entry. Stripping it here would silently drop the
+        // caller's explicit source choice.
+        Ok(CanonicalRequest {
             model: self.model.clone(),
             messages,
             stream: self.stream,
@@ -229,13 +233,7 @@ impl AnthropicCall {
             temperature: self.temperature,
             tools,
             tool_choice,
-        };
-        // Routing is a gateway concern: strip the explicit `model@source` suffix
-        // exactly like the native entry does.
-        if let Some((model, _)) = request.model.split_once('@') {
-            request.model = model.to_owned();
-        }
-        Ok(request)
+        })
     }
 }
 
@@ -433,6 +431,7 @@ fn record(
     error: Option<&str>,
     started: &Instant,
     usage: Usage,
+    ttfb_ms: Option<u64>,
 ) {
     let record = RequestRecord {
         id: request_id.to_owned(),
@@ -443,7 +442,7 @@ fn record(
         status_code: http,
         error_code: error.map(str::to_owned),
         stream,
-        ttfb_ms: None,
+        ttfb_ms,
         duration_ms: started.elapsed().as_millis() as u64,
         usage,
         created_at: now_ms(),
@@ -478,6 +477,7 @@ fn record_failure(
         Some(code),
         started,
         Usage::default(),
+        None,
     );
 }
 
@@ -523,17 +523,16 @@ fn to_anthropic_content(message: &Value) -> (Vec<Value>, &'static str) {
     (blocks, stop)
 }
 
-fn usage_from(value: &Value) -> (u64, u64) {
+fn usage_from(value: &Value) -> (Option<u64>, Option<u64>) {
     let usage = value.get("usage");
+    // Missing counters stay unknown (None) instead of being invented as 0.
     (
         usage
             .and_then(|u| u.get("prompt_tokens"))
-            .and_then(Value::as_u64)
-            .unwrap_or(0),
+            .and_then(Value::as_u64),
         usage
             .and_then(|u| u.get("completion_tokens"))
-            .and_then(Value::as_u64)
-            .unwrap_or(0),
+            .and_then(Value::as_u64),
     )
 }
 
@@ -570,10 +569,53 @@ async fn translate_blocking(
         );
         return Err(ApiError::new(502, "UNEXPECTED_CONTENT_TYPE").request(&request_id));
     }
-    let body = read_bounded(response, &request_id).await?;
-    let value: Value = serde_json::from_slice(&body)
-        .map_err(|_| ApiError::new(502, "INVALID_UPSTREAM_JSON").request(&request_id))?;
+    let body = match read_bounded(response, &request_id).await {
+        Ok(body) => body,
+        Err(error) => {
+            let code = error.body.error.code.clone();
+            record_failure(
+                &state,
+                &request_id,
+                &source_id,
+                &upstream_model,
+                false,
+                key_id.as_deref(),
+                502,
+                &code,
+                &started,
+            );
+            return Err(error);
+        }
+    };
+    let value: Value = match serde_json::from_slice(&body) {
+        Ok(value) => value,
+        Err(_) => {
+            record_failure(
+                &state,
+                &request_id,
+                &source_id,
+                &upstream_model,
+                false,
+                key_id.as_deref(),
+                502,
+                "INVALID_UPSTREAM_JSON",
+                &started,
+            );
+            return Err(ApiError::new(502, "INVALID_UPSTREAM_JSON").request(&request_id));
+        }
+    };
     if let Err(error) = inspect_chat_completion(&value) {
+        record_failure(
+            &state,
+            &request_id,
+            &source_id,
+            &upstream_model,
+            false,
+            key_id.as_deref(),
+            error.status,
+            &error.code,
+            &started,
+        );
         return Err(ApiError::from(error).request(&request_id));
     }
     let (input_tokens, output_tokens) = usage_from(&value);
@@ -589,10 +631,11 @@ async fn translate_blocking(
         None,
         &started,
         Usage {
-            input_tokens: Some(input_tokens),
-            output_tokens: Some(output_tokens),
+            input_tokens,
+            output_tokens,
             total_tokens: None,
         },
+        None,
     );
     let choice = value
         .get("choices")
@@ -702,6 +745,7 @@ async fn translate_stream(
         let mut input_tokens = 0u64;
         let mut output_tokens = 0u64;
         let mut stop_reason = "end_turn";
+        let mut ttfb: Option<u64> = None;
         let message_id = format!("msg_{}", request_id.trim_start_matches("req_"));
         let _ = tx
             .send(Ok(event(
@@ -712,7 +756,7 @@ async fn translate_stream(
         loop {
             let next = tokio::select! {
                 _ = tx.closed() => {
-                    record(&state, &request_id, &source_id, &upstream_model, true, key_id.as_deref(), "cancelled", 499, Some("CLIENT_CANCELLED"), &started, Usage::default());
+                    record(&state, &request_id, &source_id, &upstream_model, true, key_id.as_deref(), "cancelled", 499, Some("CLIENT_CANCELLED"), &started, Usage::default(), ttfb);
                     return;
                 }
                 next = tokio::time::timeout(std::time::Duration::from_secs(READ_TIMEOUT_SECS), stream.next()) => next,
@@ -767,8 +811,28 @@ async fn translate_stream(
                     return;
                 }
             };
+            if ttfb.is_none() {
+                ttfb = Some(started.elapsed().as_millis() as u64);
+            }
             for frame in frames {
                 if frame == "[DONE]" {
+                    // A stream without a real finish reason is truncated: the
+                    // client must see an error, never a normal end.
+                    if !saw_completion {
+                        record_failure(
+                            &state,
+                            &request_id,
+                            &source_id,
+                            &upstream_model,
+                            true,
+                            key_id.as_deref(),
+                            502,
+                            "STREAM_TRUNCATED",
+                            &started,
+                        );
+                        emit_error(&tx, "STREAM_TRUNCATED").await;
+                        return;
+                    }
                     if text_open {
                         let _ = tx
                             .send(Ok(event(
@@ -794,37 +858,32 @@ async fn translate_stream(
                     let _ = tx
                         .send(Ok(event("message_stop", json!({"type": "message_stop"}))))
                         .await;
-                    if saw_completion {
-                        record(
-                            &state,
-                            &request_id,
-                            &source_id,
-                            &upstream_model,
-                            true,
-                            key_id.as_deref(),
-                            "success",
-                            200,
-                            None,
-                            &started,
-                            Usage {
-                                input_tokens: Some(input_tokens),
-                                output_tokens: Some(output_tokens),
-                                total_tokens: None,
+                    record(
+                        &state,
+                        &request_id,
+                        &source_id,
+                        &upstream_model,
+                        true,
+                        key_id.as_deref(),
+                        "success",
+                        200,
+                        None,
+                        &started,
+                        Usage {
+                            input_tokens: if input_tokens > 0 {
+                                Some(input_tokens)
+                            } else {
+                                None
                             },
-                        );
-                    } else {
-                        record_failure(
-                            &state,
-                            &request_id,
-                            &source_id,
-                            &upstream_model,
-                            true,
-                            key_id.as_deref(),
-                            502,
-                            "STREAM_TRUNCATED",
-                            &started,
-                        );
-                    }
+                            output_tokens: if output_tokens > 0 {
+                                Some(output_tokens)
+                            } else {
+                                None
+                            },
+                            total_tokens: None,
+                        },
+                        ttfb,
+                    );
                     return;
                 }
                 let value: Value = match serde_json::from_str(&frame) {
@@ -996,7 +1055,9 @@ mod tests {
                 {"role": "user", "content": "continue"}
             ]
         }));
-        assert_eq!(request.model, "m"); // routing suffix stripped
+        // The explicit source suffix survives conversion: routing happens in
+        // the shared select_source, exactly like the native entry.
+        assert_eq!(request.model, "m@src_1");
         assert_eq!(request.max_tokens, Some(100));
         assert_eq!(request.messages[0].role, "system");
         assert_eq!(request.messages[0].content.as_str(), Some("be brief"));
