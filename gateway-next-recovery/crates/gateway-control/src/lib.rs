@@ -1,3 +1,4 @@
+mod anthropic;
 mod attribution;
 mod auth;
 mod chat;
@@ -85,6 +86,9 @@ pub fn router(state: GatewayContext) -> Router {
         .route("/api/v1/metrics", get(metrics_endpoint))
         .route("/api/v1/chat/completions", post(chat::chat))
         .route("/v1/chat/completions", post(chat::chat))
+        // Anthropic Messages entry: same client authentication, translated to
+        // the canonical request before any upstream is chosen.
+        .route("/v1/messages", post(anthropic::messages))
         .route("/v1/models", get(sources::models))
         // Authenticate every route, then record which client key is responsible.
         // Attribution never rejects: authorization is decided by `auth::guard`.

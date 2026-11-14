@@ -19,6 +19,10 @@
               归属记录（control/attribution，只记录不拒绝）
                           │
                           ▼
+        入口协议解析（OpenAI 原生 /v1/chat/completions 透传；
+        Anthropic /v1/messages 经 control/anthropic 转换为规范请求）
+                          │
+                          ▼
               领域校验（relay::validate_request：角色/工具/字节上限）
                           │
                           ▼
@@ -30,6 +34,16 @@
                           ▼
                        上游来源实例
 ```
+
+## 入口协议与转换（P5 边界）
+
+- **OpenAI 兼容入口**（`/v1/chat/completions`）：原样透传，不转换。
+- **Anthropic 入口**（`/v1/messages`）：显式的单一转换对——请求翻译为规范请求、
+  上游 OpenAI 响应翻译回 Anthropic 形状（JSON 与 SSE 事件流、工具定义/调用/结果、
+  finish_reason、usage）。未知字段**拒绝**而非丢弃。
+- 不支持的协议对不在声明里夸大：新增入口协议时按同一模式实现新的转换模块并配
+  端到端集成测试；"配置几个 JSON 路径"不构成协议转换。
+- 网关不执行工具：两个入口都只传输工具协议。
 
 ## 各职责归属（P2 边界确认）
 

@@ -1283,6 +1283,50 @@
           }
         ]
       }
+    },
+    "/v1/messages": {
+      "post": {
+        "operationId": "anthropicMessages",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "Anthropic Messages request. Unknown fields are rejected rather than dropped; content may be a string or typed blocks (text, tool_use, tool_result)."
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "Anthropic message shape: id/type/role/model/content blocks/stop_reason/usage; SSE event stream when stream=true."
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Gateway error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "accessKey": []
+          }
+        ]
+      }
     }
   },
   "components": {

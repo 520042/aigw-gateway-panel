@@ -533,6 +533,7 @@ dependencies = [
  "gateway-relay",
  "gateway-storage",
  "reqwest",
+ "serde",
  "serde_json",
  "subtle",
  "tempfile",

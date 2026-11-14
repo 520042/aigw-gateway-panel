@@ -6,6 +6,7 @@ use axum::{
 use gateway_contracts::{ErrorBody, ErrorDetail};
 use gateway_domain::new_id;
 
+#[derive(Debug)]
 pub struct ApiError {
     pub status: StatusCode,
     pub body: ErrorBody,
