@@ -496,7 +496,9 @@ async fn probe_lanes(State(st): State<AppState>) -> Json<Value> {
         )
         .await;
         let ms = t0.elapsed().as_millis() as u64;
-        results.push(probe_classify(&spec.id, &spec.name, &model, ms, out));
+        let v = probe_classify(&spec.id, &spec.name, &model, ms, out);
+        record_probe(&st, &spec.id, &v);
+        results.push(v);
     }
     Json(json!({
         "ok": true,
@@ -569,6 +571,35 @@ fn probe_classify(
     }
 }
 
+/// 探针结果落到「最近一次失败」台账（面板卡片上的 last_error）。
+///
+/// ★ 2026-11-15：原先 probe_model / probe_lanes 只把结果回给本次请求，什么都不存。
+///   于是「你在详情页点了一下，红字写着 45s 超时」和「卡片上一切正常」同时成立——
+///   关掉页面再打开，刚才那条失败就彻底消失了。usage 台账也补不上：探测走
+///   chat_core 被 tokio::timeout 取消时根本走不到记账那一步。
+///
+/// 两条规则：
+/// · 成功 → **清掉**旧失败。这个源现在能出字，留着上周的 402 只会让人去修一个
+///   已经不存在的问题（verify_account 也是这个口径）。
+/// · 失败 → 记一条，但 **400 / 404 跳过**：那是「你测的这个模型不存在」，
+///   不是平台坏了，挂到卡片上就是假故障。
+fn record_probe(st: &AppState, platform: &str, v: &Value) {
+    if v.get("ok").and_then(|x| x.as_bool()) == Some(true) {
+        st.last_err.clear(platform);
+        return;
+    }
+    let Some(msg) = v.get("message").and_then(|x| x.as_str()) else { return };
+    let status: u16 = msg
+        .strip_prefix("HTTP ")
+        .and_then(|s| s.split(':').next())
+        .and_then(|s| s.trim().parse().ok())
+        .unwrap_or(0);
+    if status == 400 || status == 404 {
+        return;
+    }
+    st.last_err.note(platform, status, msg);
+}
+
 /// 单模型连通测试（POST /api/probe-model {"model": "模型id@平台"}）。
 ///
 /// ★ 2026-11-14（gpt-load / Agent2API 的模型测试对话框模式）：车道探针只探
@@ -615,7 +646,9 @@ async fn probe_model(State(st): State<AppState>, body: Bytes) -> Response {
     )
     .await;
     let ms = t0.elapsed().as_millis() as u64;
-    Json(probe_classify(&platform, &name, &model, ms, out)).into_response()
+    let v = probe_classify(&platform, &name, &model, ms, out);
+    record_probe(&st, &platform, &v);
+    Json(v).into_response()
 }
 
 /// 平台清单（声明式 spec 快照；含自定义 API 动态并入；base_url 含占位符时标注）。

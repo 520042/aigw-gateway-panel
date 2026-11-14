@@ -98,7 +98,9 @@ export interface Platform {
   notes: string;
   credit_total: number | null;
   recent: { requests: number; success: number; failed: number; cancelled: number } | null;
-  last_error: unknown;
+  /** 最近一次失败（验活 / 请求 / 连通测试都会写）：面板据此说清「为什么不能用」。
+   *  s_ago 是服务端算好的秒数，前端不要自己拿 at 减（两边时钟口径不同）。 */
+  last_error: { at?: number; s_ago?: number; status?: number; text?: string } | null;
   rates?: Record<string, number>;
   /** 分组（spec 自报，providers/*.toml 的 group 字段）。 */
   group?: string;

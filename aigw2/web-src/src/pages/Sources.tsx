@@ -87,6 +87,13 @@ const KIND_CHIPS: Array<[AccessKind | 'all', string]> = [
   ['device', '设备码'], ['oauth', '跳转授权'], ['manual', '粘贴凭据'],
 ];
 
+/** 秒数 → 人话。用服务端给的 s_ago，不要拿 at 自己减（两侧时钟口径不同）。 */
+const agoText = (s: number) =>
+  s < 60 ? `${Math.round(s)} 秒前`
+    : s < 3600 ? `${Math.round(s / 60)} 分钟前`
+      : s < 86_400 ? `${Math.round(s / 3600)} 小时前`
+        : `${Math.round(s / 86_400)} 天前`;
+
 /** 我的接入的行状态：红=要处理（过期/失败）· 黄=未验活 · 绿=可用 · 灰=已停用。
  *  rank 同时用于排序（小的排上面）。 */
 function srcStatus(p: Platform, accs: Account[]): { tone: 'ok' | 'warn' | 'err' | 'mut' | 'brand'; label: string; rank: number } {
@@ -101,6 +108,12 @@ function srcStatus(p: Platform, accs: Account[]): { tone: 'ok' | 'warn' | 'err' 
     if (ok === 0) return { tone: 'err', label: `${bad} 次全失败`, rank: 0 };
     if (rate < 50) return { tone: 'err', label: `成功率 ${rate}%`, rank: 0 };
     return { tone: 'warn', label: `成功率 ${rate}%`, rank: 1 };
+  }
+  // 台账之外还有一条来路：验活 / 连通测试的失败会写进 last_error（record_probe）。
+  // 只在 24 小时内算数——半年前的一条 402 不代表现在坏，挂上去就是假故障。
+  const le = p.last_error;
+  if (le?.text && (le.s_ago ?? Number.MAX_SAFE_INTEGER) < 86_400) {
+    return { tone: 'err', label: '近期探测失败', rank: 0 };
   }
   // 免密 ≠ 可用：实测里 anon-zen 会 429（免费池额度）、anon-ovh 45s 超时。
   // 绿点会被读成「已验证能出字」，这里用信息色——「不需要凭据」是事实，
@@ -821,6 +834,16 @@ function PlatformDetail({ p, disabledModels, onChanged, hideTitle }: {
           <span>· {p.models_n} 个模型</span>
           <span>· {p.region ?? '—'}</span>
         </div>
+        {/* 最近一次失败：验活和连通测试都会写这一条。之前这个字段后端一直在下发，
+            前端从来没渲染——用户只能看到「失败」，看不到「为什么失败」。 */}
+        {p.last_error?.text && (
+          <Note tone={p.last_error.s_ago != null && p.last_error.s_ago > 86_400 ? undefined : 'err'}>
+            <b>上次失败</b>
+            {p.last_error.s_ago != null && <span className="faint"> · {agoText(p.last_error.s_ago)}</span>}
+            {p.last_error.status ? <span className="faint"> · HTTP {p.last_error.status}</span> : null}
+            <div className="mt-2 mono fs-xs" style={{ overflowWrap: 'anywhere' }}>{p.last_error.text}</div>
+          </Note>
+        )}
         {/* 平台级启停：停用后 /v1 不再路由该平台全部模型（legacy 同款操作）。
             启用中的平台把「停用」收进折叠：这是低频且破坏性的动作，摆在卡片第一行
             会让人每次进抽屉都先看见一个红色入口。已停用的平台反过来——启用是恢复，直接给。 */}
