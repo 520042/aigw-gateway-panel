@@ -42,6 +42,8 @@ export const errorMessages: Record<string, { zh: string; en: string }> = {
   upstream_quota_exceeded: { zh: '上游额度不足，请检查账号用量。', en: 'The upstream quota is exhausted. Check account usage.' },
   upstream_unavailable: { zh: '上游服务暂不可用。', en: 'The upstream service is unavailable.' },
   upstream_request_rejected: { zh: '上游拒绝了请求，请检查参数与模型。', en: 'The upstream rejected the request. Check parameters and model.' },
+  upstream_forbidden: { zh: '上游拒绝了访问权限（403），请检查账号授权范围。', en: 'The upstream denied access (403). Check the account\'s authorized scope.' },
+  upstream_response_timeout: { zh: '上游已应答但响应超时，请稍后重试。', en: 'The upstream answered but the response timed out. Try again later.' },
   upstream_redirect_blocked: { zh: '已阻止上游重定向，请使用最终 API 地址。', en: 'Upstream redirect blocked. Use the final API URL.' },
   upstream_invalid_response: { zh: '上游响应无效。', en: 'The upstream response was invalid.' },
   upstream_response_too_large: { zh: '上游响应超出大小限制。', en: 'The upstream response exceeded the size limit.' },

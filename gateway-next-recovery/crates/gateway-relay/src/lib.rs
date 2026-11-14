@@ -300,8 +300,36 @@ impl OpenAiRelay {
             .header(header::ACCEPT, "application/json")
             .form(form)
             .timeout(MODELS_TIMEOUT);
-        let response =
-            check_status(request.send().await.map_err(RelayError::from_transport)?).await?;
+        let response = request.send().await.map_err(RelayError::from_transport)?;
+        let status = response.status();
+        if !status.is_success() {
+            // OAuth token endpoints commonly answer 400 (not 401) for
+            // invalid_grant / invalid_client. Inspect only the bounded body's
+            // error code to classify the refusal; nothing else is echoed.
+            let bytes =
+                tokio::time::timeout(ERROR_BODY_TIMEOUT, read_bounded(response, MAX_ERROR_BYTES))
+                    .await
+                    .unwrap_or(Ok(Vec::new()))
+                    .unwrap_or_default();
+            let oauth_error = serde_json::from_slice::<serde_json::Value>(&bytes)
+                .ok()
+                .and_then(|value| {
+                    value
+                        .get("error")
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::to_owned)
+                });
+            let relay_error = match status.as_u16() {
+                401 | 403 => RelayError::new("upstream_authentication_failed", 502, false),
+                _ => match oauth_error.as_deref() {
+                    Some("invalid_grant" | "invalid_client" | "unauthorized_client") => {
+                        RelayError::new("upstream_authentication_failed", 502, false)
+                    }
+                    _ => RelayError::new("upstream_request_rejected", status.as_u16(), false),
+                },
+            };
+            return Err(relay_error);
+        }
         let bytes = read_bounded(response, MAX_MODELS_BYTES).await?;
         serde_json::from_slice(&bytes).map_err(|_| RelayError::invalid_response())
     }
@@ -693,8 +721,13 @@ async fn check_status(response: Response) -> Result<Response, RelayError> {
     }
     let error = match status.as_u16() {
         300..=399 => RelayError::new("upstream_redirect_blocked", 502, false),
-        401 | 403 => RelayError::new("upstream_authentication_failed", 502, false),
-        408 | 504 => RelayError::new("upstream_timeout", 504, true),
+        // 403 is a permission refusal on a working credential: retrying or
+        // refreshing would hide a real access problem, so it stays distinct.
+        401 => RelayError::new("upstream_authentication_failed", 502, false),
+        403 => RelayError::new("upstream_forbidden", 502, false),
+        // An HTTP-level timeout means the upstream answered: reachability was
+        // proven, unlike a transport timeout where nothing came back.
+        408 | 504 => RelayError::new("upstream_response_timeout", 504, true),
         429 => RelayError::new("upstream_rate_limited", 429, true),
         400..=499 => RelayError::new("upstream_request_rejected", status.as_u16(), false),
         500..=599 => RelayError::new("upstream_unavailable", 502, true),
@@ -1249,6 +1282,12 @@ mod tests {
             request_body(&request, &RequestFieldMap::default()).unwrap(),
             json!({"model":"m","messages":[{"role":"user","content":"hi"}],"stream":false})
         );
+        // The canonical Serialize derive must agree with the wire body: absent
+        // optionals stay absent (never null) in both representations.
+        assert_eq!(
+            serde_json::to_value(&request).unwrap(),
+            json!({"model":"m","messages":[{"role":"user","content":"hi"}],"stream":false})
+        );
         let populated = CanonicalRequest {
             model: "m".into(),
             messages: vec![message()],
@@ -1261,6 +1300,10 @@ mod tests {
             request_body(&populated, &RequestFieldMap::default()).unwrap(),
             json!({"model":"m","messages":[{"role":"user","content":"hi"}],
                 "stream":true,"max_tokens":0,"temperature":2.0})
+        );
+        assert_eq!(
+            serde_json::to_value(&populated).unwrap(),
+            request_body(&populated, &RequestFieldMap::default()).unwrap()
         );
     }
 

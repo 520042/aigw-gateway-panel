@@ -19,6 +19,12 @@ const pass = name => { checks++; console.log(`PASS ${name}`); };
 // exercise reachable / unauthorized / wrong-path without any real service.
 const mock = createServer(async (req, res) => {
   hits.push({ path: req.url, auth: req.headers['x-api-key'] ?? req.headers.authorization ?? null });
+  if (mock.mode === 'timeout') {
+    // Simulate an HTTP-level timeout: the upstream answers, slowly.
+    res.statusCode = 408;
+    res.setHeader('content-type', 'application/json');
+    return res.end(JSON.stringify({ error: { code: 'timeout' } }));
+  }
   if (req.url.startsWith('/v1/good')) {
     // The default profile sends `Authorization: Bearer`, so that is what we check.
     if (req.headers.authorization !== 'Bearer probe-secret') {
@@ -33,6 +39,7 @@ const mock = createServer(async (req, res) => {
   res.setHeader('content-type', 'application/json');
   res.end(JSON.stringify({ error: { code: 'not_found' } }));
 });
+mock.behave = mode => { mock.mode = mode; };
 const listen = server => new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(server.address().port)));
 async function freePort() {
   const probe = createServer();
@@ -64,9 +71,10 @@ try {
     return { status: r.status, value: text ? JSON.parse(text) : null };
   };
 
-  const create = async (name, url, withSecret) => {
+  const create = async (name, url, withSecret, options = {}) => {
     const payload = { name, base_url: url, auth_kind: withSecret ? 'bearer' : 'none', models: ['a'], enabled: true, allow_private: true };
     if (withSecret) payload.secret = 'probe-secret';
+    if (options.allowPrivate === false) payload.allow_private = false;
     const r = await api('/sources', 'POST', payload);
     assert.equal(r.status, 201, JSON.stringify(r));
     return r.value.id;
@@ -107,6 +115,28 @@ try {
   assert.equal(r.value.models_endpoint, 'missing');
   assert.ok(r.value.error_code);
   pass('wrong path is reported as a missing model list, not an unreachable host');
+
+  // DNS failure happens before any HTTP exchange: unreachable, not an error.
+  const dns = await create('dns', 'http://gateway-does-not-exist.invalid/v1', true);
+  r = await api(`/sources/${dns}/probe`, 'POST');
+  assert.equal(r.value.reachable, false, JSON.stringify(r.value));
+  assert.equal(r.value.auth, 'unproven');
+  assert.equal(r.value.models_endpoint, 'untested');
+  assert.ok(['source_dns_failed', 'source_dns_timeout'].includes(r.value.error_code), r.value.error_code);
+  pass('DNS failure is classified as unreachable');
+  // (Address-policy refusal at probe time needs a DNS name resolving to a
+  // private address; the relay's GuardedResolver unit tests cover that path.)
+
+  // HTTP 408/504: the upstream DID answer, so the network is reachable.
+  mock.behave('timeout');
+  const slow = await create('slow', `http://127.0.0.1:${mockPort}/v1/good`, true);
+  r = await api(`/sources/${slow}/probe`, 'POST');
+  mock.behave(null);
+  assert.equal(r.value.reachable, true, JSON.stringify(r.value));
+  assert.equal(r.value.auth, 'unproven');
+  assert.equal(r.value.models_endpoint, 'error');
+  assert.equal(r.value.error_code, 'upstream_response_timeout');
+  pass('HTTP 408/504 counts as a reached upstream, not an unreachable network');
 
   // The probe updates the source health badge per axis, so the list reflects it.
   // (Checked before any source is disabled: saving resets health to "untested".)

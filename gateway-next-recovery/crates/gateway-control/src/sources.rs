@@ -80,9 +80,22 @@ fn save(
         .as_ref()
         .is_some_and(|r| r.source.base_url != input.base_url);
     let secret = input.secret.as_deref().filter(|s| !s.is_empty());
+    // A source backed by a subscription account has no local secret by design:
+    // the credential lives in the account and travels at call time. Requiring
+    // re-entry would make linked sources uneditable.
+    let subscription_backed = old
+        .as_ref()
+        .map(|record| {
+            state
+                .store
+                .subscription_for_source(&record.source.id)
+                .map(|link| link.is_some())
+                .unwrap_or(false)
+        })
+        .unwrap_or(false);
     // Never move an existing credential to a new host merely by editing a URL.
     if ((changed_plugin && old.as_ref().is_some_and(|r| r.encrypted_secret.is_some()))
-        || (changed_destination && input.auth_kind == AuthKind::Bearer))
+        || (changed_destination && input.auth_kind == AuthKind::Bearer && !subscription_backed))
         && secret.is_none()
         && !input.clear_secret
     {
@@ -96,7 +109,7 @@ fn save(
         old.as_ref().and_then(|r| r.encrypted_secret.clone())
     };
     validate_bound_values(descriptor, &input.base_url, encrypted.is_some())?;
-    if input.auth_kind == AuthKind::Bearer && encrypted.is_none() {
+    if input.auth_kind == AuthKind::Bearer && encrypted.is_none() && !subscription_backed {
         return Err(ApiError::new(400, "SECRET_REQUIRED"));
     }
     let old_settings = state
@@ -335,9 +348,18 @@ pub async fn probe_endpoint(
             // Network reachability, credential validity and model-list health
             // are distinct facts; report which one actually failed, never echo
             // upstream text. A 404 is a path problem, not an unreachable host.
+            // DNS and address-policy failures happen before any HTTP exchange,
+            // so they count as unreachable exactly like a refused connection;
+            // an HTTP-level 408/504 (upstream_response_timeout) is the opposite:
+            // the upstream answered, so reachability was proven.
             let network_failed = matches!(
                 error.code.as_str(),
-                "upstream_connection_failed" | "upstream_timeout" | "upstream_transport_error"
+                "upstream_connection_failed"
+                    | "upstream_timeout"
+                    | "upstream_transport_error"
+                    | "source_dns_failed"
+                    | "source_dns_timeout"
+                    | "source_address_blocked"
             );
             let (auth, models_endpoint, status) = if network_failed {
                 ("unproven", "untested", "unreachable")
