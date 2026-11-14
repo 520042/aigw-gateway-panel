@@ -2,9 +2,12 @@ mod keys;
 mod migrations;
 mod plugin_execution;
 mod requests;
+mod routes;
 mod sources;
 mod subscription;
 mod verification;
+
+pub use routes::ModelRoute;
 
 use anyhow::{anyhow, ensure, Result};
 use rusqlite::Connection;

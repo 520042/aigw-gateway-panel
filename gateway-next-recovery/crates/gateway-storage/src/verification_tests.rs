@@ -74,7 +74,7 @@ fn migration_from_v1_preserves_records_and_defaults_opt_out() -> Result<()> {
         store
             .connection()?
             .query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?,
-        6
+        7
     );
     seed(&store, "new", 1)?;
     assert_eq!(

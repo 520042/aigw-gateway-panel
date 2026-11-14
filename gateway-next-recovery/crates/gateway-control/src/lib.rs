@@ -5,6 +5,7 @@ mod chat;
 pub mod error;
 mod keys;
 pub mod metrics;
+mod routes;
 mod sources;
 pub mod subscriptions;
 pub mod verification;
@@ -83,6 +84,8 @@ pub fn router(state: GatewayContext) -> Router {
         )
         .route("/api/v1/keys/:id/rotate", post(keys::rotate))
         .route("/api/v1/requests", get(requests))
+        .route("/api/v1/routes", get(routes::list).put(routes::save))
+        .route("/api/v1/routes/:id", axum::routing::delete(routes::delete))
         .route("/api/v1/metrics", get(metrics_endpoint))
         .route("/api/v1/chat/completions", post(chat::chat))
         .route("/v1/chat/completions", post(chat::chat))

@@ -7,6 +7,7 @@ import { usePreferences } from '../components/Preferences';
 import { EmptyState, ErrorNotice, Loading, PageHeading, RefreshButton, SuccessNotice } from '../components/UI';
 import { SourceCard } from './sources/SourceCard';
 import { SourceForm } from './sources/SourceForm';
+import { RoutePanel } from './sources/RoutePanel';
 
 export function SourcesPage() {
   const { t } = usePreferences();
@@ -25,5 +26,6 @@ export function SourcesPage() {
       : !visibleSources.length ? <section className="panel"><EmptyState title={t('noSourceMatches')}><button className="button" onClick={() => { setSearch(''); setFilter('all'); }}>{t('clearFilter')}</button></EmptyState></section>
       : <div className="source-grid">{visibleSources.map(source => <SourceCard key={source.id} source={source} onEdit={() => { setSaved(false); setEditing(source); }} />)}</div>}
     {editing && <SourceForm source={editing === 'new' ? undefined : editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); setSaved(true); }} />}
+    <RoutePanel />
   </div>;
 }

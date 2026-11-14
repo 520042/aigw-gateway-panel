@@ -64,6 +64,8 @@ export interface SubscriptionInput {
 }
 export type SubscriptionRefreshOutcome = 'renewed' | 'already_fresh' | 'not_refreshable';
 export type SubscriptionPlatform = 'oauth2' | 'static_token';
+/** Explicit model route: a stable alias pinned to one (source, model) pair. */
+export interface ModelRoute { alias: string; source_id: string; model: string; last_used_at: number | null }
 export interface Usage { input_tokens?: number | null; output_tokens?: number | null; total_tokens?: number | null }
 export interface RequestRecord {
   id: string; source_id: string; model: string; key_id: string | null; status: string; status_code: number;

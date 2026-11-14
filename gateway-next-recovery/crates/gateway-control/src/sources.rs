@@ -508,5 +508,17 @@ pub async fn models(State(state): State<GatewayContext>) -> Result<Json<Value>, 
             );
         }
     }
+    // Explicit aliases are callable model names; advertise them alongside the
+    // per-source routes so an agent can discover the stable names.
+    for route in state.store.model_routes().map_err(ApiError::storage)? {
+        let Some(source) = sources.iter().find(|source| source.id == route.source_id) else {
+            continue;
+        };
+        if !source.enabled {
+            continue;
+        }
+        data.push(json!({"id":route.alias,"object":"model",
+            "created":source.updated_at/1000,"owned_by":route.source_id}));
+    }
     Ok(Json(json!({"object":"list","data":data})))
 }

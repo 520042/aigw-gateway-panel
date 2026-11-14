@@ -92,38 +92,18 @@ async fn execute_attributed(
     key_id: Option<String>,
 ) -> Result<Response, ApiError> {
     validate_request(&request).map_err(|_| ApiError::new(400, "INVALID_CHAT_REQUEST"))?;
-    let (model, selected) = request
-        .model
-        .split_once('@')
-        .map_or((request.model.as_str(), None), |(m, s)| (m, Some(s)));
-    let candidates: Vec<_> = state
-        .store
-        .sources()
-        .map_err(ApiError::storage)?
-        .into_iter()
-        .filter(|s| {
-            s.enabled && selected.is_none_or(|id| id == s.id) && s.models.iter().any(|m| m == model)
-        })
-        .collect();
-    if candidates.is_empty() {
-        return Err(ApiError::new(404, "MODEL_NOT_FOUND"));
-    }
-    if candidates.len() != 1 {
-        return Err(ApiError::new(409, "AMBIGUOUS_MODEL"));
-    }
-    let record = state
-        .store
-        .source(&candidates[0].id)
-        .map_err(ApiError::storage)?
-        .ok_or_else(|| ApiError::new(404, "SOURCE_NOT_FOUND"))?;
+    // One shared resolver for both entry protocols: explicit `model@source`,
+    // unambiguous direct match, or an explicit alias route. Ambiguity is an
+    // error, never an automatic pick.
+    let (record, model) = crate::routes::select_source(&state, &request.model)?;
     // Destination, auth and credential must come from one atomic store snapshot.
     let source = record.source.clone();
-    if !source.enabled || !source.models.iter().any(|candidate| candidate == model) {
+    if !source.enabled || !source.models.iter().any(|candidate| candidate == &model) {
         return Err(ApiError::new(409, "SOURCE_CHANGED"));
     }
     // A source bound to an adapter this build no longer ships must not be
     // forwarded through a different adapter just because one is available.
-    request.model = model.to_string();
+    request.model = model;
     sources::validate_chat(&state, &source, &request)?;
     let profile = sources::transport_profile(&state, &source)?;
     let request_id = new_id("req_");
