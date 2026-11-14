@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Kpi, Card, Note, Loading, ErrorBox, Pill, useAsync } from '../components';
+import { Kpi, Card, Note, Loading, ErrorBox, useAsync } from '../components';
 import { api, type Usage, type AccountsResponse, type Health, type PlatformResponse } from '../api';
 
 const fmt = (n: number) => Number(n || 0).toLocaleString('en-US');
@@ -7,50 +7,9 @@ const prettyKey = (k: string) => k.startsWith('custom-') ? `自定义 · ${k.sli
 const ms = (v: number | undefined) =>
   v == null ? '—' : v >= 1000 ? (v / 1000).toFixed(1) + 's' : Math.round(v) + 'ms';
 
-/** 平台 × 小时健康网格响应（/api/pulse）。 */
+/** 平台 × 小时健康网格响应（/api/pulse）。矩阵本身已不再渲染（见 LaneCard 的说明），
+ *  但 KPI 环比仍然按小时桶求和，类型保留。 */
 interface PulseRow { platform: string; cells: Array<{ bucket: number; ok: number; fail: number }> }
-
-const pad2 = (n: number) => String(n).padStart(2, '0');
-const bucketLabel = (bucket: number) => {
-  const d = new Date((bucket * 3600 - 8 * 3600) * 1000);
-  return `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:00`;
-};
-
-/**
- * 健康脉冲（借鉴 sub2api channel-monitor 的 RelayPulseMatrix，按我们台账裁剪）：
- * 每行一个平台，每格一小时；颜色 = 成功率档位（0-10 分，scoreToBand 同思路）。
- * 悬停 tooltip 给出该小时的具体数字。没流量的小时不画格子（时间轴上的空隙）。
- */
-function Pulse({ rows, hours }: { rows: PulseRow[]; hours: number }) {
-  const nowBucket = Math.floor((Date.now() / 1000 + 8 * 3600) / 3600);
-  const band = (ok: number, fail: number): string => {
-    const total = ok + fail;
-    const score = total ? Math.round((ok / total) * 10) : 5;
-    return 'pulse-s' + Math.max(0, Math.min(10, score));
-  };
-  return (
-    <div className="pulse-scroll">
-      <table className="pulse-table">
-        <tbody>
-          {rows.map((r) => (
-            <tr key={r.platform}>
-              <td className="pulse-name mono" title={r.platform}>{r.platform}</td>
-              {r.cells.map((c) => {
-                const age = nowBucket - c.bucket;
-                return (
-                  <td key={c.bucket} className={'pulse-cell ' + band(c.ok, c.fail)}
-                    title={`${r.platform} · ${bucketLabel(c.bucket)}\n成功 ${c.ok} · 失败 ${c.fail}${age > hours ? '\n（超出窗口）' : ''}`}>
-                    {(c.ok + c.fail) > 0 ? '' : ''}
-                  </td>
-                );
-              })}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
 
 /** 后台任务内部名 → 人话。/api/health 的 tasks 键就是 Rust 侧的函数名，
  *  直接铺 `credits_refresh` / `warm_models` 对用户零信息量；键名留 title 供排查。 */
@@ -156,17 +115,7 @@ export function Overview({ health, platforms }: { health: Health | null; platfor
         </div>
       </Card>
 
-      <Card title="健康脉冲 · 近 48 小时" extra={<span className="faint small" style={{ fontWeight: 400, marginLeft: 'auto' }}>每格一小时 · 绿好红坏 · 悬停看数字</span>}>
-        {pulse.error ? <div className="faint small">加载失败：{pulse.error}</div>
-          : !pulse.data || pulse.data.rows.length === 0
-            ? <div className="empty-inline">
-                最近 48 小时没有调用记录。
-                {us.data.requests > 0 && <span className="faint"> 累计 {fmt(us.data.requests)} 次调用都发生在更早。</span>}
-              </div>
-            : <Pulse rows={pulse.data.rows} hours={48} />}
-      </Card>
-
-      <LaneProbeCard />
+      <LaneCard pulse={pulse} />
 
       <div className="grid g2 mt-3">
         <Card title="延迟分位">
@@ -226,12 +175,13 @@ export function Overview({ health, platforms }: { health: Health | null; platfor
   );
 }
 
-/** 免密车道实时探针（借鉴 OmniRoute 免费池诚实口径 + CliRelay 健康解释）。
+/** 免密车道：历史与现在放同一行。
  *
- * ★ 脉冲矩阵是小时级历史，回答不了「这条车道**现在**能不能用」——
- *   zen 池的 IP 额度说没就没（429 带换出口提示）。这个卡当场打一发
- *   真实请求（每条 max_tokens=16），把 ok / 延迟 / 失败原因摆在眼前。
- *   不自动轮询：探测消耗上游额度，必须显式点击。 */
+ * ★ 2026-11-14：原先拆成两张卡——「健康脉冲」画 48 小时 × 每小时的色格，
+ *   「实时探针」再列一遍同样这 5 条车道。实测下来每小时只有 1–3 次调用，
+ *   48 格里绝大多数是空的，一整张卡只画出三四个点；两张卡还重复列同一批源。
+ *   合成一行：谁 · 近 48 小时跑了多少成多少 · 现在通不通（点按钮才探）。
+ *   探测消耗上游额度，不自动轮询。 */
 interface ProbeRow {
   platform: string; name: string; model?: string;
   ok: boolean; ms?: number; code?: string | null;
@@ -239,7 +189,7 @@ interface ProbeRow {
 }
 interface ProbeResp { ok: boolean; probed_at: number; results: ProbeRow[] }
 
-function LaneProbeCard() {
+function LaneCard({ pulse }: { pulse: { data: { rows: PulseRow[] } | null; error: string | null } }) {
   const [resp, setResp] = useState<ProbeResp | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
@@ -254,40 +204,60 @@ function LaneProbeCard() {
     } finally { setBusy(false); }
   };
 
+  const rows = pulse.data?.rows ?? [];
+  const byPlat = new Map((resp?.results ?? []).map((r) => [r.platform, r]));
   const okN = resp?.results.filter((r) => r.ok).length ?? 0;
 
   return (
     <Card
-      title="免密车道 · 实时探针"
+      title="免密车道"
       extra={<span className="faint small" style={{ fontWeight: 400, marginLeft: 'auto' }}>
-        {resp ? `上次探测 ${new Date(resp.probed_at * 1000).toLocaleTimeString('zh-CN')} · 可用 ${okN}/${resp.results.length}` : '未探测 · 脉冲矩阵看历史，这里看现在'}
+        {resp
+          ? `上次探测 ${new Date(resp.probed_at * 1000).toLocaleTimeString('zh-CN')} · 可用 ${okN}/${resp.results.length}`
+          : '近 48 小时台账 + 当前可用性'}
       </span>}
     >
-      <div className="row">
-        <button className="btn pri" disabled={busy} onClick={probe}>
-          {busy ? '探测中（逐条打真实请求）…' : '⟳ 立即探测'}
+      <div className="row" style={{ alignItems: 'center' }}>
+        <span className="faint fs-xs">探测会各发一次 max_tokens=16 的真实请求，消耗少量上游额度 · 不自动轮询</span>
+        <button className="btn sm pri" style={{ marginLeft: 'auto' }} disabled={busy} onClick={probe}>
+          {busy ? '探测中…' : '⟳ 立即探测'}
         </button>
-        <span className="faint fs-xs">
-          每条车道发一次 max_tokens=16 的真实请求 · 消耗少量上游额度 · 不自动轮询
-        </span>
       </div>
       {err && <Note tone="err">探测失败：{err}</Note>}
-      {resp && (
-        <div className="lane-probe-rows mt-2">
-          {resp.results.map((r) => (
-            <div className="lane-probe-row" key={r.platform}>
-              <Pill tone={r.ok ? 'ok' : 'err'}>{r.ok ? '✓ 可用' : '✗ 不可用'}</Pill>
-              <b>{r.name}</b>
-              {r.model && <span className="faint mono fs-xs">{r.model}</span>}
-              <span className="lane-probe-msg">
-                {r.ok
-                  ? <>延迟 <b>{ms(r.ms)}</b>{r.reply && <> · 回包 <span className="mono">「{r.reply}」</span></>}</>
-                  : <span className="c-err">{r.message || '失败'}</span>}
-              </span>
-            </div>
-          ))}
-        </div>
-      )}
+      {pulse.error ? <Note tone="err">台账加载失败：{pulse.error}</Note>
+        : rows.length === 0 ? <div className="faint small mt-2">还没有免密车道的调用记录</div>
+        : (
+          <div className="lane-rows mt-2">
+            {rows.map((r) => {
+              const ok = r.cells.reduce((s, c) => s + c.ok, 0);
+              const bad = r.cells.reduce((s, c) => s + c.fail, 0);
+              const p = byPlat.get(r.platform);
+              const tone = ok === 0 && bad === 0 ? 'mut' : bad === 0 ? 'ok' : ok === 0 ? 'err' : 'warn';
+              // 「0 败」是废话；只有真失败过才报失败数。
+              const stat = ok + bad === 0 ? '近 48h 无调用'
+                : bad === 0 ? `近 48h ${ok + bad} 次 · 全成功`
+                  : ok === 0 ? `近 48h ${bad} 次 · 全失败`
+                    : `近 48h ${ok + bad} 次 · ${ok} 成 ${bad} 败`;
+              return (
+                <div className="lane-row" key={r.platform}>
+                  <span className={'sdot ' + tone} />
+                  <span className="lane-name mono">{r.platform}</span>
+                  <span className="faint fs-xs" style={{ marginLeft: 'auto' }}>{stat}</span>
+                  {/* 没探测过就整列不渲染：5 行「未探测」比空白更吵，按钮就在卡右上。 */}
+                  {p && (
+                    <span className="lane-now">
+                      {p.ok
+                        ? <span className="c-ok">✓ {ms(p.ms)}{p.reply ? ` · 「${p.reply.slice(0, 24)}」` : ''}</span>
+                        // 上游错误动辄上百字符（「HTTP 429: ... usage limit reached. Free modes...」），
+                        // 铺开会把左边的统计挤走。截到 34 字，全文进 title。
+                        : <span className="c-err" title={p.message || '失败'}>✗ {(p.message || '失败').slice(0, 34)}…</span>}
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
     </Card>
   );
 }

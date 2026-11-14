@@ -515,6 +515,23 @@ tbody tr:hover td { background: var(--surface-3); }
    健康脉冲（借鉴 sub2api channel-monitor RelayPulseMatrix，2026-11-06）
    平台 × 小时网格；11 档成功率色（score0-10），色带从坏红到好绿。
    ═══════════════════════════════════════════════════════════════════════ */
+/* 免密车道：一行一条（历史台账 + 当前探测结果）。
+   .pulse-* 那套 48 格矩阵在低流量下只剩几个点，已不再渲染，样式保留给将来
+   用量上来时复用。 */
+.lane-rows { display: flex; flex-direction: column; }
+.lane-row {
+  display: flex; align-items: center; gap: var(--sp-2);
+  padding: 6px 2px; border-bottom: 1px solid var(--border);
+}
+.lane-row:last-child { border-bottom: 0; }
+.lane-name { min-width: 104px; font-size: var(--fs-xs); font-weight: 600; }
+.lane-now {
+  margin-left: var(--sp-3); font-size: var(--fs-xs); text-align: right;
+  /* 固定宽度而不是 max-width：max-width 下长错误会把「近 48h」统计推左，
+     五行统计左边缘参差。固定 240px 让「统计 / 结果」两列都对齐。 */
+  flex: none; width: 240px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+
 .pulse-scroll { overflow-x: auto; max-height: 340px; }
 .pulse-table { border-collapse: separate; border-spacing: 2px; width: 100%; }
 .pulse-name {
