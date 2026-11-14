@@ -77,28 +77,44 @@ try {
   let r = await api(`/sources/${good}/probe`, 'POST');
   assert.equal(r.status, 200, JSON.stringify(r));
   assert.equal(r.value.reachable, true);
+  assert.equal(r.value.auth, 'ok');
+  assert.equal(r.value.models_endpoint, 'ok');
   assert.equal(r.value.model_count, 2);
   assert.ok(r.value.duration_ms >= 0);
   assert.equal(r.value.error_code, null);
+  assert.equal(r.value.status_applied, true);
   // The probe must hit the model list, not a completion endpoint.
   assert.equal(hits.length, before + 1);
   assert.match(hits.at(-1).path, /\/v1\/good\/models$/);
-  pass('reachable endpoint reports model count and uses the model list');
+  pass('reachable endpoint reports a full probe report on the model list');
 
-  // Bad credential: reachable transport, rejected auth, distinct code.
+  // Bad credential: the transport answered, so the network is reachable and
+  // only the credential is rejected — three distinct facts.
   const bad = await create('bad', `http://127.0.0.1:${mockPort}/v1/good`, false);
   r = await api(`/sources/${bad}/probe`, 'POST');
   assert.equal(r.status, 200);
-  assert.equal(r.value.reachable, false);
+  assert.equal(r.value.reachable, true);
+  assert.equal(r.value.auth, 'rejected');
+  assert.equal(r.value.models_endpoint, 'untested');
   assert.equal(r.value.error_code, 'upstream_authentication_failed');
-  pass('missing credential is reported as an authentication failure');
+  pass('missing credential is an HTTP-level rejection, not an unreachable network');
 
-  // Wrong path: 404 means the endpoint itself is misconfigured.
+  // Wrong path: 404 means the network and credential were never judged.
   const wrong = await create('wrong', `http://127.0.0.1:${mockPort}/v1/absent`, true);
   r = await api(`/sources/${wrong}/probe`, 'POST');
-  assert.equal(r.value.reachable, false);
+  assert.equal(r.value.reachable, true);
+  assert.equal(r.value.auth, 'unproven');
+  assert.equal(r.value.models_endpoint, 'missing');
   assert.ok(r.value.error_code);
-  pass('wrong path is reported as unreachable');
+  pass('wrong path is reported as a missing model list, not an unreachable host');
+
+  // The probe updates the source health badge per axis, so the list reflects it.
+  // (Checked before any source is disabled: saving resets health to "untested".)
+  const list = await api('/sources');
+  assert.equal(list.value.find(s => s.id === good).status, 'reachable');
+  assert.equal(list.value.find(s => s.id === bad).status, 'auth_error');
+  assert.equal(list.value.find(s => s.id === wrong).status, 'path_error');
+  pass('probe results update the source health status per axis');
 
   // Disabled sources are refused instead of probed.
   await api(`/sources/${good}`, 'PUT', {
@@ -109,12 +125,6 @@ try {
   assert.equal(r.status, 409);
   assert.equal(r.value.error.code, 'SOURCE_DISABLED');
   pass('disabled source is not probed');
-
-  // The probe updates the source health badge, so the list reflects it.
-  const list = await api('/sources');
-  const badRow = list.value.find(s => s.id === bad);
-  assert.equal(badRow.status, 'auth_error');
-  pass('probe result updates the source health status');
 
   // No chat request may be issued by a probe.
   const completions = hits.filter(h => /\/chat\/completions|\/completions$/.test(h.path));

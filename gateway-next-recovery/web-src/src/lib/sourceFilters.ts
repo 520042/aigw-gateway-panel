@@ -5,7 +5,8 @@ export function filterSources(sources: Source[], query: string, filter: SourceFi
   return sources.filter(source => {
     const statusMatches = filter === 'all' || (filter === 'enabled' && source.enabled)
       || (filter === 'disabled' && !source.enabled) || (filter === 'demo' && source.is_demo)
-      || (filter === 'attention' && source.enabled && !source.is_demo && source.status !== 'verified');
+      || (filter === 'attention' && source.enabled && !source.is_demo
+        && !['verified', 'reachable'].includes(source.status));
     return statusMatches && (!text || [source.name, source.id, source.base_url, ...source.models].some(value => value.toLocaleLowerCase().includes(text)));
   });
 }

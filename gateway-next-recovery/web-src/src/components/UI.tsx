@@ -11,8 +11,8 @@ export function Badge({ children, tone = 'neutral' }: { children: ReactNode; ton
 }
 export function StatusBadge({ status }: { status: string }) {
   const { t } = usePreferences();
-  const good = /^(verified|ready|ok|success|healthy|enabled)$/.test(status);
-  const bad = /^(error|auth_error|failed|failure|unavailable)$/.test(status);
+  const good = /^(verified|reachable|ready|ok|success|healthy|enabled)$/.test(status);
+  const bad = /^(error|auth_error|unreachable|failed|failure|unavailable)$/.test(status);
   return <Badge tone={good ? 'good' : bad ? 'bad' : 'neutral'}>{sanitize(statusLabel(status, t))}</Badge>;
 }
 export function ErrorNotice({ error, retry }: { error: unknown; retry?: () => void }) {

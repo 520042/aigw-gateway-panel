@@ -73,3 +73,28 @@ pub struct KeyCreated {
 pub struct TestInput {
     pub model: String,
 }
+
+/// Structured endpoint probe report.
+///
+/// The three axes are reported separately on purpose: a network failure says
+/// nothing about the credential, a rejected credential says nothing about the
+/// model list, and a working model list says nothing about chat completions or
+/// any individual model. `status_applied` reports whether the derived source
+/// health state was actually persisted — a lost race or storage failure must be
+/// visible instead of being reported as a successful save.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EndpointProbeReport {
+    /// Transport reached the upstream and returned an HTTP answer.
+    pub reachable: bool,
+    /// `ok` (accepted), `rejected` (upstream refused the credential),
+    /// `unproven` (never got far enough to judge).
+    pub auth: String,
+    /// `ok`, `missing` (404 — path likely wrong), `error`, `untested`.
+    pub models_endpoint: String,
+    pub model_count: u32,
+    pub duration_ms: u64,
+    pub error_code: Option<String>,
+    /// Whether the derived source health status was persisted.
+    pub status_applied: bool,
+}

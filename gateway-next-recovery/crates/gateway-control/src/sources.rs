@@ -294,14 +294,16 @@ fn enqueue_automatic(
 
 /// Probe one endpoint without spending chat quota.
 ///
-/// Asks the upstream for its model list. That exercises DNS, TLS, reachability,
-/// the configured path, and the credential — everything an endpoint needs — while
-/// costing no completion tokens. It deliberately does not judge any model: use
-/// the per-model verification for that.
+/// Asks the upstream for its model list. That exercises DNS, TLS, reachability
+/// and the configured path while costing no completion tokens. Network
+/// reachability, credential acceptance and model-list capability are reported
+/// separately, and the result deliberately does not judge any model — use the
+/// per-model verification for that. Neither does a working `/models` prove the
+/// chat path or its credential: it only proves what it exercised.
 pub async fn probe_endpoint(
     State(state): State<GatewayContext>,
     Path(id): Path<String>,
-) -> Result<Json<Value>, ApiError> {
+) -> Result<Json<gateway_contracts::EndpointProbeReport>, ApiError> {
     let record = state
         .store
         .source(&id)
@@ -314,43 +316,66 @@ pub async fn probe_endpoint(
     let profile = transport_profile(&state, &source)?;
     let secret = secret(&state, &record)?;
     let started = std::time::Instant::now();
-    match state
+    let (auth, models_endpoint, reachable, status, error_code, model_count) = match state
         .relay
         .models_with_profile(&source, secret.as_deref(), &profile)
         .await
     {
-        Ok(models) => {
-            let duration_ms = started.elapsed().as_millis() as u64;
-            let _ = state
-                .store
-                .set_source_status_if_current(&record, "verified", None);
-            Ok(Json(json!({
-                "reachable": true,
-                "model_count": models.len(),
-                "duration_ms": duration_ms,
-                "error_code": Value::Null,
-            })))
-        }
+        Ok(models) => (
+            "ok",
+            "ok",
+            true,
+            // Reachable + accepted credential + working model list. This is
+            // deliberately not "verified": chat itself is unproven.
+            "reachable",
+            None,
+            models.len() as u32,
+        ),
         Err(error) => {
-            let duration_ms = started.elapsed().as_millis() as u64;
-            // Endpoint reachability and credential validity are distinct failures;
-            // report which one happened without echoing upstream text.
-            let health = match error.code.as_str() {
-                "upstream_authentication_failed" => "auth_error",
-                "upstream_rate_limited" | "upstream_quota_exceeded" => "error",
-                _ => "error",
+            // Network reachability, credential validity and model-list health
+            // are distinct facts; report which one actually failed, never echo
+            // upstream text. A 404 is a path problem, not an unreachable host.
+            let network_failed = matches!(
+                error.code.as_str(),
+                "upstream_connection_failed" | "upstream_timeout" | "upstream_transport_error"
+            );
+            let (auth, models_endpoint, status) = if network_failed {
+                ("unproven", "untested", "unreachable")
+            } else {
+                match error.code.as_str() {
+                    "upstream_authentication_failed" => ("rejected", "untested", "auth_error"),
+                    "upstream_request_rejected" if error.status == 404 => {
+                        ("unproven", "missing", "path_error")
+                    }
+                    _ => ("unproven", "error", "error"),
+                }
             };
-            let _ = state
-                .store
-                .set_source_status_if_current(&record, health, Some(&error.code));
-            Ok(Json(json!({
-                "reachable": false,
-                "model_count": 0,
-                "duration_ms": duration_ms,
-                "error_code": error.code,
-            })))
+            (
+                auth,
+                models_endpoint,
+                !network_failed,
+                status,
+                Some(error.code),
+                0,
+            )
         }
-    }
+    };
+    let duration_ms = started.elapsed().as_millis() as u64;
+    // A health write that lost a race or failed storage must not be reported
+    // as a successful save.
+    let status_applied = state
+        .store
+        .set_source_status_if_current(&record, status, error_code.as_deref())
+        .unwrap_or(false);
+    Ok(Json(gateway_contracts::EndpointProbeReport {
+        reachable,
+        auth: auth.into(),
+        models_endpoint: models_endpoint.into(),
+        model_count,
+        duration_ms,
+        error_code,
+        status_applied,
+    }))
 }
 
 pub async fn delete(

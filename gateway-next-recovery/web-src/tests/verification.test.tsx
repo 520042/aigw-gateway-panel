@@ -106,10 +106,15 @@ it('requires explicit cost confirmation for manual batches and stops active work
   await waitFor(() => expect(stop).toHaveBeenCalledWith('one'));
 });
 it('reports endpoint reachability separately from model verification', async () => {
-  const probe = vi.spyOn(api, 'probeSource').mockResolvedValue({ reachable: true, model_count: 3, duration_ms: 42, error_code: null });
+  const probe = vi.spyOn(api, 'probeSource').mockResolvedValue({
+    reachable: true, auth: 'ok', models_endpoint: 'ok', model_count: 3, duration_ms: 42,
+    error_code: null, status_applied: true,
+  });
   mount(<SourceCard source={source} onEdit={vi.fn()} />);
   fireEvent.click(screen.getByTestId('source-probe-one'));
   const ok = await screen.findByTestId('endpoint-result-one');
+  expect(ok.textContent).toContain('网络可达');
+  expect(ok.textContent).toContain('认证通过');
   expect(ok.textContent).toContain('3');
   expect(ok.textContent).toContain('42');
   // Reachability must never be presented as a model verdict.
@@ -117,12 +122,27 @@ it('reports endpoint reachability separately from model verification', async () 
   expect(probe).toHaveBeenCalledWith('one');
   cleanup();
 
-  probe.mockResolvedValue({ reachable: false, model_count: 0, duration_ms: 12, error_code: 'upstream_authentication_failed' });
+  probe.mockResolvedValue({
+    reachable: true, auth: 'rejected', models_endpoint: 'untested', model_count: 0,
+    duration_ms: 12, error_code: 'upstream_authentication_failed', status_applied: true,
+  });
   mount(<SourceCard source={source} onEdit={vi.fn()} />);
   fireEvent.click(screen.getByTestId('source-probe-one'));
   const bad = await screen.findByTestId('endpoint-result-one');
   expect(bad.className).toContain('notice-error');
-  expect(bad.textContent).toContain('不可达');
+  expect(bad.textContent).toContain('认证被拒');
+  expect(bad.textContent).toContain('端点检测未通过');
+  cleanup();
+
+  // A lost race must not silently swallow the probe result.
+  probe.mockResolvedValue({
+    reachable: true, auth: 'ok', models_endpoint: 'ok', model_count: 1, duration_ms: 5,
+    error_code: null, status_applied: false,
+  });
+  mount(<SourceCard source={source} onEdit={vi.fn()} />);
+  fireEvent.click(screen.getByTestId('source-probe-one'));
+  const stale = await screen.findByTestId('endpoint-result-one');
+  expect(stale.textContent).toContain('未能写入来源状态');
 });
 it('shows direct failed probe result without a success claim and permits simulated manual batches', async () => {
   vi.spyOn(window, 'confirm').mockReturnValue(true);

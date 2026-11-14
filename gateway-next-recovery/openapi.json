@@ -282,15 +282,37 @@
               "application/json": {
                 "schema": {
                   "type": "object",
+                  "additionalProperties": false,
                   "required": [
                     "reachable",
+                    "auth",
+                    "models_endpoint",
                     "model_count",
                     "duration_ms",
-                    "error_code"
+                    "error_code",
+                    "status_applied"
                   ],
                   "properties": {
                     "reachable": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "description": "Transport reached the upstream and returned an HTTP answer."
+                    },
+                    "auth": {
+                      "type": "string",
+                      "enum": [
+                        "ok",
+                        "rejected",
+                        "unproven"
+                      ]
+                    },
+                    "models_endpoint": {
+                      "type": "string",
+                      "enum": [
+                        "ok",
+                        "missing",
+                        "error",
+                        "untested"
+                      ]
                     },
                     "model_count": {
                       "type": "integer",
@@ -305,9 +327,13 @@
                         "string",
                         "null"
                       ]
+                    },
+                    "status_applied": {
+                      "type": "boolean",
+                      "description": "Whether the derived source health status was persisted."
                     }
                   },
-                  "description": "Endpoint reachability and credential check via the model list. Spends no completion tokens and judges no model."
+                  "description": "Endpoint probe via the model list. Network reachability, credential acceptance and model-list capability are reported separately. Spends no completion tokens and judges no model; a working model list proves neither the chat path nor any individual model."
                 }
               }
             }

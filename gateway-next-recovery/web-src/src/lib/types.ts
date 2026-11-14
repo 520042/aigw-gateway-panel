@@ -69,6 +69,15 @@ export interface VerificationState {
   batches: VerificationBatch[]; automatic_attempts_today: number; daily_limit: number;
 }
 export interface SourceTest { status: VerificationStatus | 'verified'; model: string; request_id: string; applied: boolean }
-/** Endpoint reachability probe: no completion tokens are spent. */
-export interface EndpointProbe { reachable: boolean; model_count: number; duration_ms: number; error_code: string | null }
+/** Endpoint reachability probe: no completion tokens are spent. The three axes
+ * (network, credential, model list) are reported separately on purpose. */
+export interface EndpointProbe {
+  reachable: boolean;
+  auth: 'ok' | 'rejected' | 'unproven';
+  models_endpoint: 'ok' | 'missing' | 'error' | 'untested';
+  model_count: number;
+  duration_ms: number;
+  error_code: string | null;
+  status_applied: boolean;
+}
 export interface ErrorBody { error: { code: string; message: string; request_id: string; retryable: boolean } }

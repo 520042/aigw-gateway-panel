@@ -13,6 +13,8 @@ import { ModelSelection, ModelVerification, verificationLabels } from '../../com
 import { usePreferences } from '../../components/Preferences';
 
 type Action = 'sync' | 'test' | 'probe' | 'toggle' | 'delete' | 'verify' | 'stop';
+const probeAuthLabels = { ok: 'probeAuthOk', rejected: 'probeAuthRejected', unproven: 'probeAuthUnproven' } as const;
+const probeModelsLabels = { ok: 'probeModelsOk', missing: 'probeModelsMissing', error: 'probeModelsError', untested: 'probeModelsUntested' } as const;
 export interface SourceCardProps { source: Source; onEdit: () => void }
 export function SourceCard({ source, onEdit }: SourceCardProps) {
   const { t, language } = usePreferences();
@@ -89,10 +91,19 @@ export function SourceCard({ source, onEdit }: SourceCardProps) {
     {mutation.isPending && <p role="status" className="hint">{t('working')}</p>}{mutation.error && <ErrorNotice error={mutation.error} />}
     {notice && <SuccessNotice>{t(notice)}</SuccessNotice>}
     {probe && <div role="status" className="notice">{t(source.is_demo ? 'demoTestDone' : 'verificationTestDone', { status: t(verificationLabels[probe.status === 'verified' ? 'available' : probe.status]) })}<span className="block mono">{probe.model || model} · {t('requestId')}: {sanitize(probe.request_id)}</span>{probe.applied === false && <p>{t('verificationNotApplied')}</p>}</div>}
-    {endpoint && <div role="status" data-testid={`endpoint-result-${source.id}`} className={endpoint.reachable ? 'notice' : 'notice notice-error'}>
-      {endpoint.reachable
-        ? t('probeReachable', { count: endpoint.model_count, ms: endpoint.duration_ms })
-        : t('probeUnreachable', { code: describeErrorCode(endpoint.error_code ?? '', language) ?? sanitize(endpoint.error_code ?? '') })}
+    {endpoint && <div role="status" data-testid={`endpoint-result-${source.id}`} className={endpoint.reachable && endpoint.auth === 'ok' && endpoint.models_endpoint === 'ok' ? 'notice' : 'notice notice-error'}>
+      <span>{(endpoint.reachable && endpoint.auth === 'ok' && endpoint.models_endpoint === 'ok')
+        ? t('probeReportReachable', {
+            auth: t(probeAuthLabels[endpoint.auth]),
+            models: t(probeModelsLabels[endpoint.models_endpoint]),
+            count: endpoint.model_count, ms: endpoint.duration_ms,
+          })
+        : t('probeReportFailed', {
+            auth: t(probeAuthLabels[endpoint.auth]),
+            models: t(probeModelsLabels[endpoint.models_endpoint]),
+            code: describeErrorCode(endpoint.error_code ?? '', language) ?? sanitize(endpoint.error_code ?? ''),
+          })}</span>
+      {endpoint.status_applied === false && <p>{t('probeStatusNotApplied')}</p>}
     </div>}
   </article>;
 }
