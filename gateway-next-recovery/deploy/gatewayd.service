@@ -17,7 +17,9 @@ Type=simple
 User=gateway
 Group=gateway
 EnvironmentFile=-/etc/gateway/gatewayd.env
-ExecStart=/usr/local/bin/gatewayd --host 127.0.0.1 --port 8830 --data-dir /var/lib/gateway --key-file /etc/gateway/master.key
+# The key file lives INSIDE the writable data directory: first start must be
+# able to create it, and ProtectSystem=strict forbids writes to /etc.
+ExecStart=/usr/local/bin/gatewayd --host 127.0.0.1 --port 8830 --data-dir /var/lib/gateway --key-file /var/lib/gateway/master.key
 Restart=on-failure
 RestartSec=3
 # The gateway is meant to sit behind a TLS reverse proxy (nginx/Caddy) that

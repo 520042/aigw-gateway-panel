@@ -257,7 +257,20 @@ pub struct CanonicalRequest {
     pub messages: Vec<ChatMessage>,
     #[serde(default)]
     pub stream: bool,
+    // Absent optionals must also be absent in the serialized form: the wire
+    // body never sends null for a slot the caller did not provide. The
+    // `present` deserializer keeps rejecting explicit nulls on input.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub max_tokens: Option<u32>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub temperature: Option<f32>,
     #[serde(
         default,

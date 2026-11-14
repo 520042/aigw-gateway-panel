@@ -116,7 +116,10 @@ The WAL file is only safe to copy after a clean shutdown.
     # A snapshot that fails its own integrity check is worse than no snapshot.
     Assert-IntegrityOk -DatabasePath $snapshot -What $sqlite
   } elseif ($AllowDirectCopy) {
-    Write-Warning 'sqlite3.exe not found: copying database files directly. This is only consistent if the gateway is stopped.'
+    # A direct copy of a live SQLite database is torn by definition. The run
+    # lock proves whether a gateway holds this data directory right now.
+    Test-GatewayNotRunning -Directory $DataDir
+    Write-Warning 'sqlite3.exe not found: copying database files directly. The gateway was confirmed stopped (run lock not held).'
     Copy-Item $db $snapshot
     foreach ($suffix in '-wal', '-shm') {
       $side = "$db$suffix"
@@ -215,31 +218,39 @@ function Restore-Backup {
     if ($manifest.key_file -and !(Test-Path $key)) {
       throw 'Archive declares a key file but master.key is missing; credentials would be unreadable'
     }
-    # A direct-copy archive must carry its WAL/SHM companions: restoring the
-    # bare database would drop whatever the WAL still held when it was taken.
+    # A direct-copy backup taken after a clean shutdown legitimately has no
+    # WAL/SHM (SQLite removed them on close). Sidecars are only suspicious when
+    # the manifest does not declare a direct copy.
     $hasSidecars = (Test-Path $wal) -or (Test-Path $shm)
-    if ($manifest.direct_copy -and !$hasSidecars) {
-      throw 'Archive is marked direct_copy but contains no WAL/SHM; it was either truncated or not taken with the gateway stopped. Refusing an inconsistent restore.'
+    if ($hasSidecars -and !$manifest.direct_copy) {
+      throw 'Archive contains WAL/SHM sidecars without being marked direct_copy; refusing a suspicious archive.'
     }
     $sqlite = Resolve-SqliteBin
     if ($sqlite) {
       Assert-IntegrityOk -DatabasePath $db -What $sqlite
-      if ($hasSidecars) {
-        throw 'Archive contains WAL/SHM sidecars, which only direct-copy backups produce. A consistent backup never needs them; refusing a suspicious archive.'
+    }
+    # Everything below only runs after every validation above has passed, so a
+    # failed restore can never leave a half-written data directory behind.
+    if ((Test-Path $wal) -xor (Test-Path $shm)) {
+      throw 'Archive has only one of gateway.sqlite-wal / -shm; the pair must be restored together.'
+    }
+    if (Test-Path $key) {
+      # The key file decrypts every stored credential. Overwriting a DIFFERENT
+      # instance's key silently destroys that instance's secrets, so an
+      # existing key file is a stop, not a suggestion.
+      if (Test-Path $KeyFile) {
+        throw "Refusing to overwrite an existing key file at $KeyFile. Move it aside first if this restore is really meant to replace it."
       }
+      New-Item -ItemType Directory -Force -Path (Split-Path $KeyFile -Parent) | Out-Null
+      Copy-Item $key $KeyFile
     }
     New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
     Copy-Item $db (Join-Path $DataDir 'gateway.sqlite')
     if ($hasSidecars) {
-      if ((Test-Path $wal) -xor (Test-Path $shm)) {
-        throw 'Archive has only one of gateway.sqlite-wal / -shm; the pair must be restored together.'
-      }
       Copy-Item $wal (Join-Path $DataDir 'gateway.sqlite-wal')
       Copy-Item $shm (Join-Path $DataDir 'gateway.sqlite-shm')
     }
     if (Test-Path $key) {
-      New-Item -ItemType Directory -Force -Path (Split-Path $KeyFile -Parent) | Out-Null
-      Copy-Item $key $KeyFile
       Write-Output "Restored into $DataDir. Upstream credentials remain encrypted with the restored key."
     } else {
       Write-Output "Restored into $DataDir. Vault is OS-bound: credentials only decrypt on the original machine and account."
@@ -267,7 +278,9 @@ function Test-Backup {
         throw 'Archive contains WAL/SHM without being marked direct_copy; refusing a suspicious archive.'
       }
     } else {
-      Write-Warning 'sqlite3.exe not found; integrity could not be verified. Install sqlite3 and re-run verify before trusting this archive.'
+      # Failing closed: an archive whose integrity was never checked must not
+      # leave this script claiming "verified".
+      throw 'sqlite3.exe not found; integrity cannot be verified. Install sqlite3 and re-run verify before trusting this archive.'
     }
     $keyPath = Join-Path $staging 'master.key'
     if (Test-Path $keyPath) {

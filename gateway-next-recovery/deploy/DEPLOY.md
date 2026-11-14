@@ -18,12 +18,13 @@ Windows 上凭据加密用 **DPAPI（绑定当前用户）**，因此备份只�
 
 ## 2. Linux 服务器（systemd，文件已提供、未实测）
 
-1. 构建二进制：安装 Rust 1.88+ 与 Node 18+，克隆仓库后
+1. 构建二进制：安装 Rust 1.88+ 与 Node（前端工具链要求 `^20.19.0 || >=22.12.0`），克隆仓库后
    `cd web-src && npm ci && npm run build && cd .. && cargo build --release --locked --workspace`
    → `target/release/gatewayd`。
 2. `sudo useradd -r -s /usr/sbin/nologin gateway && sudo mkdir -p /var/lib/gateway /etc/gateway && sudo chown gateway /var/lib/gateway`
-3. 生成密钥文件与令牌：`sudo sh -c 'umask 077 && openssl rand -hex 32 > /etc/gateway/gatewayd.env'` 后编辑加入
-   `GATEWAY_ADMIN_TOKEN=<≥24 字符>`；首次启动会自动生成 `/etc/gateway/master.key`。
+3. 生成密钥文件与令牌：`sudo sh -c 'umask 077 && mkdir -p /etc/gateway && openssl rand -hex 32 > /etc/gateway/gatewayd.env'` 后编辑加入
+   `GATEWAY_ADMIN_TOKEN=<≥24 字符>`；首次启动会在**数据目录**内自动生成
+   `/var/lib/gateway/master.key`（单元文件的 ProtectSystem 只允许写 /var/lib/gateway）。
 4. 安装 `deploy/gatewayd.service`（单元文件已内置 ProtectSystem/NoNewPrivileges）。
 5. TLS 反代（nginx/Caddy 终止 TLS），反代需传 `Host` 头；网关侧用
    `--allow-host <对外域名>` 把该域名加入白名单。**服务只监听 127.0.0.1**，
