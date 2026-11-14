@@ -16,10 +16,13 @@
   letter-spacing: .01em;
 }
 /* 一键最省事 → 用品牌色实心；越往下越淡，手动的不显示徽章 */
+/* 四个接入方式原先各一色（绿/蓝/黄/黑），一屏里十几行标签像信号灯，
+   反而看不出重点。改成：只有「一键导入」保留品牌色实底（它意味着什么都不用做），
+   扫码 / 设备码 / 跳转统一中性色，靠文字区分——要花多少力气的信息在筛选 chips 那行。 */
 .ac-one_click { background: var(--brand); color: #fff; }
-.ac-qr        { background: var(--ok-soft);   color: var(--ok);   border-color: var(--ok-line); }
-.ac-device    { background: var(--brand-soft);color: var(--brand);border-color: var(--brand-line); }
-.ac-oauth     { background: var(--warn-soft); color: var(--warn); border-color: var(--warn-line); }
+.ac-qr, .ac-device, .ac-oauth {
+  background: var(--surface-2); color: var(--fg-muted); border-color: var(--border);
+}
 /* 名称的 flex:1 + ellipsis 已在 .src-row .nm 定义，这里不重复。 */
 
 /* ═══════════════════════════════════════════════════════════════════════

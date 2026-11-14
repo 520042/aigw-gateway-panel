@@ -481,6 +481,7 @@ tbody tr:hover td { background: var(--surface-3); }
 .sdot.warn { background: var(--warn); }
 .sdot.err { background: var(--err); }
 .sdot.mut { background: var(--border-strong); }
+.sdot.brand { background: var(--brand); }
 
 /* 屏3 向导：步骤指示器（✓ 选平台 — ② 接入 — ③ 完成） */
 .wiz-steps { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-sm); }

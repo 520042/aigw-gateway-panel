@@ -89,11 +89,23 @@ const KIND_CHIPS: Array<[AccessKind | 'all', string]> = [
 
 /** 我的接入的行状态：红=要处理（过期/失败）· 黄=未验活 · 绿=可用 · 灰=已停用。
  *  rank 同时用于排序（小的排上面）。 */
-function srcStatus(p: Platform, accs: Account[]): { tone: 'ok' | 'warn' | 'err' | 'mut'; label: string; rank: number } {
+function srcStatus(p: Platform, accs: Account[]): { tone: 'ok' | 'warn' | 'err' | 'mut' | 'brand'; label: string; rank: number } {
   if (!p.enabled) return { tone: 'mut', label: '已停用', rank: 3 };
   if (accs.some((a) => a.needs_relogin)) return { tone: 'err', label: '凭据过期', rank: 0 };
-  if ((p.recent?.failed ?? 0) > 0) return { tone: 'err', label: `${p.recent!.failed} 次失败`, rank: 0 };
-  if (p.anon) return { tone: 'ok', label: '免登录', rank: 2 };
+  // 失败次数不能单独当判据：kilo 近 24h 6 次里 3 次成功（50%），和 anon-zen 的
+  // 0/5 全失败标成同一个红色，就分不出哪个真该动手。改看成功率。
+  const rec = p.recent;
+  if (rec && (rec.failed ?? 0) > 0) {
+    const ok = rec.success ?? 0, bad = rec.failed ?? 0, tot = ok + bad;
+    const rate = Math.round((tot > 0 ? ok / tot : 0) * 100);
+    if (ok === 0) return { tone: 'err', label: `${bad} 次全失败`, rank: 0 };
+    if (rate < 50) return { tone: 'err', label: `成功率 ${rate}%`, rank: 0 };
+    return { tone: 'warn', label: `成功率 ${rate}%`, rank: 1 };
+  }
+  // 免密 ≠ 可用：实测里 anon-zen 会 429（免费池额度）、anon-ovh 45s 超时。
+  // 绿点会被读成「已验证能出字」，这里用信息色——「不需要凭据」是事实，
+  // 「能出字」得靠详情里的连通测试。
+  if (p.anon) return { tone: 'brand', label: '免登录', rank: 2 };
   if (accs.length === 0) return { tone: 'warn', label: '未验活', rank: 1 };
   if (!accs.some((a) => a.health?.status === 'ok')) return { tone: 'warn', label: '未验活', rank: 1 };
   return { tone: 'ok', label: '可用', rank: 2 };
@@ -245,7 +257,9 @@ function HomeScreen({ data, connected, accounts, accountsLoading, onOpen, onAdd,
       const st = srcStatus(p, byId.get(p.id) ?? []);
       if (!p.enabled) off.push(p);
       else if (st.tone === 'err') bad.push(p);
-      else if (st.tone === 'warn') unknown.push(p);
+      // warn 有两种：没验过活（看一眼即可），和跑过但成功率不高（要动手）。
+      // 按 label 分开，别把「成功率 50%」混进「还没验过」那一堆里。
+      else if (st.tone === 'warn') (st.label === '未验活' ? unknown : bad).push(p);
       else good.push(p);
     }
     return [
@@ -807,41 +821,54 @@ function PlatformDetail({ p, disabledModels, onChanged, hideTitle }: {
           <span>· {p.models_n} 个模型</span>
           <span>· {p.region ?? '—'}</span>
         </div>
-        {/* 平台级启停：停用后 /v1 不再路由该平台全部模型（legacy 同款操作）。 */}
-        <div className="row" style={{ marginTop: 'var(--sp-2)' }}>
-          <button
-            className={'btn sm ' + (p.enabled ? 'gh' : 'pri') + (confirmOff ? ' danger' : '')}
-            onClick={async () => {
-              if (!p.enabled) {
+        {/* 平台级启停：停用后 /v1 不再路由该平台全部模型（legacy 同款操作）。
+            启用中的平台把「停用」收进折叠：这是低频且破坏性的动作，摆在卡片第一行
+            会让人每次进抽屉都先看见一个红色入口。已停用的平台反过来——启用是恢复，直接给。 */}
+        {p.enabled ? (
+          <details className="src-notes" style={{ marginTop: 'var(--sp-3)' }}>
+            <summary>危险操作 · 停用这个平台</summary>
+            <div className="row mt-2">
+              <button
+                className={'btn sm gh' + (confirmOff ? ' danger' : '')}
+                onClick={async () => {
+                  // 停用是破坏性的（客户端立刻调不通）：第一次点击只翻成确认态，
+                  // 4 秒内再点才执行，避免误触。
+                  if (!confirmOff) {
+                    setConfirmOff(true);
+                    window.setTimeout(() => setConfirmOff(false), 4000);
+                    return;
+                  }
+                  setConfirmOff(false);
+                  try {
+                    await api.post('/api/platforms', { action: 'toggle_platform', id: p.id, enabled: false });
+                    setPlatMsg('已停用：客户端调它的模型会得到「平台已停用」');
+                    onChanged();
+                  } catch (e) { setPlatMsg('操作失败：' + (e instanceof Error ? e.message : String(e))); }
+                }}
+              >
+                {confirmOff ? '再点确认停用' : '⏸ 停用平台'}
+              </button>
+              <span className="faint fs-xs">停用后客户端调它的模型会得到「平台已停用」</span>
+            </div>
+          </details>
+        ) : (
+          <div className="row" style={{ marginTop: 'var(--sp-3)' }}>
+            <button
+              className="btn sm pri"
+              onClick={async () => {
                 setPlatMsg('');
                 try {
                   await api.post('/api/platforms', { action: 'toggle_platform', id: p.id, enabled: true });
                   setPlatMsg('✔ 已启用，重新参与路由');
                   onChanged();
                 } catch (e) { setPlatMsg('操作失败：' + (e instanceof Error ? e.message : String(e))); }
-                return;
-              }
-              // 停用是破坏性的（客户端立刻调不通）：第一次点击只翻成确认态，
-              // 4 秒内再点才执行，避免误触。
-              if (!confirmOff) {
-                setConfirmOff(true);
-                window.setTimeout(() => setConfirmOff(false), 4000);
-                return;
-              }
-              setConfirmOff(false);
-              try {
-                await api.post('/api/platforms', { action: 'toggle_platform', id: p.id, enabled: false });
-                setPlatMsg('已停用：客户端调它的模型会得到「平台已停用」');
-                onChanged();
-              } catch (e) { setPlatMsg('操作失败：' + (e instanceof Error ? e.message : String(e))); }
-            }}
-          >
-            {p.enabled ? (confirmOff ? '再点确认停用' : '⏸ 停用平台') : '▶ 启用平台'}
-          </button>
-          <span className="faint fs-xs">
-            {p.enabled ? '当前参与路由' : '已停用：客户端调它的模型会得到「平台已停用」'}
-          </span>
-        </div>
+              }}
+            >
+              ▶ 启用平台
+            </button>
+            <span className="faint fs-xs">这个平台目前停用，不参与路由</span>
+          </div>
+        )}
         {platMsg && <Note tone={platMsg.startsWith('✔') || platMsg.startsWith('已停用') ? 'ok' : 'err'}>{platMsg}</Note>}
       </Card>
 
