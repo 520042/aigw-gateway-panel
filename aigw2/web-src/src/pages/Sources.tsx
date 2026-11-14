@@ -104,6 +104,8 @@ export function Sources({ platforms, error, refresh }: {
 }) {
   const [screen, setScreen] = useState<Screen>('home');
   const [sel, setSel] = useState<string | null>(null);
+  // 抽屉与「整页详情」并存：抽屉负责「看一眼/改一处就回来」，整页留给需要长时间操作的场景。
+  const [drawerId, setDrawerId] = useState<string | null>(null);
   // 账号健康喂「我的接入」的状态点（needs_relogin / 验活结论）。
   const ac = useAsync<{ rows: Account[] }>(() => api.get('/api/accounts'), []);
 
@@ -133,6 +135,10 @@ export function Sources({ platforms, error, refresh }: {
   const current = useMemo(
     () => data?.rows.find((p) => p.id === sel) ?? null,
     [data, sel],
+  );
+  const drawerP = useMemo(
+    () => data?.rows.find((p) => p.id === drawerId) ?? null,
+    [data, drawerId],
   );
   // ★ hooks 只能在顶层：connectedIds 在这里算好，picker 分支只消费。
   const connectedIds = useMemo(() => new Set(connected.map((p) => p.id)), [connected]);
@@ -173,25 +179,46 @@ export function Sources({ platforms, error, refresh }: {
   }
 
   return (
-    <HomeScreen
-      data={data}
-      connected={connected}
-      accounts={ac.data?.rows ?? []}
-      accountsLoading={ac.loading && !ac.data}
-      onManage={(id) => { setSel(id); setScreen('manage'); }}
-      onAdd={() => setScreen('picker')}
-    />
+    <>
+      <HomeScreen
+        data={data}
+        connected={connected}
+        accounts={ac.data?.rows ?? []}
+        accountsLoading={ac.loading && !ac.data}
+        onOpen={(id) => setDrawerId(id)}
+        onAdd={() => setScreen('picker')}
+        onVerify={async (accId) => {
+          await api.post('/api/accounts', { action: 'verify', id: accId });
+        }}
+        onVerified={() => { ac.reload(); refresh(); }}
+      />
+      {drawerP && (
+        <SourceDrawer
+          p={drawerP}
+          disabledModels={disabledModels}
+          onChanged={() => { refresh(); ac.reload(); }}
+          onClose={() => setDrawerId(null)}
+          onFull={() => { setSel(drawerP.id); setDrawerId(null); setScreen('manage'); }}
+        />
+      )}
+    </>
   );
 }
 
-/** 屏 1 · 我的接入：出问题的永远在最上，一行看清「几个账号·怎么接·几个模型」。 */
-function HomeScreen({ data, connected, accounts, accountsLoading, onManage, onAdd }: {
+/** 屏 1 · 我的接入：出问题的永远在最上，一行看清「怎么接 · 几个账号 · 几个模型」。
+ *  2026-11-14：整行可点开右抽屉。原先每行挂一个「管理」按钮——13 行 13 个一模一样的
+ *  灰色小按钮，既是最吵的视觉元素，又把详情逼到另一个屏；返回后列表重排，刚才那一行就找不到了。 */
+function HomeScreen({ data, connected, accounts, accountsLoading, onOpen, onAdd, onVerify, onVerified }: {
   data: PlatformResponse;
   connected: Platform[];
   accounts: Account[];
   accountsLoading: boolean;
-  onManage: (id: string) => void;
+  onOpen: (id: string) => void;
   onAdd: () => void;
+  /** 验一个账号：调上游 /api/accounts verify（打真实请求），成功与否都算完成。 */
+  onVerify: (accId: string) => Promise<void>;
+  /** 全部验完后统一重取一次，避免每条都刷新导致列表跳动。 */
+  onVerified: () => void;
 }) {
   const byId = useMemo(() => {
     const m = new Map<string, Account[]>();
@@ -203,6 +230,74 @@ function HomeScreen({ data, connected, accounts, accountsLoading, onManage, onAd
     return m;
   }, [accounts]);
 
+  const [q, setQ] = useState('');
+  const ql = q.trim().toLowerCase();
+  const shown = ql
+    ? connected.filter((p) => `${p.name} ${p.id}`.toLowerCase().includes(ql))
+    : connected;
+
+  // 四档分组。之前把「未验活」和「失败」并进同一个「需要处理」——13 个源里 10 个顶着
+  // 黄点被算成要处理，实际只有 2 个真失败，用户一进来就被假的红色警报淹了。
+  // 「没验过」和「验过且失败」是两种事，必须分开。
+  const groups = useMemo(() => {
+    const bad: Platform[] = [], unknown: Platform[] = [], good: Platform[] = [], off: Platform[] = [];
+    for (const p of shown) {
+      const st = srcStatus(p, byId.get(p.id) ?? []);
+      if (!p.enabled) off.push(p);
+      else if (st.tone === 'err') bad.push(p);
+      else if (st.tone === 'warn') unknown.push(p);
+      else good.push(p);
+    }
+    return [
+      { key: 'bad', title: '需要处理', hint: '凭据过期或近期请求失败', items: bad },
+      { key: 'unknown', title: '待验证', hint: '还没验过活，不代表不能用', items: unknown },
+      { key: 'good', title: '正常', hint: '', items: good },
+      { key: 'off', title: '已停用', hint: '', items: off },
+    ];
+  }, [shown, byId]);
+
+  // 验活：这批账号从接入到现在一次都没验过，界面只能标「未验活」——等于没回答
+  // 「到底能不能用」。这里给一个显式入口，逐个数顺序验（每次打一次上游），
+  // 不自动跑：验活要发真实请求，得由用户自己点。
+  const unknownAccs = useMemo(
+    () => shown.flatMap((p) => (byId.get(p.id) ?? []).filter((a) => a.health?.status !== 'ok' && !a.needs_relogin)),
+    [shown, byId],
+  );
+  const [verifying, setVerifying] = useState<{ done: number; total: number; name: string } | null>(null);
+  const runVerify = async () => {
+    if (verifying || unknownAccs.length === 0) return;
+    setVerifying({ done: 0, total: unknownAccs.length, name: '' });
+    for (let i = 0; i < unknownAccs.length; i++) {
+      setVerifying({ done: i, total: unknownAccs.length, name: unknownAccs[i].name || unknownAccs[i].id });
+      try { await onVerify(unknownAccs[i].id); } catch { /* 单条失败不影响继续 */ }
+      setVerifying({ done: i + 1, total: unknownAccs.length, name: '' });
+    }
+    setVerifying(null);
+    onVerified();
+  };
+
+  const row = (p: Platform) => {
+    const st = srcStatus(p, byId.get(p.id) ?? []);
+    const a = accessOf(p);
+    return (
+      <button
+        className={'src-home-row' + (st.tone === 'err' ? ' bad' : '')}
+        key={p.id}
+        title={`${p.id} · ${p.region ?? ''}`}
+        onClick={() => onOpen(p.id)}
+      >
+        <span className={'sdot ' + st.tone} />
+        <span className="src-home-main">
+          <b>{p.name}</b>
+          {/* 副标题不再以平台 id 打头：id 对「这个源要不要用」没有信息量，挪进 tooltip。 */}
+          <span className="faint fs-xs">{a.way} · {p.accounts_n} 个账号 · {p.models_n} 个模型</span>
+        </span>
+        <span className={'pill ' + st.tone}>{st.label}</span>
+        <span className="src-home-go" aria-hidden="true">›</span>
+      </button>
+    );
+  };
+
   return (
     <>
       <div className="row mb-3" style={{ alignItems: 'center' }}>
@@ -210,38 +305,98 @@ function HomeScreen({ data, connected, accounts, accountsLoading, onManage, onAd
           <b>我的接入</b>
           <span className="faint fs-xs ml-2">{connected.length} 个源 · {data.total} 个可选</span>
         </div>
-        <button className="btn pri ml-auto" onClick={onAdd}>＋ 接入新源</button>
+        {connected.length >= 8 && (
+          <input
+            className="q ml-auto"
+            style={{ maxWidth: 200, marginRight: 8 }}
+            placeholder="搜名字 / id…"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+          />
+        )}
+        <button
+          className="btn pri"
+          style={{ marginLeft: connected.length >= 8 ? 0 : 'auto' }}
+          onClick={onAdd}
+        >＋ 接入新源</button>
       </div>
       <Card>
         {accountsLoading && connected.length === 0 ? <Loading />
           : connected.length === 0 ? (
             <Empty>还没有接入任何源。点右上角「＋ 接入新源」，按引导 3 步接入第一个。</Empty>
+          ) : shown.length === 0 ? (
+            <Empty>没有匹配「{q}」的源</Empty>
           ) : (
             <div className="src-home-rows">
-              {connected.map((p) => {
-                const st = srcStatus(p, byId.get(p.id) ?? []);
-                const a = accessOf(p);
-                return (
-                  <div className={'src-home-row' + (st.tone === 'err' ? ' bad' : '')} key={p.id}>
-                    <span className={'sdot ' + st.tone} />
-                    <div className="src-home-main">
-                      <b>{p.name}</b>
-                      <span className="faint fs-xs">{p.id} · {a.way} · {p.accounts_n} 个账号 · {p.models_n} 个模型</span>
-                    </div>
-                    <span className={'pill ' + st.tone}>{st.label}</span>
-                    <button className="btn sm gh" onClick={() => onManage(p.id)}>管理</button>
+              {groups.map((g) => g.items.length === 0 ? null : (
+                <div className="src-home-group" key={g.key}>
+                  <div className="src-bucket-h">
+                    {g.title}<span className="src-bucket-n">{g.items.length}</span>
+                    {g.hint && <span className="src-bucket-note">{g.hint}</span>}
+                    {g.key === 'unknown' && unknownAccs.length > 0 && (
+                      <button
+                        className="btn sm gh src-bucket-act"
+                        disabled={!!verifying}
+                        onClick={runVerify}
+                        title="逐个调用上游验活（会发真实请求，可能较慢）"
+                      >
+                        {verifying
+                          ? `验活中 ${verifying.done}/${verifying.total}${verifying.name ? ' · ' + verifying.name : ''}`
+                          : `验活未验账号 · ${unknownAccs.length}`}
+                      </button>
+                    )}
                   </div>
-                );
-              })}
+                  {g.items.map(row)}
+                </div>
+              ))}
             </div>
           )}
-        <div className="faint fs-xs mt-2">按「需处理 → 可用」排序 · 灰色的行已停用，不参与路由</div>
+        <div className="faint fs-xs mt-2">点任意一行看详情 · 灰色的行已停用，不参与路由</div>
       </Card>
     </>
   );
 }
 
-/** 屏 2 · 选择器：按「接入方式」chips（要花多少力气）+ 业务分组 chips（肌肉记忆）双行，205 个全在这。 */
+/** 右抽屉：从列表就地展开详情，不离开列表。
+ *  为什么不做「点进去再返回」：返回时列表按状态重排，用户找不到刚才看的那一行。 */
+function SourceDrawer({ p, disabledModels, onChanged, onClose, onFull }: {
+  p: Platform; disabledModels: Set<string>; onChanged: () => void;
+  onClose: () => void; onFull: () => void;
+}) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    document.addEventListener('keydown', onKey);
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      document.body.style.overflow = prev;
+    };
+  }, [onClose]);
+  return (
+    <>
+      <div className="src-drawer-mask" onClick={onClose} />
+      <aside className="src-drawer" role="dialog" aria-label={`${p.name} 详情`}>
+        <div className="src-drawer-h">
+          <span className="src-drawer-t">{p.name}</span>
+          <button className="btn sm gh" onClick={onFull}>整页打开</button>
+          <button className="btn sm gh" onClick={onClose} aria-label="关闭">✕</button>
+        </div>
+        <div className="src-drawer-b">
+          <PlatformDetail
+            key={p.id}
+            p={p}
+            disabledModels={disabledModels}
+            onChanged={onChanged}
+            hideTitle
+          />
+        </div>
+      </aside>
+    </>
+  );
+}
+
+/** 屏 2 · 选择器：一行接入方式 chips（要花多少力气）+ 折叠的业务分组，搜索在标题行。 */
 function PickerScreen({ data, connectedIds, onBack, onAdd, onManage }: {
   data: PlatformResponse;
   connectedIds: Set<string>;
@@ -287,9 +442,13 @@ function PickerScreen({ data, connectedIds, onBack, onAdd, onManage }: {
       <div className="row mb-3" style={{ alignItems: 'center' }}>
         <div>
           <b>接入新源</b>
-          <span className="faint fs-xs ml-2">{data.total} 个可选 · 按接入方式分（你要花多少力气）</span>
+          <span className="faint fs-xs ml-2">{data.total} 个可选</span>
         </div>
-        <button className="btn gh ml-auto" onClick={onBack}>← 返回我的接入</button>
+        {/* 搜索并进标题行：原先它单独占一行，加上两行 chips 一共三行筛选，
+            第一屏只看得见四五个平台——来这儿的人通常是带着目标来的，先给搜索。 */}
+        <input className="q" style={{ maxWidth: 240, marginLeft: 'auto' }} placeholder="搜名称 / id / 说明…"
+          value={q} onChange={(e) => setQ(e.target.value)} />
+        <button className="btn gh" onClick={onBack}>← 返回</button>
       </div>
       <div className="src-list-filters mb-2">
         {KIND_CHIPS.map(([k, label]) => (
@@ -298,17 +457,22 @@ function PickerScreen({ data, connectedIds, onBack, onAdd, onManage }: {
           </button>
         ))}
       </div>
-      <div className="src-list-filters mb-2">
-        <button className={'chip' + (group === 'all' ? ' on' : '')} onClick={() => setGroup('all')}>业务分组 · 全部</button>
-        {SRC_GROUPS.map((g) => (
-          <button key={g} className={'chip' + (group === g ? ' on' : '')} onClick={() => setGroup(g)}>
-            {GROUP_META[g].t} {data.rows.filter((p) => srcGroupOf(p) === g).length}
-          </button>
-        ))}
-      </div>
-      <div className="src-list-search mb-2">
-        <input className="q" placeholder="搜索名称 / id / 说明…" value={q} onChange={(e) => setQ(e.target.value)} />
-      </div>
+      {/* 业务分组是第二层筛选，大多数人用不上；收进折叠区，省下一行高度。 */}
+      <details className="src-adv mb-2">
+        <summary>
+          按业务分组筛选
+          {group !== 'all' && <> · <b>{GROUP_META[group].t}</b></>}
+          <span className="faint">（官方 API / 订阅反代 / 客户端接入 / 公益站 / 自定义）</span>
+        </summary>
+        <div className="src-list-filters mt-2">
+          <button className={'chip' + (group === 'all' ? ' on' : '')} onClick={() => setGroup('all')}>业务分组 · 全部</button>
+          {SRC_GROUPS.map((g) => (
+            <button key={g} className={'chip' + (group === g ? ' on' : '')} onClick={() => setGroup(g)}>
+              {GROUP_META[g].t} {data.rows.filter((p) => srcGroupOf(p) === g).length}
+            </button>
+          ))}
+        </div>
+      </details>
       <Card>
         <div className="src-list-vp" style={{ maxHeight: '62vh' }}>
           {rows.length === 0 && <div className="faint p-3">没有匹配的平台</div>}
@@ -333,7 +497,8 @@ function PickerScreen({ data, connectedIds, onBack, onAdd, onManage }: {
                       <span className={'dot ' + (p.anon ? 'on' : isConnected ? 'ok' : 'off')} />
                       <span className="nm">{p.name}</span>
                       {tag && <span className={'ac-tag ac-' + tag} title={a.way}>{LABEL[tag]}</span>}
-                      <span className="faint fs-xs">{p.models_n} 模型</span>
+                      {/* 0 不代表这个平台没模型，而是还没拉过 live 清单；写成「0 模型」会被读成「接了也没用」。 */}
+                      <span className="faint fs-xs">{p.models_n > 0 ? `${p.models_n} 模型` : '模型待拉取'}</span>
                       {isConnected
                         ? <button className="btn sm gh" onClick={() => onManage(p.id)}>管理</button>
                         : <button className="btn sm pri" onClick={() => onAdd(p.id)}>接入</button>}
@@ -434,6 +599,27 @@ function WizardScreen({ p, onBack, onFinished, onChanged }: {
               {kind === 'manual' && (
                 <>
                   <Note>到平台网页复制登录态（Cookie / Token），粘贴到下面。保存即自动验活，失败给原因。</Note>
+                  {/* 「去平台网页复制」这句话本身是个空指令：不知道从哪复制的人卡在这里，
+                      知道的人也想少点两下。给一个直达登录页的按钮 + 一条可折叠的取法说明。 */}
+                  <div className="row mt-2" style={{ alignItems: 'flex-start' }}>
+                    {p.login_url && (
+                      <a className="btn sm" href={p.login_url} target="_blank" rel="noopener noreferrer">
+                        ① 打开 {p.name} 登录页 ↗
+                      </a>
+                    )}
+                    <details className="src-notes" style={{ flex: 1 }}>
+                      <summary>怎么取 Cookie（3 步）</summary>
+                      <div className="note mt-2">
+                        1. 在上一步打开的页面里登录（手机号 / 扫码都行）<br />
+                        2. 按 F12 → 顶部选「Application / 应用」→ 左栏 Cookies → 点该站点的域名<br />
+                        3. 在 Cookie 列表里 Ctrl+A 全选 → 右键 Copy → 粘贴到下面的框
+                        <div className="faint fs-xs mt-2">
+                          只拿到一个 Token 也能用：F12 → Network → 点任意一个请求 → 复制
+                          Authorization 或 token 头的值。
+                        </div>
+                      </div>
+                    </details>
+                  </div>
                   <textarea
                     className="q mt-2 mono"
                     style={{ width: '100%', minHeight: 110 }}
@@ -467,10 +653,12 @@ function WizardScreen({ p, onBack, onFinished, onChanged }: {
         <div>
           <Card title="这个源能提供">
             <div className="kv">
-              <div><span>模型</span><b>{p.models_n} 个</b></div>
+              <div><span>模型</span><b>{p.models_n > 0 ? `${p.models_n} 个` : '待拉取'}</b></div>
               <div><span>接入方式</span><b>{LABEL[kind] ?? '—'}</b></div>
               <div><span>区域</span><b>{p.region ?? '—'}</b></div>
-              <div><span>状态</span><b>{p.enabled ? '已启用' : '已停用'}</b></div>
+              {/* 接入前显示「已启用/已停用」是平台规格的开关，用户在这一步读不懂；
+                  换成「凭证存了几个」才是他关心的：这次接入到底成没成。 */}
+              <div><span>凭证</span><b>{p.accounts_n > 0 ? `已存 ${p.accounts_n} 个` : '待填写'}</b></div>
             </div>
           </Card>
           <Card title="客户端配置" className="mt-3">
@@ -503,10 +691,12 @@ function ManageScreen({ p, disabledModels, onChanged, onBack }: {
   );
 }
 
-function PlatformDetail({ p, disabledModels, onChanged }: {
+function PlatformDetail({ p, disabledModels, onChanged, hideTitle }: {
   p: Platform;
   disabledModels: Set<string>;
   onChanged: () => void;
+  /** 抽屉里渲染时置 true：名字已经显示在抽屉标题栏，卡片再写一遍就是重复。 */
+  hideTitle?: boolean;
 }) {
   const a = accessOf(p);
   // 保存/导入的即时状态：验活要打上游（实测最长 15s+），alert 是模态的、
@@ -524,6 +714,35 @@ function PlatformDetail({ p, disabledModels, onChanged }: {
   // 且在浏览器里不可样式化，与整体视觉割裂）。
   const [confirmOff, setConfirmOff] = useState(false);
   const [platMsg, setPlatMsg] = useState('');
+  // 凭据草稿：换掉原先「document.getElementById 取值」的写法——
+  // Cookie 动辄上千字符，单行 input 里只看得见尾巴，粘完根本没法确认自己粘了什么。
+  const [credDraft, setCredDraft] = useState('');
+  const [credPreview, setCredPreview] = useState('');
+  useEffect(() => {
+    const t = credDraft.trim();
+    if (!t) { setCredPreview(''); return; }
+    const h = window.setTimeout(async () => {
+      try {
+        const r = await api.post('/api/auth', { action: 'preview', text: t }) as { detail?: string };
+        setCredPreview(r.detail ?? '');
+      } catch { setCredPreview(''); }
+    }, 350);
+    return () => window.clearTimeout(h);
+  }, [credDraft]);
+  // 单账号验活：接入页最该回答「这个号还能不能用」，原先这里只有一串「未验活」。
+  const [verifyId, setVerifyId] = useState<string | null>(null);
+  const verifyAccount = async (accId: string) => {
+    setVerifyId(accId);
+    try {
+      const r = await api.post('/api/accounts', { action: 'verify', id: accId }) as { ok?: boolean; message?: string };
+      setPlatMsg(r?.ok === false ? `验活失败：${r.message ?? '未知原因'}` : '验活完成，健康列已更新');
+    } catch (e) {
+      setPlatMsg('验活失败：' + (e instanceof Error ? e.message : String(e)));
+    } finally {
+      setVerifyId(null);
+      onChanged();
+    }
+  };
   const toggleModel = async (model: string) => {
     const bare = model.includes('@') ? model.slice(0, model.lastIndexOf('@')) : model;
     setModelMsg(`正在切换 ${bare}…`);
@@ -554,17 +773,13 @@ function PlatformDetail({ p, disabledModels, onChanged }: {
     } finally { setTestBusy(false); }
   };
   const saveCred = (fromClient: boolean) => {
-    const el = document.getElementById('cred-' + p.id) as HTMLInputElement | null;
-    if (!fromClient) {
-      const v = el?.value.trim();
-      if (!v) { setCredMsg({ tone: 'err', text: '请先粘贴凭据' }); return; }
-    }
+    if (!fromClient && !credDraft.trim()) { setCredMsg({ tone: 'err', text: '请先粘贴凭据' }); return; }
     setCredMsg({ tone: 'busy', text: fromClient ? '正在从本机客户端读取凭据并验活…' : '正在保存并验活…' });
     const req = fromClient
       ? api.post<{ ok?: boolean; message?: string; source?: string; credential_replaced?: boolean; verified?: boolean }>(
           '/api/auth', { action: 'save', platform: p.id, from_client: true })
       : api.post<{ ok?: boolean; message?: string; source?: string; credential_replaced?: boolean; verified?: boolean }>(
-          '/api/auth', { action: 'save', platform: p.id, secret: el?.value.trim() ?? '' });
+          '/api/auth', { action: 'save', platform: p.id, secret: credDraft.trim() });
     req.then((r) => {
       if (r.ok === false) {
         setCredMsg({ tone: 'err', text: '失败：' + (r.message ?? '未知原因') });
@@ -576,7 +791,7 @@ function PlatformDetail({ p, disabledModels, onChanged }: {
       if (r.verified === true) parts.push('验活通过 ✓');
       else if (r.verified === false) parts.push('⚠ 验活未通过，凭据可能无效（可用一次真实对话再确认）');
       setCredMsg({ tone: r.verified === false ? 'err' : 'ok', text: parts.join(' · ') });
-      if (!fromClient && el) el.value = '';
+      if (!fromClient) setCredDraft('');
       onChanged();
     }).catch((e: unknown) => {
       setCredMsg({ tone: 'err', text: '失败：' + (e instanceof Error ? e.message : String(e)) });
@@ -584,7 +799,7 @@ function PlatformDetail({ p, disabledModels, onChanged }: {
   };
   return (
     <>
-      <Card title={<span>{p.name}</span>}>
+      <Card title={hideTitle ? undefined : <span>{p.name}</span>}>
         <div className="detail-meta">
           {!p.enabled && <Pill tone="mut">已停用</Pill>}
           <Pill tone={p.accounts_n > 0 ? 'ok' : 'mut'}>{a.way}</Pill>
@@ -633,7 +848,13 @@ function PlatformDetail({ p, disabledModels, onChanged }: {
       <Card title="登录">
         {/* 只给一句话：怎么登录。平台 notes 是给排查用的技术档案，
             默认折叠（用户明确要求「不要多事」），想看再点开。 */}
-        <div className="faint small">{a.way}</div>
+        <div className="row" style={{ alignItems: 'center', gap: 8 }}>
+          <span className="faint small">{a.way}</span>
+          {p.login_url && (
+            <a className="btn sm gh" style={{ marginLeft: 'auto' }} href={p.login_url}
+              target="_blank" rel="noopener noreferrer">打开登录页 ↗</a>
+          )}
+        </div>
         {p.notes && (
           <details className="src-notes">
             <summary>详细说明 / 排查资料</summary>
@@ -651,18 +872,33 @@ function PlatformDetail({ p, disabledModels, onChanged }: {
           <details className="src-notes mt-2">
             <summary>可选：填自己的 API Key（提高额度 / 少撞共享限流）</summary>
             <div className="row mt-2">
-              <input className="q mono" placeholder="粘贴 API Key（不填也能用）…" id={'cred-' + p.id} />
+              <input className="q mono" placeholder="粘贴 API Key（不填也能用）…"
+                value={credDraft} onChange={(e) => setCredDraft(e.target.value)} />
               <button className="btn" onClick={() => saveCred(false)}>保存凭据</button>
             </div>
           </details>
         ) : (
-          <div className="row" style={{ marginTop: 'var(--sp-2)' }}>
-            <input className="q mono" placeholder="粘贴凭据（手动方式）…" id={'cred-' + p.id} />
-            <button className="btn pri" onClick={() => saveCred(false)}>保存凭据</button>
-            {a.kind === 'one_click' && (
-              <button className="btn" onClick={() => saveCred(true)}>从本机客户端导入</button>
-            )}
-          </div>
+          <>
+            {/* 多行 + 边粘边识别：Cookie 是一长串 k=v，单行框里只能看见最后几个字符，
+                用户没有机会确认「我粘的是不是那一整串」。识别只报形状，不落盘。 */}
+            <textarea
+              className="q mono"
+              style={{ width: '100%', minHeight: 76, marginTop: 'var(--sp-2)' }}
+              placeholder={'粘贴凭据…\n支持 Cookie（a=b; c=d）· Token / JWT · JSON'}
+              value={credDraft}
+              onChange={(e) => setCredDraft(e.target.value)}
+            />
+            <div className="faint fs-xs" style={{ marginTop: 4 }}>
+              {credPreview ? <>识别到：<b>{credPreview}</b></> : '粘贴后自动识别类型，保存时调用上游验活'}
+            </div>
+            <div className="row" style={{ marginTop: 'var(--sp-2)' }}>
+              <button className="btn pri" disabled={!credDraft.trim() || credMsg?.tone === 'busy'}
+                onClick={() => saveCred(false)}>保存并验活</button>
+              {a.kind === 'one_click' && (
+                <button className="btn" onClick={() => saveCred(true)}>从本机客户端导入</button>
+              )}
+            </div>
+          </>
         )}
         {credMsg && <Note tone={credMsg.tone === 'ok' ? 'ok' : credMsg.tone === 'err' ? 'err' : undefined}>{credMsg.text}</Note>}
       </Card>
@@ -673,7 +909,7 @@ function PlatformDetail({ p, disabledModels, onChanged }: {
           <div className="table-scroll">
           <table>
             <thead>
-              <tr><th>账号</th><th>状态</th><th>健康</th><th>积分</th></tr>
+              <tr><th>账号</th><th>状态</th><th>健康</th><th>积分</th><th></th></tr>
             </thead>
             <tbody>
               {(p.accounts ?? []).map((acc) => (
@@ -686,6 +922,13 @@ function PlatformDetail({ p, disabledModels, onChanged }: {
                     : <span className="faint">未验活</span>}
                     {acc.cooling_s != null && acc.cooling_s > 0 && <span className="faint fs-xs" style={{ marginLeft: 6 }}>冷却 {Math.round(acc.cooling_s)}s</span>}</td>
                   <td className="mono">{acc.credit != null ? acc.credit.toLocaleString('en-US') : <span className="faint">未查</span>}</td>
+                  <td>
+                    <button className="btn sm gh" disabled={verifyId === acc.id || acc.needs_relogin}
+                      title={acc.needs_relogin ? '凭据本机解不开，验活没有意义，请重新粘贴' : '向上游发一次真实请求确认凭据'}
+                      onClick={() => verifyAccount(acc.id)}>
+                      {verifyId === acc.id ? '验活中…' : '验活'}
+                    </button>
+                  </td>
                 </tr>
               ))}
             </tbody>

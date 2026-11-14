@@ -663,7 +663,9 @@ code {
    ═══════════════════════════════════════════════════════════════════════ */
 .src-split {
   display: grid;
-  grid-template-columns: 272px minmax(0, 1fr);
+  /* 向导的左侧是凭据输入区：固定 272px 时，一段 Cookie 只能塞进六七个字一行。
+     改成按比例分配，最小 380px，宽屏下左栏约占 45%。 */
+  grid-template-columns: minmax(380px, 0.9fr) minmax(0, 1.1fr);
   gap: var(--sp-3);
   align-items: start;
 }

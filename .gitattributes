@@ -1,0 +1,2 @@
+# vite 每次构建都把 web/index.html 写成 LF；Git 侧也按 LF 存，避免每次构建都产生「整份文件都改了」的噪音 diff。
+aigw2/web/index.html text eol=lf

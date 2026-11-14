@@ -402,14 +402,80 @@ tbody tr:hover td { background: var(--surface-3); }
 /* ── 接入源三屏（2026-11-14 重构）── */
 /* 屏1 我的接入：一行一源，状态点 + 名称 + 副标题 + 结论 + 管理 */
 .src-home-rows { display: flex; flex-direction: column; }
+/* 行本身是 <button>：整行可点，不再靠右侧一个「管理」小按钮。
+   按钮默认样式必须全清，否则会带上浏览器给的边框/字号/居中。 */
 .src-home-row {
   display: flex; align-items: center; gap: var(--sp-3);
-  padding: var(--sp-2) var(--sp-1);
-  border-bottom: 1px solid var(--border);
+  width: 100%; padding: var(--sp-2) var(--sp-2);
+  border: 0; border-bottom: 1px solid var(--border);
+  background: transparent; color: inherit; font: inherit; text-align: left;
+  cursor: pointer; border-radius: 0;
+  transition: background .12s;
 }
+.src-home-row:hover { background: var(--surface-2); }
 .src-home-row:last-child { border-bottom: 0; }
-.src-home-row.bad { background: var(--err-soft); border-radius: var(--r-sm); }
+.src-home-row.bad { background: var(--err-soft); }
+/* 组标题的补充说明与右侧动作：说明用小字弱化，「验活」按钮靠右 */
+.src-bucket-note { font-weight: 400; color: var(--fg-subtle); font-size: 10.5px; letter-spacing: 0; }
+.src-bucket-act { margin-left: auto; }
+/* 选择器的第二层筛选（业务分组）折叠起来：默认只留一行接入方式 chips */
+.src-adv summary { cursor: pointer; font-size: var(--fs-xs); color: var(--fg-muted); padding: 2px 0; }
+.src-adv summary .faint { font-size: 10.5px; }
+/* 选择器每行一个「接入」：几十行蓝实底铺满，整页像一排 CTA。
+   常态改次级（浅底蓝字），hover 才实心——可点性还在，喧闹没了。 */
+.src-row .btn.pri { background: var(--brand-soft); color: var(--brand); border: 1px solid var(--brand-line); }
+.src-row .btn.pri:hover { background: var(--brand); color: #fff; border-color: var(--brand); }
+/* 首页的组标题刻意不复用 .src-group-h：那个类在 app.css 里有 `.src-group-h .faint{margin-left:auto}`
+   （给选择器屏「计数靠右」用的），复用会让首页的计数被推到行尾。 */
+.src-bucket-h {
+  display: flex; align-items: baseline; gap: 6px;
+  padding: var(--sp-2) var(--sp-2) 2px;
+  font-size: var(--fs-xs); font-weight: 600; color: var(--fg-muted); letter-spacing: .04em;
+}
+.src-bucket-n { flex: none; font-weight: 400; color: var(--fg-subtle); }
+.src-home-row.bad:hover { background: var(--err-soft); filter: brightness(.98); }
 .src-home-main { display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1; }
+.src-home-main b { font-weight: 600; }
+/* 组标题：把「13 行一片」切成「需要处理 / 正常 / 已停用」三段 */
+.src-home-group + .src-home-group { margin-top: var(--sp-2); }
+/* 行末箭头：hover / 聚焦才出现，静止时不占视觉注意力 */
+.src-home-go {
+  flex: none; width: 12px; font-size: 16px; line-height: 1;
+  color: var(--fg-subtle); opacity: 0; transition: opacity .12s;
+}
+.src-home-row:hover .src-home-go,
+.src-home-row:focus-visible .src-home-go { opacity: 1; }
+
+/* ── 右抽屉：就地展开详情 ─────────────────────────────────────────────── */
+.src-drawer-mask {
+  position: fixed; inset: 0; z-index: 60;
+  background: rgba(15, 23, 42, .32);
+  animation: srcFade .14s ease-out;
+}
+.src-drawer {
+  position: fixed; top: 0; right: 0; bottom: 0; z-index: 61;
+  width: min(640px, 94vw);
+  display: flex; flex-direction: column;
+  background: var(--bg); border-left: 1px solid var(--border);
+  box-shadow: -24px 0 56px rgba(15, 23, 42, .18);
+  animation: srcSlide .16s ease-out;
+}
+.src-drawer-h {
+  display: flex; align-items: center; gap: var(--sp-2);
+  padding: var(--sp-3) var(--sp-4);
+  border-bottom: 1px solid var(--border); background: var(--surface);
+}
+.src-drawer-t { font-weight: 650; font-size: var(--fs-lg); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.src-drawer-h .btn:nth-last-child(2) { margin-left: auto; }
+.src-drawer-b { flex: 1; overflow: auto; padding: var(--sp-4); }
+/* 抽屉里每张卡之间留缝，且首尾不留多余空白 */
+.src-drawer-b .card { margin-bottom: var(--sp-3); }
+.src-drawer-b .card:last-child { margin-bottom: 0; }
+@keyframes srcFade { from { opacity: 0; } }
+@keyframes srcSlide { from { transform: translateX(28px); opacity: .6; } }
+@media (prefers-reduced-motion: reduce) {
+  .src-drawer, .src-drawer-mask { animation: none; }
+}
 .sdot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
 .sdot.ok { background: var(--ok); }
 .sdot.warn { background: var(--warn); }
