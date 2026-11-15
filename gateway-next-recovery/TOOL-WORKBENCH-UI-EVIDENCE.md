@@ -1,5 +1,15 @@
 # 工具调用与多轮工作台验收记录 · 2026-11-13
 
+> **本文件已失效，仅作历史留存。**
+>
+> 它记录的「工具调用工作台」界面已按 `REQUIREMENTS.md` 第 3 节（「明确不做：
+> 前端聊天工作台」）删除，文件里的截图与页面步骤在当前版本不复存在，不要拿它
+> 当作现有功能的证据。当前验收清单见 `UI-CHECKLIST.md`。
+>
+> 仍然有效的部分：**工具协议透传**（网关转发工具的请求与响应，从不执行工具）。
+> 该行为由 `scripts/integration.mjs`、`crates/gateway-relay/tests/` 与
+> `crates/gateway-control/tests/tool_transport.rs` 持续覆盖，不依赖已删除的界面。
+
 ## 本轮自动验证
 
 - 前端 **106 tests passed**，typecheck/build passed。
