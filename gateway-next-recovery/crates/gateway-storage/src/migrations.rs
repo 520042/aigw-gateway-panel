@@ -14,6 +14,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/010_invalidate_pre_008_checks.sql"),
     include_str!("../migrations/011_source_account_pool.sql"),
     include_str!("../migrations/012_model_route_targets.sql"),
+    include_str!("../migrations/013_source_adjustments.sql"),
 ];
 
 pub fn apply(connection: &mut Connection) -> Result<()> {

@@ -579,6 +579,7 @@ async fn rejects_invalid_config_before_any_connection_and_revalidates_stored_sou
             secret: None,
             clear_secret: false,
             verification: None,
+            adjustments: None,
         };
         assert!(validate_source(&input).is_err());
         let source = Source {

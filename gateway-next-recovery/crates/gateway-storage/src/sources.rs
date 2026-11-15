@@ -205,8 +205,7 @@ fn source_settings(
     connection: &rusqlite::Connection,
     source: &Source,
     explicit: Option<&gateway_domain::VerificationSettings>,
-) -> Result<gateway_domain::VerificationSettings> {
-    let settings = if let Some(settings) = explicit {
+) -> Result<gateway_domain::VerificationSettings> {    let settings = if let Some(settings) = explicit {
         settings.clone()
     } else {
         let mut settings = crate::verification::read_settings(connection, &source.id)?;
@@ -302,4 +301,70 @@ pub(crate) fn read_source(row: &Row<'_>) -> rusqlite::Result<Source> {
         updated_at: row.get(11)?,
         plugin_id: row.get(PLUGIN_ID_INDEX)?,
     })
+}
+
+impl Store {
+    /// Request adjustments configured for one source, as raw JSON.
+    ///
+    /// Returned as `Value` rather than a typed rule so this crate does not depend
+    /// on the control crate that defines the rule shape. An unreadable stored
+    /// value yields `None`: a corrupt adjustment must not take a working source
+    /// offline, so the caller treats it as "no rules".
+    pub fn source_adjustments(&self, source_id: &str) -> Result<Option<serde_json::Value>> {
+        let raw: Option<String> = self
+            .connection()?
+            .query_row(
+                "SELECT rules FROM source_adjustments WHERE source_id = ?1",
+                [source_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|_| anyhow!("source adjustment query failed"))?;
+        let Some(raw) = raw else {
+            return Ok(None);
+        };
+        match serde_json::from_str::<serde_json::Value>(&raw) {
+            Ok(value) => Ok(Some(value)),
+            Err(_) => {
+                // Reported once per read and then ignored; the request proceeds
+                // unmodified rather than failing.
+                eprintln!("source_adjustments_unreadable source={source_id}");
+                Ok(None)
+            }
+        }
+    }
+
+    /// Replace the adjustments of one source. An empty list removes the row.
+    pub fn set_source_adjustments(
+        &self,
+        source_id: &str,
+        rules: &serde_json::Value,
+    ) -> Result<()> {
+        let empty = rules.as_array().is_some_and(|list| list.is_empty());
+        let connection = self.connection()?;
+        if empty {
+            connection
+                .execute(
+                    "DELETE FROM source_adjustments WHERE source_id = ?1",
+                    [source_id],
+                )
+                .map_err(|_| anyhow!("source adjustment delete failed"))?;
+            return Ok(());
+        }
+        connection
+            .execute(
+                "INSERT INTO source_adjustments (source_id, rules, updated_at)
+                 VALUES (?1, ?2, ?3)
+                 ON CONFLICT(source_id) DO UPDATE SET rules = excluded.rules,
+                     updated_at = excluded.updated_at",
+                params![
+                    source_id,
+                    serde_json::to_string(rules)
+                        .map_err(|_| anyhow!("source adjustment encoding failed"))?,
+                    now_ms(),
+                ],
+            )
+            .map_err(|_| anyhow!("source adjustment save failed"))?;
+        Ok(())
+    }
 }

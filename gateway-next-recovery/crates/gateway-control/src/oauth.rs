@@ -141,6 +141,7 @@ fn validate_endpoint(endpoint: &str, allow_private: bool) -> Result<(), ApiError
         secret: None,
         clear_secret: false,
         verification: None,
+        adjustments: None,
     })
     .map_err(|_| ApiError::new(400, "INVALID_OAUTH_ENDPOINT"))
 }

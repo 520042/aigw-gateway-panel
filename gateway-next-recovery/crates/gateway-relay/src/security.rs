@@ -271,6 +271,7 @@ mod tests {
             secret: None,
             clear_secret: false,
             verification: None,
+            adjustments: None,
         }
     }
 

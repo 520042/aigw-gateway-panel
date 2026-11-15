@@ -257,9 +257,40 @@ impl OpenAiRelay {
         secret: Option<&str>,
         profile: &TransportProfile,
     ) -> Result<Response, RelayError> {
+        self.send_with_profile_and_body(source, request, secret, profile, |_| {})
+            .await
+    }
+
+    /// Same as [`Self::send_with_profile`], with a hook that may modify the
+    /// outbound JSON body before it leaves.
+    ///
+    /// The hook runs after the profile's field mapping, so a source that needs a
+    /// field removed or renamed (an upstream rejecting `tools`, say) is handled
+    /// per source without every other source changing. It must not be used to
+    /// rewrite message content: that changes what the caller asked for.
+    pub async fn send_with_profile_and_body<F>(
+        &self,
+        source: &Source,
+        request: &CanonicalRequest,
+        secret: Option<&str>,
+        profile: &TransportProfile,
+        adjust: F,
+    ) -> Result<Response, RelayError>
+    where
+        F: FnOnce(&mut serde_json::Map<String, serde_json::Value>),
+    {
         validate_request(request)?;
         validate_profile(profile)?;
         let url = security::endpoint_with_path(source, &profile.chat_path)?;
+        let body = request_body(request, &profile.request_fields)?;
+        // `request_body` always builds an object; anything else is a bug in the
+        // mapper rather than a caller error.
+        let mut object = match body {
+            serde_json::Value::Object(object) => object,
+            _ => return Err(RelayError::invalid_response()),
+        };
+        adjust(&mut object);
+        let body = serde_json::Value::Object(object);
         let outbound = authenticate_with(
             self.client(source).post(url),
             source.auth_kind,
@@ -274,7 +305,7 @@ impl OpenAiRelay {
                 "application/json"
             },
         )
-        .json(&request_body(request, &profile.request_fields)?);
+        .json(&body);
         check_status(outbound.send().await.map_err(RelayError::from_transport)?).await
     }
 

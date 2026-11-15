@@ -1,7 +1,7 @@
 use crate::aggregate::{
     AggregateError, StreamAggregator, INVALID_SSE, STREAM_TRUNCATED,
 };
-use crate::{pool, sources, subscriptions, ApiError, GatewayContext};
+use crate::{adjust, pool, sources, subscriptions, ApiError, GatewayContext};
 use axum::extract::FromRequest;
 use axum::{
     body::Body,
@@ -218,19 +218,40 @@ async fn execute_attributed(
     // destination.
     let mut retried_auth = false;
     let mut cooled_accounts: Vec<String> = Vec::new();
+    // Per-source request adjustments, read once. They are configuration, so a
+    // change mid-request would be a revision change and is caught below.
+    let adjustments = adjust::rules_for(&state, &source.id);
     let upstream = loop {
         let bound = subscriptions::bound_credential(&state, &source.id, revision).await?;
-        match state
-            .relay
-            .send_with_profile(
-                &source,
-                &upstream_request,
-                bound.secret.as_deref(),
-                &profile,
-            )
-            .await
+        let mut attempt_adjusted: Vec<adjust::Applied> = Vec::new();
+        let send = state.relay.send_with_profile_and_body(
+            &source,
+            &upstream_request,
+            bound.secret.as_deref(),
+            &profile,
+            |body| {
+                attempt_adjusted = adjust::apply(body, &adjustments);
+            },
+        );
+        match send.await
         {
             Ok(response) => {
+                // One line per request that was actually modified. Silent
+                // rewriting would make a source's behaviour impossible to
+                // explain later, and the structured request log has a fixed
+                // field list that must not grow for a diagnostic detail.
+                if !attempt_adjusted.is_empty() {
+                    let fields: Vec<&str> = attempt_adjusted
+                        .iter()
+                        .map(|applied| applied.field.as_str())
+                        .collect();
+                    eprintln!(
+                        "request_adjusted request_id={} source={} fields={}",
+                        request_id,
+                        source.id,
+                        fields.join(",")
+                    );
+                }
                 // A success clears any cooldown this account was carrying, so a
                 // recovered account returns to the pool immediately instead of
                 // waiting out a stale timer.

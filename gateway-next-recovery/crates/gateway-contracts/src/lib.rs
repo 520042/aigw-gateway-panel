@@ -23,6 +23,11 @@ pub struct SourceInput {
     pub clear_secret: bool,
     #[serde(default)]
     pub verification: Option<gateway_domain::VerificationSettings>,
+    /// Per-source request adjustments. Omitted keeps the existing rules, so a
+    /// client that does not know about them cannot erase them by editing a
+    /// source. An empty array removes every rule.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adjustments: Option<Vec<serde_json::Value>>,
 }
 fn yes() -> bool {
     true

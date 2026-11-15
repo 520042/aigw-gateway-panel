@@ -145,6 +145,20 @@ fn save(
         ),
         _ => ("untested".to_owned(), None),
     };
+    // Per-source request adjustments are validated before anything is written,
+    // so a rule that could never work is rejected while the operator is looking
+    // at the form. Persisting them happens after the source row exists: the
+    // table has a foreign key to `sources`.
+    if let Some(raw) = input.adjustments.as_ref() {
+        let rules: Vec<crate::adjust::Rule> = raw
+            .iter()
+            .map(|value| {
+                serde_json::from_value(value.clone())
+                    .map_err(|_| ApiError::new(400, "INVALID_ADJUSTMENT"))
+            })
+            .collect::<Result<_, _>>()?;
+        crate::adjust::validate(&rules).map_err(|code| ApiError::new(400, code))?;
+    }
     let source = Source {
         id,
         name: input.name,
@@ -177,6 +191,15 @@ fn save(
             .save_source_with_verification(source, encrypted, next_settings.as_ref())
             .map_err(ApiError::storage)?
     };
+    // The source row exists now, so the foreign key on `source_adjustments`
+    // can be satisfied. Omitting the field preserves the existing rules; an
+    // empty array clears them.
+    if let Some(raw) = input.adjustments.as_ref() {
+        state
+            .store
+            .set_source_adjustments(&saved.id, &serde_json::Value::Array(raw.clone()))
+            .map_err(ApiError::storage)?;
+    }
     let newly_selected = previous_models
         .as_ref()
         .is_some_and(|previous| saved.models.iter().any(|model| !previous.contains(model)));

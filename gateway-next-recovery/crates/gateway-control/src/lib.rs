@@ -1,3 +1,4 @@
+mod adjust;
 mod aggregate;
 mod anthropic;
 mod attribution;
