@@ -41,7 +41,8 @@ export interface KeyCreated { key: AccessKey; token: string }
 /** Subscription account metadata. Credential bytes never leave the vault. */
 export interface SubscriptionAccount {
   id: string;
-  platform: 'oauth2' | 'static_token';
+  /** `claude_code` is only ever produced by the preset authorization flow. */
+  platform: SubscriptionPlatform;
   name: string;
   status: 'active' | 'expiring' | 'expired' | 'invalid' | 'unknown' | string;
   expires_at: number | null;
@@ -57,13 +58,15 @@ export type SubscriptionCredentialInput =
   | { kind: 'oauth2'; token_endpoint: string; client_id: string; client_secret?: string | null; refresh_token: string; scope?: string | null }
   | { kind: 'static_token'; token: string; expires_at?: number | null };
 export interface SubscriptionInput {
+  /** Only the generic platforms can be created by entering a credential. */
   platform: 'oauth2' | 'static_token';
   name: string;
   allow_private: boolean;
   credential: SubscriptionCredentialInput;
 }
 export type SubscriptionRefreshOutcome = 'renewed' | 'already_fresh' | 'not_refreshable';
-export type SubscriptionPlatform = 'oauth2' | 'static_token';
+/** Every connector kind this build can report; not every one is creatable here. */
+export type SubscriptionPlatform = 'oauth2' | 'static_token' | 'claude_code';
 /** Explicit model route: a stable alias pinned to one (source, model) pair. */
 export interface ModelRoute { alias: string; source_id: string; model: string; last_used_at: number | null }
 

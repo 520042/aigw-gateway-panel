@@ -9,7 +9,7 @@ use gateway_domain::{
     new_id, now_ms, CanonicalRequest, ChatMessage, ModelCheck, RequestRecord, Usage,
     VerificationBatch, VerificationJob, VerificationRequest, VerificationState,
 };
-use gateway_relay::{inspect_chat_json, usage_from_openai};
+use gateway_relay::{inspect_chat_json, usage_from_openai, SseDecoder};
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 use tokio::{sync::watch, task::JoinHandle};
@@ -113,6 +113,12 @@ impl Journal {
         }
     }
     fn finish(&mut self, status: &str, http: u16, code: Option<&str>) {
+        // One stored record per verification attempt: a second call would
+        // overwrite the first verdict with a later default (the Drop path), so
+        // the first one stands.
+        if self.finished {
+            return;
+        }
         self.record.status = status.into();
         self.record.status_code = http;
         self.record.error_code = code.map(str::to_owned);
@@ -417,11 +423,52 @@ async fn probe(
     }
     let mut stream = response.bytes_stream();
     let mut body = Vec::new();
-    // For a streaming probe, stop as soon as one complete SSE event (terminated
-    // by a blank line) has arrived: that is enough to judge the model, and
-    // waiting for the whole generation would hold the worker slot. Breaking on
-    // "buffer is non-empty" would risk parsing a half-received frame.
-    let mut complete_event = false;
+    if is_sse {
+        // Judge the stream with the same decoder the relay uses, so a verdict
+        // never depends on where the transport split the bytes. The probe stops
+        // as soon as one decodable event proves the model answers; waiting for
+        // the whole generation would hold the worker slot for no extra evidence.
+        // A hand-rolled "buffer contains a blank line" test would disagree with
+        // the relay on CRLF, multi-line `data:` and comment-only frames.
+        let mut decoder = SseDecoder::new();
+        let mut verdict: Option<Outcome> = None;
+        while let Some(chunk) = stream.next().await {
+            let chunk = match chunk {
+                Ok(chunk) => chunk,
+                Err(_) => return Outcome::error(502, "upstream_read_failed"),
+            };
+            if chunk.len() > BODY_LIMIT.saturating_sub(body.len()) {
+                return Outcome::error(502, "upstream_response_too_large");
+            }
+            body.extend_from_slice(&chunk);
+            let frames = match decoder.push(&chunk) {
+                Ok(frames) => frames,
+                Err(_) => return Outcome::error(502, "upstream_invalid_response"),
+            };
+            for frame in frames {
+                match inspect_probe_frame(&frame) {
+                    ProbeFrame::Signal => {
+                        // Text or a non-empty finish_reason: the model answered.
+                        verdict = Some(Outcome {
+                            status: "available",
+                            http: 200,
+                            code: None,
+                            usage: Usage::default(),
+                        });
+                    }
+                    ProbeFrame::Error(status, code) => {
+                        verdict = Some(Outcome::error(status, &code))
+                    }
+                    ProbeFrame::Nothing => continue,
+                }
+                break;
+            }
+            if verdict.is_some() {
+                break;
+            }
+        }
+        return verdict.unwrap_or_else(|| Outcome::error(502, "upstream_invalid_response"));
+    }
     while let Some(chunk) = stream.next().await {
         let chunk = match chunk {
             Ok(chunk) => chunk,
@@ -431,69 +478,6 @@ async fn probe(
             return Outcome::error(502, "upstream_response_too_large");
         }
         body.extend_from_slice(&chunk);
-        if is_sse && String::from_utf8_lossy(&body).contains("\n\n") {
-            complete_event = true;
-            break;
-        }
-    }
-    let _ = complete_event;
-    if is_sse {
-        // A streaming-only upstream: a frame with assistant content and a real
-        // finish_reason (or at least text) is the availability proof.
-        let text = String::from_utf8_lossy(&body);
-        let mut saw_text = false;
-        let mut saw_finish = false;
-        let mut first_error: Option<(u16, String)> = None;
-        for line in text.lines() {
-            let Some(frame) = line.strip_prefix("data:") else {
-                continue;
-            };
-            let frame = frame.trim();
-            if frame == "[DONE]" {
-                break;
-            }
-            let Ok(value) = serde_json::from_str::<Value>(frame) else {
-                return Outcome::error(502, "upstream_invalid_response");
-            };
-            if let Err(error) = inspect_chat_json(&value) {
-                first_error.get_or_insert((error.status, error.code.clone()));
-                continue;
-            }
-            if let Some(choices) = value.get("choices").and_then(Value::as_array) {
-                for choice in choices {
-                    if let Some(delta) = choice.get("delta") {
-                        if delta
-                            .get("content")
-                            .and_then(Value::as_str)
-                            .is_some_and(|t| {
-                                t.chars().any(|c| !c.is_whitespace() && !c.is_control())
-                            })
-                        {
-                            saw_text = true;
-                        }
-                    }
-                    if choice
-                        .get("finish_reason")
-                        .and_then(Value::as_str)
-                        .is_some_and(|r| !r.is_empty())
-                    {
-                        saw_finish = true;
-                    }
-                }
-            }
-        }
-        if let Some((status, code)) = first_error {
-            return Outcome::error(status, &code);
-        }
-        if !saw_text && !saw_finish {
-            return Outcome::error(502, "upstream_invalid_response");
-        }
-        return Outcome {
-            status: "available",
-            http: 200,
-            code: None,
-            usage: Usage::default(),
-        };
     }
     let value: Value = match serde_json::from_slice(&body) {
         Ok(value) => value,
@@ -583,6 +567,55 @@ pub async fn stop(
         .map_err(ApiError::storage)?;
     Ok(Json(json!({"cancelled":cancelled})))
 }
+/// What one decoded probe frame proves about the model.
+enum ProbeFrame {
+    /// The model produced text or reported a non-empty finish reason.
+    Signal,
+    /// A frame that the relay would refuse: the source is not usable as-is.
+    Error(u16, String),
+    /// A well-formed frame carrying no evidence yet (role-only, usage-only).
+    Nothing,
+}
+
+/// Judge one decoded SSE frame of a streaming availability probe.
+///
+/// This is the probe's only reading of a frame, and it starts from the same
+/// decoder and the same `inspect_chat_json` rule the relay uses, so a verdict
+/// cannot depend on how the transport happened to split the bytes.
+fn inspect_probe_frame(frame: &str) -> ProbeFrame {    // `[DONE]` says the upstream finished but not that it ever answered, and an
+    // empty answer is not the availability proof this probe is looking for.
+    if frame == "[DONE]" {
+        return ProbeFrame::Nothing;
+    }
+    let Ok(value) = serde_json::from_str::<Value>(frame) else {
+        return ProbeFrame::Error(502, "upstream_invalid_response".into());
+    };
+    if let Err(error) = inspect_chat_json(&value) {
+        return ProbeFrame::Error(error.status, error.code);
+    }
+    let Some(choices) = value.get("choices").and_then(Value::as_array) else {
+        return ProbeFrame::Nothing;
+    };
+    for choice in choices {
+        if choice
+            .get("delta")
+            .and_then(|delta| delta.get("content"))
+            .and_then(Value::as_str)
+            .is_some_and(|text| text.chars().any(|c| !c.is_whitespace() && !c.is_control()))
+        {
+            return ProbeFrame::Signal;
+        }
+        if choice
+            .get("finish_reason")
+            .and_then(Value::as_str)
+            .is_some_and(|reason| !reason.is_empty())
+        {
+            return ProbeFrame::Signal;
+        }
+    }
+    ProbeFrame::Nothing
+}
+
 fn require_source(ctx: &GatewayContext, id: &str) -> Result<gateway_domain::ProbeSource, ApiError> {
     ctx.store
         .probe_source(id)
@@ -668,5 +701,71 @@ pub async fn test_model(ctx: GatewayContext, id: String, model: String) -> Resul
             return Err(ApiError::new(504, "VERIFICATION_WAIT_TIMEOUT"));
         }
         tokio::time::sleep(POLL).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Run the probe's frame reading over one wire payload delivered in the given
+    /// chunk boundaries, returning whether it reached a verdict.
+    fn probe_stream(wire: &str, split: Option<usize>) -> Option<bool> {
+        let bytes = wire.as_bytes();
+        let mut decoder = SseDecoder::new();
+        let mut chunks: Vec<&[u8]> = match split {
+            Some(at) => vec![&bytes[..at], &bytes[at..]],
+            None => vec![bytes],
+        };
+        // Drain any empty tail so both paths push the same non-empty slices.
+        chunks.retain(|chunk| !chunk.is_empty());
+        for chunk in chunks {
+            for frame in decoder.push(chunk).unwrap() {
+                match inspect_probe_frame(&frame) {
+                    ProbeFrame::Signal => return Some(true),
+                    ProbeFrame::Error(..) => return Some(false),
+                    ProbeFrame::Nothing => continue,
+                }
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn a_probe_verdict_does_not_depend_on_chunk_boundaries() {
+        // Role frame and text frame split, CRLF endings, multi-line data and a
+        // comment-only keepalive: the same bytes, every possible split.
+        let wire = "\u{feff}:keepalive\r\ndata: {\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\"}}]}\r\n\r\n\
+data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"}}]}\r\n\r\n\
+data: [DONE]\r\n\r\n";
+        for split in 0..=wire.len() {
+            assert_eq!(
+                probe_stream(wire, Some(split)),
+                Some(true),
+                "split at {split} must still see the model answer"
+            );
+        }
+        assert_eq!(probe_stream(wire, None), Some(true));
+    }
+
+    #[test]
+    fn an_empty_or_role_only_stream_is_not_an_availability_proof() {
+        let framed = |body: &str| format!("{body}\n\n");
+        // Only a role frame, then the sentinel: the upstream answered nothing.
+        let role_only = framed("data: {\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\"}}]}")
+            + &framed("data: [DONE]");
+        assert_eq!(probe_stream(&role_only, None), None);
+
+        // Whitespace-only content is not proof either.
+        let blank = framed("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"  \"}}]}");
+        assert_eq!(probe_stream(&blank, None), None);
+
+        // A non-empty finish_reason is proof even with no text.
+        let finished = framed("data: {\"choices\":[{\"index\":0,\"finish_reason\":\"stop\"}]}");
+        assert_eq!(probe_stream(&finished, None), Some(true));
+
+        // A frame the relay would refuse is an error, not an absence.
+        let malformed = framed("data: {\"choices\":\"nope\"}");
+        assert_eq!(probe_stream(&malformed, None), Some(false));
     }
 }

@@ -346,9 +346,13 @@ fn execution_identity(descriptor: &PluginDescriptor) -> String {
         format!("adapter:{:?}", descriptor.adapter_kind),
         format!("unavailable:{:?}", descriptor.unavailable_reason()),
         format!(
-            "capabilities:chat={},stream={},tools={},embeddings={},vision={}",
+            // `streaming_only` decides whether a probe streams and whether a
+            // non-streaming call is rewritten into one that gets aggregated, so
+            // flipping it must invalidate previously verified models.
+            "capabilities:chat={},stream={},streaming_only={},tools={},embeddings={},vision={}",
             capabilities.chat,
             capabilities.streaming,
+            capabilities.streaming_only,
             capabilities.tool_calling,
             capabilities.embeddings,
             capabilities.vision
@@ -855,6 +859,22 @@ mod tests {
             "api_version = 1\nversion = \"1.0.0\"\n",
         );
         assert_eq!(identity_of(&reordered), base_identity);
+    }
+
+    #[test]
+    fn streaming_only_changes_the_execution_identity() {
+        // `streaming_only` rewrites requests and switches the aggregation path
+        // on, so flipping it must invalidate previously verified models even
+        // though every other manifest field stays the same.
+        let base = valid_manifest("streaming-only");
+        let base_identity = identity_of(&base);
+        let flipped = base.replace(
+            "[capabilities]",
+            "[capabilities]\nstreaming_only = true",
+        );
+        assert_ne!(identity_of(&flipped), base_identity);
+        // It is stable when unchanged, including when stated explicitly.
+        assert_eq!(identity_of(&base), base_identity);
     }
 
     #[test]

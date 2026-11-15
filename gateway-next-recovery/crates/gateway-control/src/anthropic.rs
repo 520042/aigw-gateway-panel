@@ -7,6 +7,9 @@
 //! (JSON body and SSE events). Unsupported client fields are rejected with a
 //! clear error instead of being silently dropped. The gateway never executes
 //! tools; it transports definitions and results unchanged.
+use crate::aggregate::{
+    AggregateError, Aggregated, StreamAggregator, INVALID_SSE, STREAM_TRUNCATED,
+};
 use crate::{sources, subscriptions, ApiError, GatewayContext};
 use axum::{
     body::Body,
@@ -40,12 +43,24 @@ pub async fn messages(
         .extensions()
         .get::<crate::attribution::ClientIdentity>()
         .map(|identity| identity.key_id.clone());
+    let started = Instant::now();
+    let request_id = new_id("req_");
     let Json(raw) = Json::<Value>::from_request(request, &state)
         .await
-        .map_err(|_| ApiError::new(400, "INVALID_CHAT_REQUEST"))?;
-    let call: AnthropicCall = serde_json::from_value(raw)
-        .map_err(|_| ApiError::new(400, "UNSUPPORTED_PROTOCOL_FIELD"))?;
-    let canonical = call.to_canonical()?;
+        .map_err(|_| {
+            // A rejected body still happened: record it, so the console's request
+            // list accounts for every call this entry point received.
+            emit_entry_rejection(&state, &request_id, &started, key_id.as_deref(), 400, "INVALID_CHAT_REQUEST");
+            ApiError::new(400, "INVALID_CHAT_REQUEST").request(&request_id)
+        })?;
+    let call: AnthropicCall = serde_json::from_value(raw).map_err(|_| {
+        emit_entry_rejection(&state, &request_id, &started, key_id.as_deref(), 400, "UNSUPPORTED_PROTOCOL_FIELD");
+        ApiError::new(400, "UNSUPPORTED_PROTOCOL_FIELD").request(&request_id)
+    })?;
+    let canonical = call.to_canonical().map_err(|error| {
+        emit_entry_rejection(&state, &request_id, &started, key_id.as_deref(), error.status, &error.body.error.code);
+        error.request(&request_id)
+    })?;
     // The client-visible model name never carries the routing suffix.
     let model = canonical
         .model
@@ -54,7 +69,7 @@ pub async fn messages(
         .unwrap_or(&canonical.model)
         .to_owned();
     let stream = canonical.stream;
-    let answer = forward(state.clone(), canonical, key_id).await?;
+    let answer = forward(state.clone(), canonical, key_id, request_id).await?;
     // The response shape follows the CLIENT's request, not the upstream's: a
     // streaming-only source answers SSE, and a client that asked for one
     // message must still receive one JSON message.
@@ -63,6 +78,68 @@ pub async fn messages(
     } else {
         translate_blocking(state, answer, &model).await
     }
+}
+
+/// Status carried either as a bare code or as the `ApiError` type.
+trait IntoStatus {
+    fn into_status(self) -> u16;
+}
+
+impl IntoStatus for u16 {
+    fn into_status(self) -> u16 {
+        self
+    }
+}
+
+impl IntoStatus for axum::http::StatusCode {
+    fn into_status(self) -> u16 {
+        self.as_u16()
+    }
+}
+
+/// Record a request this entry point refused before any upstream attempt.
+///
+/// Routing, validation and credential failures happen before `forward` owns a
+/// record, so without this the most confusing failures (which model? which
+/// source? which key?) would leave no trace in the request list or the log.
+fn emit_entry_rejection<U: IntoStatus>(
+    state: &GatewayContext,
+    request_id: &str,
+    started: &Instant,
+    key_id: Option<&str>,
+    http: U,
+    code: &str,
+) {
+    let http = http.into_status();
+    let record = RequestRecord {
+        id: request_id.to_owned(),
+        source_id: String::new(),
+        model: String::new(),
+        stream: false,
+        status: if http == 499 { "cancelled" } else { "error" }.into(),
+        status_code: http,
+        error_code: Some(code.to_owned()),
+        duration_ms: started.elapsed().as_millis() as u64,
+        ttfb_ms: None,
+        usage: Usage::default(),
+        key_id: key_id.map(str::to_owned),
+        created_at: now_ms(),
+    };
+    if let Err(error) = state.store.record(&record) {
+        eprintln!("request_record_persist_failed id={request_id} error={error}");
+    }
+    crate::reqlog::emit(&crate::reqlog::RequestLog {
+        request_id,
+        route: "/v1/messages",
+        method: "POST",
+        status: http,
+        error_code: Some(code),
+        key_id,
+        source_id: None,
+        model: None,
+        stream: None,
+        duration_ms: record.duration_ms,
+    });
 }
 
 // ----------------------------------------------------------------- request --
@@ -359,16 +436,75 @@ async fn forward(
     state: GatewayContext,
     mut request: CanonicalRequest,
     key_id: Option<String>,
+    request_id: String,
 ) -> Result<UpstreamAnswer, ApiError> {
-    validate_request(&request).map_err(|_| ApiError::new(400, "INVALID_CHAT_REQUEST"))?;
-    let (record, model) = crate::routes::select_source(&state, &request.model)?;
+    let started = Instant::now();
+    // Validation, routing and source checks happen before any upstream call. A
+    // failure here is still a request the client made, so each one is recorded
+    // instead of vanishing.
+    if validate_request(&request).is_err() {
+        emit_entry_rejection(
+            &state,
+            &request_id,
+            &started,
+            key_id.as_deref(),
+            400,
+            "INVALID_CHAT_REQUEST",
+        );
+        return Err(ApiError::new(400, "INVALID_CHAT_REQUEST").request(&request_id));
+    }
+    let (record, model) = match crate::routes::select_source(&state, &request.model) {
+        Ok(selected) => selected,
+        Err(error) => {
+            emit_entry_rejection(
+                &state,
+                &request_id,
+                &started,
+                key_id.as_deref(),
+                error.status,
+                &error.body.error.code,
+            );
+            return Err(error.request(&request_id));
+        }
+    };
     let source = record.source.clone();
     if !source.enabled || !source.models.iter().any(|candidate| candidate == &model) {
-        return Err(ApiError::new(409, "SOURCE_CHANGED"));
+        emit_entry_rejection(
+            &state,
+            &request_id,
+            &started,
+            key_id.as_deref(),
+            409,
+            "SOURCE_CHANGED",
+        );
+        return Err(ApiError::new(409, "SOURCE_CHANGED").request(&request_id));
     }
     request.model = model;
-    sources::validate_chat(&state, &source, &request)?;
-    let profile = sources::transport_profile(&state, &source)?;
+    if let Err(error) = sources::validate_chat(&state, &source, &request) {
+        emit_entry_rejection(
+            &state,
+            &request_id,
+            &started,
+            key_id.as_deref(),
+            error.status,
+            &error.body.error.code,
+        );
+        return Err(error.request(&request_id));
+    }
+    let profile = match sources::transport_profile(&state, &source) {
+        Ok(profile) => profile,
+        Err(error) => {
+            emit_entry_rejection(
+                &state,
+                &request_id,
+                &started,
+                key_id.as_deref(),
+                error.status,
+                &error.body.error.code,
+            );
+            return Err(error.request(&request_id));
+        }
+    };
     // A streaming-only upstream cannot answer a single-shot request. Ask it for
     // a stream and let the Anthropic translator aggregate the frames.
     let streaming_only = sources::runnable_plugin(&state, &source.plugin_id, 503)
@@ -378,11 +514,22 @@ async fn forward(
     if streaming_only {
         upstream_request.stream = true;
     }
-    let request_id = new_id("req_");
-    let started = Instant::now();
     let mut retried_auth = false;
     let response = loop {
-        let secret = subscriptions::resolve_credential(&state, &record).await?;
+        let secret = match subscriptions::resolve_credential(&state, &record).await {
+            Ok(secret) => secret,
+            Err(error) => {
+                emit_entry_rejection(
+                    &state,
+                    &request_id,
+                    &started,
+                    key_id.as_deref(),
+                    error.status,
+                    &error.body.error.code,
+                );
+                return Err(error.request(&request_id));
+            }
+        };
         match state
             .relay
             .send_with_profile(&source, &upstream_request, secret.as_deref(), &profile)
@@ -772,12 +919,8 @@ async fn translate_streaming_as_blocking(
     } = answer;
     let mut stream = response.bytes_stream();
     let mut decoder = SseDecoder::new();
-    let mut text = String::new();
-    let mut tool_calls: Vec<Value> = Vec::new();
-    let mut finish_reason: Option<String> = None;
-    let mut usage = Usage::default();
-    let mut saw_frame = false;
-    loop {
+    let mut aggregator = StreamAggregator::new();
+    let read_error: Option<AggregateError> = loop {
         let next = tokio::time::timeout(
             std::time::Duration::from_secs(READ_TIMEOUT_SECS),
             stream.next(),
@@ -786,22 +929,20 @@ async fn translate_streaming_as_blocking(
         let frames = match next {
             Ok(Some(Ok(chunk))) => match decoder.push(&chunk) {
                 Ok(frames) => frames,
-                Err(_) => {
-                    record_failure(
-                        &state,
-                        &request_id,
-                        &source_id,
-                        &upstream_model,
-                        false,
-                        key_id.as_deref(),
-                        502,
-                        "INVALID_SSE",
-                        &started,
-                    );
-                    return Err(ApiError::new(502, "INVALID_SSE").request(&request_id));
-                }
+                Err(_) => break Some(INVALID_SSE),
             },
-            Ok(None) => break,
+            // End of body: flush, then let the aggregator judge completeness.
+            Ok(None) => {
+                match decoder.finish() {
+                    Ok(frames) => {
+                        if let Some(error) = push_frames(&mut aggregator, &frames) {
+                            break Some(error);
+                        }
+                    }
+                    Err(_) => break Some(STREAM_TRUNCATED),
+                }
+                break None;
+            }
             _ => {
                 record_failure(
                     &state,
@@ -817,85 +958,11 @@ async fn translate_streaming_as_blocking(
                 return Err(ApiError::new(502, "UPSTREAM_READ_FAILED").request(&request_id));
             }
         };
-        for frame in frames {
-            if frame == "[DONE]" {
-                continue;
-            }
-            let Ok(value) = serde_json::from_str::<Value>(&frame) else {
-                record_failure(
-                    &state,
-                    &request_id,
-                    &source_id,
-                    &upstream_model,
-                    false,
-                    key_id.as_deref(),
-                    502,
-                    "INVALID_SSE",
-                    &started,
-                );
-                return Err(ApiError::new(502, "INVALID_SSE").request(&request_id));
-            };
-            if let Err(error) = inspect_chat_json(&value) {
-                record_failure(
-                    &state,
-                    &request_id,
-                    &source_id,
-                    &upstream_model,
-                    false,
-                    key_id.as_deref(),
-                    error.status,
-                    &error.code,
-                    &started,
-                );
-                return Err(ApiError::from(error).request(&request_id));
-            }
-            saw_frame = true;
-            if let Some(u) = value.get("usage") {
-                let input = u.get("prompt_tokens").and_then(Value::as_u64);
-                let output = u.get("completion_tokens").and_then(Value::as_u64);
-                if input.is_some() || output.is_some() {
-                    usage = Usage {
-                        input_tokens: input,
-                        output_tokens: output,
-                        total_tokens: u.get("total_tokens").and_then(Value::as_u64),
-                    };
-                }
-            }
-            let Some(choice) = value
-                .get("choices")
-                .and_then(Value::as_array)
-                .and_then(|c| c.first())
-            else {
-                continue;
-            };
-            if let Some(delta) = choice.get("delta") {
-                if let Some(part) = delta.get("content").and_then(Value::as_str) {
-                    text.push_str(part);
-                }
-                if let Some(calls) = delta.get("tool_calls").and_then(Value::as_array) {
-                    for call in calls {
-                        let index = call
-                            .get("index")
-                            .and_then(Value::as_u64)
-                            .unwrap_or(tool_calls.len() as u64)
-                            as usize;
-                        if tool_calls.len() <= index {
-                            tool_calls.resize(index + 1, Value::Null);
-                        }
-                        merge_tool_call(&mut tool_calls[index], call);
-                    }
-                }
-            }
-            if let Some(reason) = choice
-                .get("finish_reason")
-                .and_then(Value::as_str)
-                .filter(|r| !r.is_empty())
-            {
-                finish_reason = Some(reason.to_owned());
-            }
+        if let Some(error) = push_frames(&mut aggregator, &frames) {
+            break Some(error);
         }
-    }
-    if !saw_frame {
+    };
+    if let Some(error) = read_error {
         record_failure(
             &state,
             &request_id,
@@ -904,21 +971,47 @@ async fn translate_streaming_as_blocking(
             false,
             key_id.as_deref(),
             502,
-            "STREAM_TRUNCATED",
+            error.0,
             &started,
         );
-        return Err(ApiError::new(502, "STREAM_TRUNCATED").request(&request_id));
+        return Err(ApiError::new(502, error.0).request(&request_id));
     }
+    let answer = match aggregator.finish() {
+        Ok(answer) => answer,
+        Err(error) => {
+            record_failure(
+                &state,
+                &request_id,
+                &source_id,
+                &upstream_model,
+                false,
+                key_id.as_deref(),
+                502,
+                error.0,
+                &started,
+            );
+            return Err(ApiError::new(502, error.0).request(&request_id));
+        }
+    };
+    let Aggregated {
+        text,
+        tool_calls,
+        finish_reason,
+        usage,
+        ..
+    } = answer;
     let mut blocks = Vec::new();
     if !text.is_empty() {
         blocks.push(json!({"type": "text", "text": text}));
     }
-    for call in tool_calls.into_iter().filter(|call| !call.is_null()) {
+    // The aggregator already proved each call has an id, a name and parseable
+    // arguments, so the translation cannot emit a half-built block.
+    for call in tool_calls {
         let arguments = call
             .pointer("/function/arguments")
             .and_then(Value::as_str)
             .unwrap_or("{}");
-        let input: Value = serde_json::from_str(arguments).unwrap_or(Value::Null);
+        let input: Value = serde_json::from_str(arguments).unwrap_or_else(|_| json!({}));
         blocks.push(json!({
             "type": "tool_use",
             "id": call.get("id").cloned().unwrap_or(Value::Null),
@@ -929,7 +1022,7 @@ async fn translate_streaming_as_blocking(
     if blocks.is_empty() {
         blocks.push(json!({"type": "text", "text": ""}));
     }
-    let stop_reason = stop_reason_from(finish_reason.as_deref());
+    let stop_reason = stop_reason_from(Some(finish_reason.as_str()));
     record(
         &state,
         &request_id,
@@ -971,29 +1064,14 @@ async fn translate_streaming_as_blocking(
     Ok(response)
 }
 
-/// Merge one streaming tool-call delta into an accumulating call.
-fn merge_tool_call(slot: &mut Value, delta: &Value) {
-    if slot.is_null() {
-        *slot = json!({"type": "function", "function": {"name": "", "arguments": ""}});
-    }
-    if let Some(id) = delta.get("id").and_then(Value::as_str) {
-        if !id.is_empty() {
-            slot["id"] = json!(id);
+/// Feed already-decoded frames to the aggregator, stopping at the first refusal.
+fn push_frames(aggregator: &mut StreamAggregator, frames: &[String]) -> Option<AggregateError> {
+    for frame in frames {
+        if let Err(error) = aggregator.push(frame) {
+            return Some(error);
         }
     }
-    if let Some(function) = delta.get("function") {
-        if let Some(name) = function.get("name").and_then(Value::as_str) {
-            if !name.is_empty() {
-                slot["function"]["name"] = json!(name);
-            }
-        }
-        if let Some(args) = function.get("arguments").and_then(Value::as_str) {
-            if !args.is_empty() {
-                let existing = slot["function"]["arguments"].as_str().unwrap_or("");
-                slot["function"]["arguments"] = json!(format!("{existing}{args}"));
-            }
-        }
-    }
+    None
 }
 
 async fn translate_stream(

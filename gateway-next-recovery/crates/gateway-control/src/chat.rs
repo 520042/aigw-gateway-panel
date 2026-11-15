@@ -1,3 +1,6 @@
+use crate::aggregate::{
+    AggregateError, StreamAggregator, INVALID_SSE, STREAM_TRUNCATED,
+};
 use crate::{sources, subscriptions, ApiError, GatewayContext};
 use axum::extract::FromRequest;
 use axum::{
@@ -81,6 +84,14 @@ struct Journal {
 }
 impl Journal {
     fn finish(&mut self, status: &str, http_status: u16, error: Option<&str>) {
+        // Exactly once per request: a second call would emit a second structured
+        // line and a second metrics increment for the same request id, so the
+        // first verdict stands. Streaming paths can reach a terminal state from
+        // several places (send error, upstream end, drop), and only one of them
+        // describes what really happened.
+        if self.finished {
+            return;
+        }
         self.record.status = status.into();
         self.record.status_code = http_status;
         self.record.error_code = error.map(String::from);
@@ -374,15 +385,19 @@ async fn execute_attributed(
                     fail_stream(&tx, &mut journal, &error.code).await;
                     return;
                 }
-                saw_completion |=
-                    value
-                        .get("choices")
-                        .and_then(Value::as_array)
-                        .is_some_and(|choices| {
-                            choices.iter().any(|choice| {
-                                choice.get("finish_reason").is_some_and(Value::is_string)
-                            })
-                        });
+                saw_completion |= value
+                    .get("choices")
+                    .and_then(Value::as_array)
+                    .is_some_and(|choices| {
+                        choices.iter().any(|choice| {
+                            // An empty string means "not finished yet"; only a
+                            // non-empty reason ends the answer.
+                            choice
+                                .get("finish_reason")
+                                .and_then(Value::as_str)
+                                .is_some_and(|reason| !reason.is_empty())
+                        })
+                    });
                 let usage = usage_from_openai(&value);
                 if usage.input_tokens.is_some() || usage.output_tokens.is_some() {
                     journal.record.usage = usage;
@@ -431,10 +446,9 @@ async fn fail_stream(
 ///
 /// Used only for sources that declare `streaming_only`: the client asked for a
 /// single response (or cannot consume SSE) and the upstream refuses
-/// non-streaming requests. Text deltas are concatenated, tool calls are merged
-/// by index, the last finish_reason wins, and usage is taken from whichever
-/// frame reported it. Anything malformed fails closed instead of returning a
-/// partial answer as success.
+/// non-streaming requests. The accumulation and completion rules are shared
+/// with the Anthropic entry point — see [`crate::aggregate`], which fails closed
+/// on a truncated stream instead of returning a partial answer as success.
 async fn aggregate_stream(
     state: GatewayContext,
     mut journal: Journal,
@@ -443,15 +457,10 @@ async fn aggregate_stream(
 ) -> Result<Response, ApiError> {
     let mut stream = upstream.bytes_stream();
     let mut decoder = SseDecoder::new();
-    let mut text = String::new();
-    let mut tool_calls: Vec<Value> = Vec::new();
-    let mut finish_reason: Option<String> = None;
-    let mut usage = Usage::default();
-    let mut model = String::new();
-    let mut id = String::new();
-    let mut created = 0u64;
-    let mut saw_frame = false;
-    loop {
+    let mut aggregator = StreamAggregator::new();
+    // Returns the error that ended the read, or None when the body ended and the
+    // aggregator gets to judge completeness.
+    let read_error: Option<AggregateError> = loop {
         let next = tokio::time::timeout(Duration::from_secs(60), stream.next()).await;
         let frames = match next {
             Ok(Some(Ok(chunk))) => {
@@ -461,110 +470,78 @@ async fn aggregate_stream(
                     .get_or_insert(journal.start.elapsed().as_millis() as u64);
                 match decoder.push(&chunk) {
                     Ok(frames) => frames,
-                    Err(_) => {
-                        journal.finish("error", 502, Some("INVALID_SSE"));
-                        return Err(ApiError::new(502, "INVALID_SSE").request(&request_id));
-                    }
+                    Err(_) => break Some(INVALID_SSE),
                 }
             }
-            Ok(None) => break,
+            // A body that ends cleanly is still not a finished answer: flush any
+            // buffered frame and let the aggregator decide.
+            Ok(None) => {
+                match decoder.finish() {
+                    Ok(frames) => {
+                        if let Some(error) = push_frames(&mut aggregator, &frames) {
+                            break Some(error);
+                        }
+                    }
+                    // The body stopped mid-frame; that is a truncation however
+                    // the earlier frames looked.
+                    Err(_) => break Some(STREAM_TRUNCATED),
+                }
+                break None;
+            }
             _ => {
                 journal.finish("error", 502, Some("UPSTREAM_READ_FAILED"));
                 return Err(ApiError::new(502, "UPSTREAM_READ_FAILED").request(&request_id));
             }
         };
-        for frame in frames {
-            if frame == "[DONE]" {
-                continue;
-            }
-            let Ok(value) = serde_json::from_str::<Value>(&frame) else {
-                journal.finish("error", 502, Some("INVALID_SSE"));
-                return Err(ApiError::new(502, "INVALID_SSE").request(&request_id));
-            };
-            if let Err(error) = inspect_chat_json(&value) {
-                journal.finish("error", error.status, Some(&error.code));
-                return Err(ApiError::from(error).request(&request_id));
-            }
-            saw_frame = true;
-            if let Some(v) = value.get("model").and_then(Value::as_str) {
-                if model.is_empty() {
-                    model = v.to_owned();
-                }
-            }
-            if let Some(v) = value.get("id").and_then(Value::as_str) {
-                if id.is_empty() {
-                    id = v.to_owned();
-                }
-            }
-            if let Some(v) = value.get("created").and_then(Value::as_u64) {
-                created = v;
-            }
-            let frame_usage = usage_from_openai(&value);
-            if frame_usage.input_tokens.is_some() || frame_usage.output_tokens.is_some() {
-                usage = frame_usage;
-            }
-            let Some(choices) = value.get("choices").and_then(Value::as_array) else {
-                continue;
-            };
-            for choice in choices {
-                if let Some(delta) = choice.get("delta") {
-                    if let Some(part) = delta.get("content").and_then(Value::as_str) {
-                        text.push_str(part);
-                    }
-                    if let Some(calls) = delta.get("tool_calls").and_then(Value::as_array) {
-                        for call in calls {
-                            let index = call
-                                .get("index")
-                                .and_then(Value::as_u64)
-                                .unwrap_or(tool_calls.len() as u64)
-                                as usize;
-                            if tool_calls.len() <= index {
-                                tool_calls.resize(index + 1, Value::Null);
-                            }
-                            merge_tool_call(&mut tool_calls[index], call);
-                        }
-                    }
-                }
-                if let Some(reason) = choice
-                    .get("finish_reason")
-                    .and_then(Value::as_str)
-                    .filter(|r| !r.is_empty())
-                {
-                    finish_reason = Some(reason.to_owned());
-                }
-            }
+        if let Some(error) = push_frames(&mut aggregator, &frames) {
+            break Some(error);
         }
+    };
+    if let Some(error) = read_error {
+        journal.finish("error", 502, Some(error.0));
+        return Err(ApiError::new(502, error.0).request(&request_id));
     }
-    if !saw_frame {
-        journal.finish("error", 502, Some("STREAM_TRUNCATED"));
-        return Err(ApiError::new(502, "STREAM_TRUNCATED").request(&request_id));
-    }
-    let calls: Vec<Value> = tool_calls
-        .into_iter()
-        .filter(|call| !call.is_null())
-        .collect();
-    let message = if calls.is_empty() {
-        json!({"role": "assistant", "content": text})
+    let answer = match aggregator.finish() {
+        Ok(answer) => answer,
+        Err(error) => {
+            journal.finish("error", 502, Some(error.0));
+            return Err(ApiError::new(502, error.0).request(&request_id));
+        }
+    };
+    let message = if answer.tool_calls.is_empty() {
+        json!({"role": "assistant", "content": answer.text})
     } else {
-        json!({"role": "assistant", "content": if text.is_empty() { Value::Null } else { Value::String(text) }, "tool_calls": calls})
+        json!({
+            "role": "assistant",
+            "content": if answer.text.is_empty() { Value::Null } else { Value::String(answer.text) },
+            "tool_calls": answer.tool_calls,
+        })
     };
     let payload = json!({
-        "id": if id.is_empty() { format!("chatcmpl-{}", &request_id[4..]) } else { id },
+        "id": if answer.id.is_empty() {
+            format!("chatcmpl-{}", request_id.trim_start_matches("req_"))
+        } else {
+            answer.id
+        },
         "object": "chat.completion",
-        "created": created,
-        "model": if model.is_empty() { journal.record.model.clone() } else { model },
+        "created": answer.created,
+        "model": if answer.model.is_empty() { journal.record.model.clone() } else { answer.model },
         "choices": [{
             "index": 0,
             "message": message,
-            "finish_reason": finish_reason.unwrap_or_else(|| "stop".into()),
+            "finish_reason": answer.finish_reason,
         }],
-        "usage": if usage.input_tokens.is_some() || usage.output_tokens.is_some() {
-            json!({"prompt_tokens": usage.input_tokens, "completion_tokens": usage.output_tokens, "total_tokens": usage.total_tokens})
+        "usage": if answer.usage.input_tokens.is_some() || answer.usage.output_tokens.is_some() {
+            json!({
+                "prompt_tokens": answer.usage.input_tokens,
+                "completion_tokens": answer.usage.output_tokens,
+                "total_tokens": answer.usage.total_tokens,
+            })
         } else {
             Value::Null
         },
     });
-    journal.record.usage = usage;
+    journal.record.usage = answer.usage;
     journal.finish("success", 200, None);
     let mut response = Body::from(
         serde_json::to_vec(&payload)
@@ -581,32 +558,16 @@ async fn aggregate_stream(
     Ok(response)
 }
 
-/// Merge one streaming tool-call delta into an accumulating call.
-fn merge_tool_call(slot: &mut Value, delta: &Value) {
-    if slot.is_null() {
-        *slot = json!({"type": "function", "function": {"name": "", "arguments": ""}});
-    }
-    if let Some(id) = delta.get("id").and_then(Value::as_str) {
-        if !id.is_empty() {
-            slot["id"] = json!(id);
+/// Feed already-decoded frames to the aggregator, stopping at the first refusal.
+fn push_frames(
+    aggregator: &mut StreamAggregator,
+    frames: &[String],
+) -> Option<AggregateError> {
+    for frame in frames {
+        if let Err(error) = aggregator.push(frame) {
+            return Some(error);
         }
     }
-    if let Some(kind) = delta.get("type").and_then(Value::as_str) {
-        if !kind.is_empty() {
-            slot["type"] = json!(kind);
-        }
-    }
-    if let Some(function) = delta.get("function") {
-        if let Some(name) = function.get("name").and_then(Value::as_str) {
-            if !name.is_empty() {
-                slot["function"]["name"] = json!(name);
-            }
-        }
-        if let Some(args) = function.get("arguments").and_then(Value::as_str) {
-            if !args.is_empty() {
-                let existing = slot["function"]["arguments"].as_str().unwrap_or("");
-                slot["function"]["arguments"] = json!(format!("{existing}{args}"));
-            }
-        }
-    }
+    None
 }
+

@@ -11,9 +11,9 @@ use axum::{
     Json,
 };
 use gateway_domain::{
-    new_id, now_ms, RefreshOutcome, StoredSubscriptionCredential, SubscriptionAccount,
-    SubscriptionCredentialInput, SubscriptionInput, PLATFORM_CLAUDE_CODE, PLATFORM_OAUTH2,
-    PLATFORM_STATIC,
+    new_id, now_ms, platform_is_refreshable, RefreshOutcome, StoredSubscriptionCredential,
+    SubscriptionAccount, SubscriptionCredentialInput, SubscriptionInput, PLATFORM_CLAUDE_CODE,
+    PLATFORM_OAUTH2, PLATFORM_STATIC,
 };
 use serde_json::Value;
 use std::{collections::HashMap, sync::Arc, time::Duration};
@@ -118,6 +118,8 @@ pub async fn create(
                 client_secret: client_secret.clone(),
                 scope: scope.clone(),
                 allow_private: input.allow_private,
+                // A generic connector follows RFC 6749 form encoding.
+                token_json: false,
             }
         }
         SubscriptionCredentialInput::StaticToken { token, expires_at } => {
@@ -134,6 +136,7 @@ pub async fn create(
                 client_secret: None,
                 scope: None,
                 allow_private: false,
+                token_json: false,
             }
         }
     };
@@ -293,7 +296,7 @@ async fn subscription_token(state: &GatewayContext, account_id: &str) -> Result<
     let needs_refresh = account.expires_at.is_some_and(|expires_at| {
         expires_at.saturating_sub(now_ms()) <= PROACTIVE_REFRESH_WINDOW_MS
     });
-    if needs_refresh && account.platform == PLATFORM_OAUTH2 {
+    if needs_refresh && platform_is_refreshable(&account.platform) {
         refresh_account(state, account_id).await?;
     }
     let (account, encrypted) = state
@@ -419,14 +422,25 @@ async fn _refresh_locked(
     }
     let response = match state
         .relay
-        .token_request(&endpoint, allow_private, &form)
+        .token_request_with(
+            &endpoint,
+            allow_private,
+            &form,
+            if credential.token_json {
+                gateway_relay::TokenEncoding::Json
+            } else {
+                gateway_relay::TokenEncoding::Form
+            },
+        )
         .await
     {
         Ok(response) => response,
         Err(error) => {
-            let message = match error.code.as_str() {
-                "upstream_authentication_failed" => {
-                    // The endpoint refused the grant: the user must re-authorize.
+            // `Denied`/`Expired` mean the grant itself is gone: retrying cannot
+            // help, so the account is marked invalid and the user must
+            // re-authorize. Everything else is a transient endpoint problem.
+            let message = match error {
+                gateway_relay::OAuthFailure::Denied | gateway_relay::OAuthFailure::Expired => {
                     state
                         .store
                         .set_subscription_status(id, "invalid", Some("refresh_rejected"))
@@ -470,6 +484,9 @@ async fn _refresh_locked(
         client_secret: credential.client_secret,
         scope: credential.scope,
         allow_private: credential.allow_private,
+        // Preserved, not recomputed: a refresh must speak to the endpoint in
+        // exactly the encoding that produced the current token.
+        token_json: credential.token_json,
     };
     let serialized = serde_json::to_string(&renewed)
         .map_err(|_| ApiError::new(500, "SUBSCRIPTION_CREDENTIAL_INVALID"))?;
@@ -539,7 +556,7 @@ pub async fn refresh_from_401(state: &GatewayContext, source_id: &str) -> Result
     else {
         return Ok(false);
     };
-    if account.platform != PLATFORM_OAUTH2 {
+    if !platform_is_refreshable(&account.platform) {
         return Ok(false);
     }
     match refresh_account(state, &account_id).await {

@@ -69,6 +69,34 @@ slow_down / access_denied / expired_token），不把提供方文本回传。
 同时修了界面上一个真实缺陷：授权说明里的长 URL 把授权码输入框挤到 32px 宽。
 改为 `notice-stack`（纵向排列）+ `break-any`（可断行），浏览器实测输入框 938px、页面无横向溢出。
 
+## 第三轮复核（2026-11-15 晚）后的修复
+
+一份独立复核在 HEAD `8b00581` 上指出 11 类问题，逐条核对后**全部属实**，已修复并各自补了回归证据：
+
+| # | 缺陷 | 修复 | 证据 |
+|---|---|---|---|
+| 1 | **streaming-only 聚合把截断流当成功**（P1）：只收到帧、随后 EOF 就返回 200 | 新增 `crates/gateway-control/src/aggregate.rs`，两个入口共用。**只有非空 `finish_reason` 或 `[DONE]` 才算完成**；否则 `STREAM_TRUNCATED` | `aggregate-integration.mjs`：真实二进制 + 模拟上游，截断/空 reason 均 502；`[DONE]`/finish_reason 均 200 |
+| 2 | **聚合无累计上限**（P1）：多小帧可累积超出限制 | 聚合总字节上限 8 MiB、单次工具参数累计上限、`AGGREGATE_TOO_LARGE` | 同上（140×64KiB 帧被拒）+ 单测 |
+| 3 | **`claude_code` 不进入自动刷新/401 重试**（P1）：刷新条件仍写死 `== oauth2` | 抽出 `platform_is_refreshable()` 作为唯一判据，proactive 刷新、401 重试、手动刷新、UI 按钮全部走它 | 单测：preset 账号创建后可刷新且 token 轮换；前端 `REFRESHABLE_PLATFORMS` |
+| 4 | **Claude 换码/刷新用 form，与参考实现不符**（P1） | 新增 `TokenEncoding`，preset 用 JSON body；编码随凭据保存，刷新沿用 | 单测：模拟提供方**只接受 JSON**，换码与刷新均通过 |
+| 5 | **preset 测试没走 `/preset/complete` 成功路径**（P2） | 抽出 `preset_complete_inner`（仅端点可注入），成功路径真实跑通 | 单测：`code#state` 粘回 → 建号 → `platform=claude_code` → 刷新 → 重放被拒 |
+| 6 | **通用 callback 未排除 manual preset**（P2）：一个授权有两条消费路径 | callback 显式拒绝 `manual_code` | 单测：callback 400，且该授权随即不可用 |
+| 7 | **`claude_code` 契约未同步**（P2） | `types.ts` 加 `SubscriptionPlatform`；OpenAPI `SubscriptionAccount.platform` 加 `claude_code`，写入端点仍只收通用平台 | `tsc` 通过；`contracts.mjs` 30 路径/37 操作 |
+| 8 | **聚合后工具调用未做最终校验**（P2） | 校验 id 非空、name 非空、arguments 可解析为对象、无 index 空洞、超限拒绝 | 聚合单测 5 项 |
+| 9 | **探测自行解析 SSE**（P2）：结果依赖分块边界 | 复用 `SseDecoder` + `inspect_chat_json`，新增 `inspect_probe_frame` | 单测：**所有 168 个切分点**得到同一结论；纯 role/空文本不算可用 |
+| 10 | **`streaming_only` 不在执行指纹里**（P2） | 纳入 `execution_identity` | 单测：仅翻转该字段即改变指纹 |
+| 11 | **日志非 exactly-once**（P2） | `Journal::finish` 与验证 `finish` 均加首判生效；Anthropic 入口补齐解析/路由/凭据/校验失败记录（`emit_entry_rejection`） | 编译期 + 请求列表实测 |
+
+另修备份两处：
+
+- **checkpoint 失败未 fail closed**：改为检查 `$LASTEXITCODE`，失败即抛错，且不删 sidecar。
+- **恢复发布非原子**：数据库先复制到 `*.restoring` 再改名，密钥最后发布；失败清理全部临时文件与已发布文件。
+- **旧备份被拒**：原本严格 `user_version == 10`，会破坏「升级前备份、升级后恢复」。
+  改为**只拒更高版本**，更低版本明确提示「将在首次启动时向前迁移」。实测：版本 12 被拒、版本 7 接受并提示；
+  迁移失败时事务整体回滚（版本仍 7、`integrity_check: ok`、12 张表仍在），不会留下坏库。
+- **发布包默认路径越界**：`backup.ps1` 原本固定 `$PSScriptRoot\..\.local`，在包里会指向包外。
+  改为按布局解析：检测同目录 `data/` 判定为发布包，否则按源码树。
+
 ## 环境限制（本轮无法完成项的确切原因）
 
 - **Docker 未安装**（`docker: command not found`），**WSL 子系统为 Disabled**

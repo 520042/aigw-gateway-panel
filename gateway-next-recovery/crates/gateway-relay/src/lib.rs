@@ -343,16 +343,42 @@ impl OpenAiRelay {
         allow_private: bool,
         form: &[(&str, &str)],
     ) -> Result<serde_json::Value, OAuthFailure> {
+        self.token_request_with(url, allow_private, form, TokenEncoding::Form)
+            .await
+    }
+
+    /// Token endpoint exchange with an explicit request encoding.
+    ///
+    /// RFC 6749 token endpoints take `application/x-www-form-urlencoded`, which
+    /// is the default for a generic connector. Some vendor endpoints — the
+    /// Claude Code preset among them — only accept a JSON body, so a platform
+    /// connector can ask for that without every generic connector changing.
+    /// Both encodings share the same classification, size limits and timeouts.
+    pub async fn token_request_with(
+        &self,
+        url: &str,
+        allow_private: bool,
+        form: &[(&str, &str)],
+        encoding: TokenEncoding,
+    ) -> Result<serde_json::Value, OAuthFailure> {
         security::base_url(url, allow_private).map_err(|_| OAuthFailure::Transport)?;
         let client = if allow_private {
             &self.private_client
         } else {
             &self.public_client
         };
-        let request = client
-            .post(url)
+        let request = match encoding {
+            TokenEncoding::Form => client.post(url).form(form),
+            TokenEncoding::Json => {
+                let body: serde_json::Map<String, serde_json::Value> = form
+                    .iter()
+                    .map(|(key, value)| ((*key).to_owned(), serde_json::Value::from(*value)))
+                    .collect();
+                client.post(url).json(&body)
+            }
+        };
+        let request = request
             .header(header::ACCEPT, "application/json")
-            .form(form)
             .timeout(MODELS_TIMEOUT);
         let response = request.send().await.map_err(|_| OAuthFailure::Transport)?;
         let status = response.status();
@@ -388,6 +414,16 @@ impl OpenAiRelay {
             .map_err(|_| OAuthFailure::Transport)?;
         serde_json::from_slice(&bytes).map_err(|_| OAuthFailure::Other)
     }
+}
+
+/// How a token endpoint expects its request body (see
+/// [`OpenAiRelay::token_request_with`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TokenEncoding {
+    /// `application/x-www-form-urlencoded` — RFC 6749 standard.
+    Form,
+    /// `application/json` — required by some vendor endpoints.
+    Json,
 }
 
 /// Why a token-endpoint exchange did not produce a token. Codes are fixed so a

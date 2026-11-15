@@ -42,6 +42,14 @@ impl ClaudeCodeConnector {
     pub const SCOPE: &'static str = "org:create_api_key user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload";
     /// Upstream API base for inference once a token is obtained.
     pub const API_BASE: &'static str = "https://api.anthropic.com/v1";
+
+    /// How this platform's token endpoint wants its request body.
+    ///
+    /// The reference implementation posts `application/json` for both the code
+    /// exchange and the refresh, not the RFC 6749 form encoding a generic
+    /// connector uses. Sending the wrong encoding is the kind of difference that
+    /// only shows up against the real platform, so each preset states it.
+    pub const TOKEN_JSON: bool = true;
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -121,6 +129,13 @@ pub struct StoredSubscriptionCredential {
     /// governs so a refresh cannot be redirected past the original policy.
     #[serde(default)]
     pub allow_private: bool,
+    /// Whether this platform's token endpoint wants a JSON body rather than the
+    /// RFC 6749 form encoding. Stored per account (not per platform kind) so the
+    /// refresh path reproduces exactly what the code exchange used, and so an
+    /// account created before this field existed keeps working by defaulting to
+    /// form encoding.
+    #[serde(default)]
+    pub token_json: bool,
 }
 
 /// Result of a refresh attempt, used for both singleflight participants.
@@ -133,13 +148,22 @@ pub enum RefreshOutcome {
     NotRefreshable,
 }
 
+/// Whether an account of this platform renews itself.
+///
+/// This is the single source of truth for "may I refresh this?": the proactive
+/// refresh before a call, the retry after an upstream 401, the manual refresh
+/// endpoint and the console's refresh button all consult it. Keeping it in one
+/// place is what stops a platform from being refresh-capable in the vault layer
+/// but frozen everywhere the decision is actually made.
+pub fn platform_is_refreshable(platform: &str) -> bool {
+    matches!(platform, PLATFORM_OAUTH2 | PLATFORM_CLAUDE_CODE)
+}
+
 impl StoredSubscriptionCredential {
     pub fn refreshable(&self) -> bool {
         // Preset platform connectors renew exactly like the generic one; the
-        // only difference is where their endpoints came from.
-        matches!(
-            self.platform.as_str(),
-            PLATFORM_OAUTH2 | PLATFORM_CLAUDE_CODE
-        ) && self.refresh_token.is_some()
+        // only difference is where their endpoints came from. A refresh token
+        // is still required — nothing can be renewed without one.
+        platform_is_refreshable(&self.platform) && self.refresh_token.is_some()
     }
 }

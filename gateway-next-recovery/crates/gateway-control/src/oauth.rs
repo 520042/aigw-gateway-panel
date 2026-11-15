@@ -22,6 +22,7 @@ use axum::{
 };
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use gateway_domain::{new_id, now_ms, StoredSubscriptionCredential, PLATFORM_OAUTH2};
+use gateway_relay::TokenEncoding;
 use rand::RngCore;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -59,6 +60,8 @@ pub struct PendingAuthorization {
     pub manual_code: bool,
     /// Platform connector that started the flow, when it is a preset one.
     pub platform: Option<String>,
+    /// Request encoding this platform's token endpoint accepts.
+    pub token_encoding: TokenEncoding,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -203,18 +206,21 @@ pub async fn preset_start(
     State(state): State<GatewayContext>,
     Json(input): Json<PresetStartInput>,
 ) -> Result<Json<Value>, ApiError> {
-    let (authorize_url, token_url, redirect_uri, client_id, scope) = match input.platform.as_str() {
-        gateway_domain::PLATFORM_CLAUDE_CODE => (
-            gateway_domain::ClaudeCodeConnector::AUTHORIZE_URL,
-            gateway_domain::ClaudeCodeConnector::TOKEN_URL,
-            gateway_domain::ClaudeCodeConnector::REDIRECT_URI,
-            gateway_domain::ClaudeCodeConnector::CLIENT_ID,
-            gateway_domain::ClaudeCodeConnector::SCOPE,
-        ),
-        // A preset endpoint exists only for platforms this build ships; naming
-        // anything else is a client error, not a silent fallback to generic.
-        _ => return Err(ApiError::new(400, "PLATFORM_UNSUPPORTED")),
-    };
+    let (authorize_url, token_url, redirect_uri, client_id, scope, token_encoding) =
+        match input.platform.as_str() {
+            gateway_domain::PLATFORM_CLAUDE_CODE => (
+                gateway_domain::ClaudeCodeConnector::AUTHORIZE_URL,
+                gateway_domain::ClaudeCodeConnector::TOKEN_URL,
+                gateway_domain::ClaudeCodeConnector::REDIRECT_URI,
+                gateway_domain::ClaudeCodeConnector::CLIENT_ID,
+                gateway_domain::ClaudeCodeConnector::SCOPE,
+                // This platform's token endpoint rejects form encoding.
+                TokenEncoding::Json,
+            ),
+            // A preset endpoint exists only for platforms this build ships; naming
+            // anything else is a client error, not a silent fallback to generic.
+            _ => return Err(ApiError::new(400, "PLATFORM_UNSUPPORTED")),
+        };
     if input.name.trim().is_empty() || input.name.len() > 120 {
         return Err(ApiError::new(400, "INVALID_OAUTH_REQUEST"));
     }
@@ -240,6 +246,7 @@ pub async fn preset_start(
             // pasted back rather than landing on this gateway.
             manual_code: true,
             platform: Some(input.platform.clone()),
+            token_encoding,
         })
         .await?;
     let mut url =
@@ -284,17 +291,39 @@ pub async fn preset_complete(
     State(state): State<GatewayContext>,
     Json(input): Json<PresetCodeInput>,
 ) -> Result<Json<Value>, ApiError> {
+    let platform = preset_complete_inner(&state, &input, None).await?;
+    Ok(Json(json!({"status": "authorized", "platform": platform})))
+}
+
+/// Finish a preset authorization, optionally overriding the token endpoint.
+///
+/// The override exists so a test can point the *real* code path — claim, state
+/// check, JSON exchange, account creation — at a simulated provider. Production
+/// always uses the connector's fixed endpoint.
+async fn preset_complete_inner(
+    state: &GatewayContext,
+    input: &PresetCodeInput,
+    token_endpoint_override: Option<&str>,
+) -> Result<String, ApiError> {
     if input.authorization_id.len() > 200 || input.code.trim().is_empty() || input.code.len() > 8192
     {
         return Err(ApiError::new(400, "INVALID_OAUTH_REQUEST"));
     }
     // Claim before the exchange: two concurrent submits must not both mint an
     // account from one attempt.
-    let Some(pending) = state.auth_flows.claim(&input.authorization_id).await else {
+    let Some(mut pending) = state.auth_flows.claim(&input.authorization_id).await else {
         return Err(ApiError::new(410, "OAUTH_AUTHORIZATION_EXPIRED"));
     };
     if pending.kind != PendingKind::Pkce || !pending.manual_code {
         return Err(ApiError::new(400, "OAUTH_AUTHORIZATION_MISMATCH"));
+    }
+    // The endpoint that actually produced the token is the one recorded on the
+    // account, so a later refresh speaks to the same place. A test endpoint is
+    // loopback, so the stored credential also carries the private-network
+    // opt-in its refresh needs.
+    if let Some(endpoint) = token_endpoint_override {
+        pending.token_endpoint = endpoint.to_owned();
+        pending.allow_private = true;
     }
     let Some(verifier) = pending.code_verifier.clone() else {
         return Err(ApiError::new(400, "OAUTH_AUTHORIZATION_MISMATCH"));
@@ -320,9 +349,19 @@ pub async fn preset_complete(
     if let Some(state_value) = pasted_state {
         form.push(("state", state_value));
     }
+    let token_endpoint = pending.token_endpoint.clone();
+    // A preset connector's endpoint is fixed and public, so private-network
+    // access stays off in production. It is only enabled for the injected
+    // test endpoint, which is a loopback address.
+    let allow_private = token_endpoint_override.is_some();
     let response = match state
         .relay
-        .token_request_classified(&pending.token_endpoint, false, &form)
+        .token_request_with(
+            &token_endpoint,
+            allow_private,
+            &form,
+            pending.token_encoding,
+        )
         .await
     {
         Ok(response) => response,
@@ -331,8 +370,11 @@ pub async fn preset_complete(
         }
         Err(_) => return Err(ApiError::new(502, "OAUTH_TOKEN_ENDPOINT_FAILED")),
     };
-    finish_authorization(&state, &pending, response).await?;
-    Ok(Json(json!({"status": "authorized"})))
+    finish_authorization(state, &pending, response).await?;
+    Ok(pending
+        .platform
+        .clone()
+        .unwrap_or_else(|| PLATFORM_OAUTH2.to_owned()))
 }
 
 /// Begin a PKCE authorization: return the URL the operator must open.
@@ -359,6 +401,7 @@ pub async fn pkce_start(
             kind: PendingKind::Pkce,
             manual_code: false,
             platform: None,
+            token_encoding: TokenEncoding::Form,
         })
         .await?;
     let mut url = url::Url::parse(&input.authorize_endpoint)
@@ -466,6 +509,16 @@ pub async fn oauth_callback(
         )
             .into_response();
     }
+    // A preset flow delivers its code through the provider's own page and the
+    // protected `/preset/complete` endpoint. Accepting it here as well would give
+    // one attempt two ways to be consumed, so it is refused explicitly.
+    if pending.manual_code {
+        return (
+            StatusCode::BAD_REQUEST,
+            callback_page(false, "该授权需在控制台粘贴授权码完成"),
+        )
+            .into_response();
+    }
     let Some(verifier) = pending.code_verifier.clone() else {
         return (
             StatusCode::BAD_REQUEST,
@@ -541,6 +594,7 @@ async fn finish_authorization(
         client_secret: pending.client_secret.clone(),
         scope: pending.scope.clone(),
         allow_private: pending.allow_private,
+        token_json: pending.token_encoding == TokenEncoding::Json,
     };
     let serialized = serde_json::to_string(&credential)
         .map_err(|_| ApiError::new(500, "OAUTH_CREDENTIAL_INVALID"))?;
@@ -649,6 +703,7 @@ pub async fn device_start(
             kind: PendingKind::Device,
             manual_code: false,
             platform: None,
+            token_encoding: TokenEncoding::Form,
         })
         .await?;
     Ok(Json(json!({
@@ -752,6 +807,8 @@ pub async fn device_poll(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axum::Router;
+    use std::sync::Arc;
 
     #[test]
     fn pkce_challenge_matches_rfc7636_example() {
@@ -793,5 +850,269 @@ mod tests {
         let mut empty_name = base;
         empty_name.name = "  ".into();
         assert!(empty_name.validate().is_err());
+    }
+
+    /// A simulated platform provider: JSON-only body, rotating refresh tokens.
+    ///
+    /// Every issued token is derived from a value generated at run time, so no
+    /// usable credential ever appears in the source tree.
+    struct MockPlatform {
+        base: String,
+        /// `(content_type, body)` of each request, to prove the encoding used.
+        bodies: std::sync::Arc<std::sync::Mutex<Vec<(String, String)>>>,
+        refreshes: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        seed: String,
+    }
+
+    type TokenState = (
+        std::sync::Arc<std::sync::Mutex<Vec<(String, String)>>>,
+        std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        String,
+    );
+
+    impl MockPlatform {
+        async fn start() -> Self {
+            use axum::routing::post;
+            let seed = random_token(8);
+            let state: TokenState = (Arc::default(), Arc::default(), seed.clone());
+            let app = Router::new()
+                .route("/token", post(token_handler))
+                .with_state(state.clone());
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = listener.local_addr().unwrap().port();
+            tokio::spawn(async move {
+                let _ = axum::serve(listener, app).await;
+            });
+            Self {
+                base: format!("http://127.0.0.1:{port}"),
+                bodies: state.0,
+                refreshes: state.1,
+                seed,
+            }
+        }
+    }
+
+    async fn token_handler(
+        State((bodies, refreshes, seed)): State<TokenState>,
+        headers: axum::http::HeaderMap,
+        body: String,
+    ) -> (StatusCode, Json<Value>) {
+        let content_type = headers
+            .get(axum::http::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or("")
+            .to_owned();
+        bodies
+            .lock()
+            .unwrap()
+            .push((content_type.clone(), body.clone()));
+        // The real platform refuses a form-encoded body; so does this one.
+        if !content_type.starts_with("application/json") {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"error": "invalid_request"})),
+            );
+        }
+        let Ok(value) = serde_json::from_str::<Value>(&body) else {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"error": "invalid_request"})),
+            );
+        };
+        match value.get("grant_type").and_then(Value::as_str) {
+            Some("authorization_code") => {
+                // Without a verifier the exchange proves nothing about PKCE.
+                if value
+                    .get("code_verifier")
+                    .and_then(Value::as_str)
+                    .is_none_or(str::is_empty)
+                {
+                    return (
+                        StatusCode::BAD_REQUEST,
+                        Json(json!({"error": "invalid_grant"})),
+                    );
+                }
+                (
+                    StatusCode::OK,
+                    Json(json!({
+                        "access_token": format!("{seed}-a1"),
+                        "refresh_token": format!("{seed}-r1"),
+                        "token_type": "bearer",
+                        "expires_in": 3600,
+                    })),
+                )
+            }
+            Some("refresh_token") => {
+                let presented = value
+                    .get("refresh_token")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                if !presented.starts_with(&seed) {
+                    return (
+                        StatusCode::BAD_REQUEST,
+                        Json(json!({"error": "invalid_grant"})),
+                    );
+                }
+                let n = refreshes.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 2;
+                (
+                    StatusCode::OK,
+                    Json(json!({
+                        "access_token": format!("{seed}-a{n}"),
+                        "refresh_token": format!("{seed}-r{n}"),
+                        "token_type": "bearer",
+                        "expires_in": 3600,
+                    })),
+                )
+            }
+            _ => (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"error": "unsupported_grant_type"})),
+            ),
+        }
+    }
+
+    async fn test_context(dir: &std::path::Path) -> GatewayContext {
+        GatewayContext {
+            store: Arc::new(gateway_storage::Store::open(&dir.join("db.sqlite")).unwrap()),
+            vault: Arc::new(gateway_credentials::Vault::open(&dir.join("key")).unwrap()),
+            relay: gateway_relay::OpenAiRelay::new().unwrap(),
+            plugins: Arc::new(gateway_plugin_registry::PluginCatalog::with_builtins()),
+            admin_token: None,
+            allowed_hosts: Arc::new(vec!["localhost".into()]),
+            metrics: Arc::default(),
+            subscription_refresh: Arc::default(),
+            auth_flows: Arc::default(),
+        }
+    }
+
+    #[tokio::test]
+    async fn preset_complete_creates_a_platform_account_from_the_pasted_code() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_context(dir.path()).await;
+        let provider = MockPlatform::start().await;
+
+        // Start the real preset flow: it registers the attempt with the
+        // platform connector's own endpoints and JSON token encoding.
+        let started = preset_start(
+            State(state.clone()),
+            Json(PresetStartInput {
+                platform: gateway_domain::PLATFORM_CLAUDE_CODE.into(),
+                name: "Claude 订阅".into(),
+            }),
+        )
+        .await
+        .unwrap();
+        let authorization_id = started.0["authorization_id"].as_str().unwrap().to_owned();
+
+        // Complete it through the real code path; only the endpoint is redirected
+        // at the simulated provider.
+        let platform = preset_complete_inner(
+            &state,
+            &PresetCodeInput {
+                authorization_id: authorization_id.clone(),
+                code: format!("code_ok#{authorization_id}"),
+            },
+            Some(&format!("{}/token", provider.base)),
+        )
+        .await
+        .unwrap();
+        assert_eq!(platform, gateway_domain::PLATFORM_CLAUDE_CODE);
+
+        // The exchange spoke JSON, which is what the real platform requires.
+        let bodies = provider.bodies.lock().unwrap().clone();
+        assert_eq!(bodies.len(), 1);
+        assert!(
+            bodies[0].0.starts_with("application/json"),
+            "content-type was {:?}",
+            bodies[0].0
+        );
+
+        // One account, attributed to the preset platform.
+        let accounts = state.store.subscription_accounts().unwrap();
+        assert_eq!(accounts.len(), 1);
+        assert_eq!(accounts[0].platform, gateway_domain::PLATFORM_CLAUDE_CODE);
+        assert_eq!(accounts[0].name, "Claude 订阅");
+
+        // It renews through the same encoding, and keeps the rotated token.
+        let outcome = crate::subscriptions::refresh_account(&state, &accounts[0].id)
+            .await
+            .unwrap();
+        assert_eq!(outcome, gateway_domain::RefreshOutcome::Renewed);
+        assert_eq!(
+            provider.refreshes.load(std::sync::atomic::Ordering::SeqCst),
+            1
+        );
+        let renewal = provider.bodies.lock().unwrap().last().cloned().unwrap();
+        assert!(renewal.0.starts_with("application/json"));
+
+        // The renewed credential really holds the rotated token.
+        let (_, encrypted) = state
+            .store
+            .subscription_credential(&accounts[0].id)
+            .unwrap()
+            .unwrap();
+        let credential: gateway_domain::StoredSubscriptionCredential =
+            serde_json::from_str(&state.vault.decrypt(&encrypted, &accounts[0].id).unwrap())
+                .unwrap();
+        assert!(
+            credential
+                .access_token
+                .ends_with("-a2"),
+            "rotated access token must be stored"
+        );
+
+        // One attempt yields one account: replaying is refused.
+        let replay = preset_complete_inner(
+            &state,
+            &PresetCodeInput {
+                authorization_id,
+                code: "code_ok#whatever".into(),
+            },
+            Some(&format!("{}/token", provider.base)),
+        )
+        .await;
+        assert!(replay.is_err());
+        assert_eq!(state.store.subscription_accounts().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn generic_callback_refuses_a_preset_attempt() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_context(dir.path()).await;
+        let started = preset_start(
+            State(state.clone()),
+            Json(PresetStartInput {
+                platform: gateway_domain::PLATFORM_CLAUDE_CODE.into(),
+                name: "x".into(),
+            }),
+        )
+        .await
+        .unwrap();
+        let authorization_id = started.0["authorization_id"].as_str().unwrap().to_owned();
+        // A preset attempt is completed only through the guarded endpoint; the
+        // browser callback must not offer a second way to consume it.
+        let response = oauth_callback(
+            State(state.clone()),
+            Query(CallbackQuery {
+                code: Some("code_x".into()),
+                state: Some(authorization_id.clone()),
+                error: None,
+                error_description: None,
+            }),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        // The attempt was consumed by the callback, so it cannot be finished later.
+        let after = preset_complete_inner(
+            &state,
+            &PresetCodeInput {
+                authorization_id,
+                code: "code_x".into(),
+            },
+            None,
+        )
+        .await;
+        assert!(after.is_err());
+        assert!(state.store.subscription_accounts().unwrap().is_empty());
     }
 }

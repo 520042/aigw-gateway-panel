@@ -1,3 +1,4 @@
+mod aggregate;
 mod anthropic;
 mod attribution;
 mod auth;

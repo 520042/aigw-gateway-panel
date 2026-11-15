@@ -13,10 +13,20 @@ import type { SubscriptionInput, SubscriptionPlatform } from '../lib/types';
 import { AuthorizationPanel } from './subscriptions/AuthorizationPanel';
 
 type Platform = SubscriptionPlatform;
+/**
+ * Platforms that renew themselves, so the refresh action applies.
+ *
+ * Mirrors `platform_is_refreshable` on the backend: a preset connector renews
+ * exactly like the generic OAuth2 one, and offering the button only for
+ * `oauth2` used to hide renewal from accounts the backend would happily renew.
+ */
+const REFRESHABLE_PLATFORMS = new Set<Platform>(['oauth2', 'claude_code']);
+/** Platforms the create form can produce; preset connectors use the flow below. */
+type CreatablePlatform = 'oauth2' | 'static_token';
 /** What the create form holds before it becomes an API input. */
 interface DraftForm {
   name: string;
-  platform: Platform;
+  platform: CreatablePlatform;
   token_endpoint: string;
   client_id: string;
   client_secret: string;
@@ -92,7 +102,7 @@ export function SubscriptionsPage() {
             <input data-testid="subscription-name" value={draft.name} onChange={event => setDraft({ ...draft, name: event.target.value })} placeholder={t('subscriptionNamePlaceholder')} required maxLength={120} disabled={create.isPending} />
           </Field>
           <Field label={t('subscriptionPlatform')}>
-            <select data-testid="subscription-platform" value={draft.platform} onChange={event => setDraft({ ...draft, platform: event.target.value as Platform })} disabled={create.isPending}>
+            <select data-testid="subscription-platform" value={draft.platform} onChange={event => setDraft({ ...draft, platform: event.target.value as CreatablePlatform })} disabled={create.isPending}>
               <option value="oauth2">{t('subscriptionPlatformOauth')}</option>
               <option value="static_token">{t('subscriptionPlatformStatic')}</option>
             </select>
@@ -138,7 +148,7 @@ export function SubscriptionsPage() {
       </div>
       {account.last_refresh_error && <p className="notice notice-error">{describeErrorCode(account.last_refresh_error, language) ?? sanitize(account.last_refresh_error)}</p>}
       <div className="source-actions"><div className="actions">
-        {account.platform === 'oauth2' && <button className="button button-small" data-testid={`subscription-refresh-${account.id}`} onClick={() => refresh.mutate(account.id)} disabled={refresh.isPending}><RefreshCw size={14} />{t('subscriptionRefresh')}</button>}
+        {REFRESHABLE_PLATFORMS.has(account.platform) && <button className="button button-small" data-testid={`subscription-refresh-${account.id}`} onClick={() => refresh.mutate(account.id)} disabled={refresh.isPending}><RefreshCw size={14} />{t('subscriptionRefresh')}</button>}
         <button className="icon-button button-danger" aria-label={`${t('delete')} ${account.name}`} onClick={() => { if (window.confirm(t('subscriptionDeleteConfirm', { name: account.name }))) remove.mutate(account.id); }} disabled={remove.isPending}><Trash2 size={16} /></button>
       </div></div>
       <Field label={t('subscriptionLinkSource')}>

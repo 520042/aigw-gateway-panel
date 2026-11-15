@@ -1,8 +1,13 @@
 param(
   [ValidateSet('backup','restore','verify')][string]$Task = 'backup',
-  [string]$DataDir = (Join-Path $PSScriptRoot '..\.local\data'),
-  [string]$KeyFile = (Join-Path $PSScriptRoot '..\.local\secrets\master.key'),
-  [string]$BackupDir = (Join-Path $PSScriptRoot '..\.local\backups'),
+  # Defaults resolve against the layout this script is shipped in. In a source
+  # checkout that is `<repo>/.local/...`; in a release bundle the script sits
+  # beside `data/`, so the bundle's own data directory is used. Resolving this
+  # once (instead of hardcoding `$PSScriptRoot\..\.local`) stops a bundle run
+  # from silently operating on an unrelated `.local` outside the package.
+  [string]$DataDir,
+  [string]$KeyFile,
+  [string]$BackupDir,
   [string]$Archive,
   # Only for machines without sqlite3.exe: copy DB/WAL/SHM files directly.
   # The caller takes responsibility for a stopped gateway; the archive is
@@ -24,6 +29,16 @@ param(
 # producing a silent, unusable archive. Both artifacts contain secrets. Never
 # commit, email or upload them.
 $ErrorActionPreference = 'Stop'
+
+# Two layouts ship this script: a source checkout (`scripts/backup.ps1` with
+# `.local/` at the repository root) and a release bundle (`backup.ps1` beside
+# `data/`). Pick the one that actually exists next to the script, so the default
+# never reaches outside the package it was started from.
+$bundleLayout = Test-Path (Join-Path $PSScriptRoot 'data')
+$projectRoot = if ($bundleLayout) { $PSScriptRoot } else { Join-Path $PSScriptRoot '..' }
+if (-not $DataDir) { $DataDir = Join-Path $projectRoot 'data' }
+if (-not $KeyFile) { $KeyFile = Join-Path $projectRoot 'secrets\master.key' }
+if (-not $BackupDir) { $BackupDir = Join-Path $projectRoot 'backups' }
 
 function Resolve-SqliteBin {
   $cmd = Get-Command sqlite3.exe -ErrorAction SilentlyContinue
@@ -196,10 +211,43 @@ function Get-BackupContents {
 }
 
 function Get-RequiredSchemaVersion {
-  # The schema version this build expects. Kept explicit so a backup from a
-  # different generation is rejected instead of silently restored. Must match
+  # The schema version this build writes. Kept explicit so a database from a
+  # different generation is never mistaken for a current one. Must match
   # MIGRATIONS.len() in crates/gateway-storage/src/migrations.rs.
   return 10
+}
+
+function Get-DatabaseSchemaVersion {
+  param([string]$DatabasePath, [string]$What)
+  Push-Location (Split-Path -Parent $DatabasePath)
+  try {
+    return (& $What (Split-Path -Leaf $DatabasePath) 'PRAGMA user_version;' 2>&1 | Out-String).Trim()
+  } finally {
+    Pop-Location
+  }
+}
+
+function Assert-SchemaVersionAcceptable {
+  param([string]$Version)
+  # Older is fine, newer is not.
+  #
+  # The gateway migrates an older database forward on startup, so a backup taken
+  # before an upgrade is a legitimate thing to restore afterwards — insisting on
+  # an exact match would break the single most common recovery scenario. A
+  # NEWER database is the dangerous direction: this build cannot know what those
+  # migrations added, so it refuses rather than opening data it does not
+  # understand.
+  $required = Get-RequiredSchemaVersion
+  $parsed = 0
+  if (-not [int]::TryParse($Version, [ref]$parsed)) {
+    throw "Could not read the backup schema version ('$Version'); refusing to restore."
+  }
+  if ($parsed -gt $required) {
+    throw "Backup schema version is $parsed, this build understands at most $required. Restore it with a newer build."
+  }
+  if ($parsed -lt $required) {
+    Write-Output "Backup schema version is $parsed; this build is $required and will migrate the database forward on first start."
+  }
 }
 
 function Assert-DatabaseUsable {
@@ -216,15 +264,7 @@ function Assert-DatabaseUsable {
     throw "File is not a SQLite database (bad header): $DatabasePath"
   }
   Assert-IntegrityOk -DatabasePath $DatabasePath -What $What
-  Push-Location (Split-Path -Parent $DatabasePath)
-  try {
-    $version = (& $What (Split-Path -Leaf $DatabasePath) 'PRAGMA user_version;' 2>&1 | Out-String).Trim()
-  } finally {
-    Pop-Location
-  }
-  if ($version -ne (Get-RequiredSchemaVersion).ToString()) {
-    throw "Backup schema version is $version, this build expects $(Get-RequiredSchemaVersion). Refusing to restore an incompatible database."
-  }
+  Assert-SchemaVersionAcceptable (Get-DatabaseSchemaVersion -DatabasePath $DatabasePath -What $What)
   # Required data must exist, so an empty-but-valid database is not mistaken
   # for a successful restore. `&` returns an array of lines, so match per line.
   Push-Location (Split-Path -Parent $DatabasePath)
@@ -301,9 +341,17 @@ function Restore-Backup {
       if ($hasSidecars) {
         Push-Location $staging
         try {
-          $null = & $sqlite 'gateway.sqlite' 'PRAGMA wal_checkpoint(TRUNCATE);' 2>&1
+          $checkpointOutput = & $sqlite 'gateway.sqlite' 'PRAGMA wal_checkpoint(TRUNCATE);' 2>&1
+          $checkpointCode = $LASTEXITCODE
         } finally {
           Pop-Location
+        }
+        # Fail closed on a failed checkpoint. Deleting the sidecars after a
+        # checkpoint that did not actually fold them would discard committed
+        # transactions, so both the exit code and the sidecars must agree before
+        # anything is removed.
+        if ($checkpointCode -ne 0) {
+          throw "WAL checkpoint failed (exit $checkpointCode): $checkpointOutput"
         }
         Remove-Item -Force $wal, $shm -ErrorAction SilentlyContinue
         if ((Test-Path $wal) -or (Test-Path $shm)) {
@@ -317,17 +365,28 @@ function Restore-Backup {
         }
       }
       # ---- publish: only after every check passed ----------------------
+      # Order matters. The database is staged under a temporary name and moved
+      # into place, so an interrupted copy never leaves a truncated
+      # `gateway.sqlite` where the gateway would try to open it. The key file is
+      # written last: without it the restored database cannot decrypt anything,
+      # so a run that dies before that point leaves the previous state usable
+      # rather than a restore that looks complete but cannot work.
       $published = @()
+      $temporary = @()
       try {
-        if (Test-Path $key) {
-          New-Item -ItemType Directory -Force -Path (Split-Path $KeyFile -Parent) | Out-Null
-          Copy-Item $key $KeyFile
-          $published += $KeyFile
-        }
         $targetDb = Join-Path $DataDir 'gateway.sqlite'
-        Copy-Item $db $targetDb
+        $stagedDb = "$targetDb.restoring"
+        $temporary += $stagedDb
+        Copy-Item $db $stagedDb
+        Move-Item -Force $stagedDb $targetDb
         $published += $targetDb
         if (Test-Path $key) {
+          New-Item -ItemType Directory -Force -Path (Split-Path $KeyFile -Parent) | Out-Null
+          $stagedKey = "$KeyFile.restoring"
+          $temporary += $stagedKey
+          Copy-Item $key $stagedKey
+          Move-Item -Force $stagedKey $KeyFile
+          $published += $KeyFile
           Write-Output "Restored into $DataDir. Upstream credentials remain encrypted with the restored key."
         } else {
           Write-Output "Restored into $DataDir. Vault is OS-bound: credentials only decrypt on the original machine and account."
@@ -335,6 +394,9 @@ function Restore-Backup {
       } catch {
         # Roll back what this run created, so a failure never leaves a
         # half-restored data directory behind.
+        foreach ($path in $temporary) {
+          Remove-Item -Force $path -ErrorAction SilentlyContinue
+        }
         foreach ($path in $published) {
           Remove-Item -Force $path -ErrorAction SilentlyContinue
         }
