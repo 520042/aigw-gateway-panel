@@ -5,10 +5,10 @@ import { api } from '../../lib/api';
 import { queryClient, queryKeys } from '../../lib/queries';
 import { usePreferences } from '../../components/Preferences';
 import { usePageVisible } from '../../components/PageVisibility';
-import { ErrorNotice, Field } from '../../components/UI';
-import type { DeviceStart, PkceStart } from '../../lib/types';
+import { ErrorNotice, Field, SuccessNotice } from '../../components/UI';
+import type { DeviceStart, PkceStart, PresetStart } from '../../lib/types';
 
-type Flow = 'pkce' | 'device';
+type Flow = 'preset' | 'pkce' | 'device';
 
 /** Standard authorization flows. Endpoints are always operator-supplied:
  * no platform is assumed, and the gateway never discovers them. */
@@ -23,6 +23,9 @@ export function AuthorizationPanel() {
   const [clientSecret, setClientSecret] = useState('');
   const [scope, setScope] = useState('');
   const [allowPrivate, setAllowPrivate] = useState(false);
+  const [preset, setPreset] = useState<PresetStart | null>(null);
+  const [presetCode, setPresetCode] = useState('');
+  const [presetDone, setPresetDone] = useState(false);
   const [pkce, setPkce] = useState<PkceStart | null>(null);
   const [device, setDevice] = useState<DeviceStart | null>(null);
   const [polling, setPolling] = useState(false);
@@ -48,6 +51,19 @@ export function AuthorizationPanel() {
     return `${window.location.origin}/api/v1/subscriptions/oauth/callback`;
   })();
 
+  const startPreset = useMutation({
+    mutationFn: async () => api.startPresetAuthorization({ platform: 'claude_code', name: name.trim() }),
+    onSuccess: result => { setPreset(result); setPresetCode(''); setPresetDone(false); },
+  });
+  const completePreset = useMutation({
+    mutationFn: async () => api.completePresetAuthorization({ authorization_id: preset!.authorization_id, code: presetCode.trim() }),
+    onSuccess: () => {
+      setPresetDone(true);
+      setPreset(null);
+      setPresetCode('');
+      void queryClient.invalidateQueries({ queryKey: queryKeys.subscriptions });
+    },
+  });
   const startPkce = useMutation({
     mutationFn: async () => api.startPkceAuthorization({
       name: name.trim(), authorize_endpoint: authorizeEndpoint.trim(),
@@ -127,14 +143,17 @@ export function AuthorizationPanel() {
   }
 
   const busy = startPkce.isPending || startDevice.isPending;
-  const canSubmit = Boolean(name.trim() && tokenEndpoint.trim() && clientId.trim()
-    && (flow === 'pkce' ? authorizeEndpoint.trim() : deviceEndpoint.trim()) && !busy);
+  const canSubmit = flow === 'preset'
+    ? Boolean(name.trim() && !busy)
+    : Boolean(name.trim() && tokenEndpoint.trim() && clientId.trim()
+      && (flow === 'pkce' ? authorizeEndpoint.trim() : deviceEndpoint.trim()) && !busy);
 
   return <section className="panel" data-testid="authorization-panel">
     <h2><KeyRound size={18} />{t('authorizationTitle')}</h2>
     <p className="hint">{t('authorizationHint')}</p>
     <div className="filter-bar">
       <select data-testid="authorization-flow" value={flow} onChange={event => { stopPolling(); setFlow(event.target.value as Flow); setPkce(null); setDevice(null); }} disabled={busy}>
+        <option value="preset">{t('authorizationFlowPreset')}</option>
         <option value="pkce">{t('authorizationFlowPkce')}</option>
         <option value="device">{t('authorizationFlowDevice')}</option>
       </select>
@@ -143,10 +162,11 @@ export function AuthorizationPanel() {
       <Field label={t('subscriptionName')}>
         <input data-testid="authorization-name" value={name} onChange={event => setName(event.target.value)} placeholder={t('subscriptionNamePlaceholder')} required maxLength={120} disabled={busy} />
       </Field>
-      <Field label={t('subscriptionClientId')}>
+      {flow !== 'preset' && <Field label={t('subscriptionClientId')}>
         <input data-testid="authorization-client-id" value={clientId} onChange={event => setClientId(event.target.value)} required maxLength={256} disabled={busy} />
-      </Field>
+      </Field>}
     </div>
+    {flow === 'preset' ? <p className="hint" data-testid="preset-hint">{t('authorizationPresetHint')}</p> : <>
     {flow === 'pkce' ? <Field label={t('authorizationEndpoint')} hint={t('authorizationEndpointHint')}>
       <input data-testid="authorization-endpoint" type="url" value={authorizeEndpoint} onChange={event => setAuthorizeEndpoint(event.target.value)} placeholder="https://provider.example/authorize" required disabled={busy} />
     </Field> : <Field label={t('deviceEndpoint')} hint={t('deviceEndpointHint')}>
@@ -165,12 +185,32 @@ export function AuthorizationPanel() {
     </Field>
     <label className="check-label"><input data-testid="authorization-allow-private" type="checkbox" checked={allowPrivate} onChange={event => setAllowPrivate(event.target.checked)} />{t('subscriptionAllowPrivate')}</label>
     {flow === 'pkce' && <p className="hint mono">{t('authorizationRedirect', { uri: redirectUri })}</p>}
+    </>}
     <div className="actions">
-      <button data-testid="authorization-start" className="button button-primary" disabled={!canSubmit} onClick={() => { stopPolling(); setPkce(null); setDevice(null); if (flow === 'pkce') startPkce.mutate(); else startDevice.mutate(); }}>
-        {flow === 'pkce' ? <ExternalLink size={16} /> : <Smartphone size={16} />}
-        {t(busy ? 'working' : flow === 'pkce' ? 'authorizationStartPkce' : 'authorizationStartDevice')}
+      <button data-testid="authorization-start" className="button button-primary" disabled={!canSubmit} onClick={() => {
+        stopPolling(); setPkce(null); setDevice(null); setPresetDone(false);
+        if (flow === 'preset') startPreset.mutate();
+        else if (flow === 'pkce') startPkce.mutate();
+        else startDevice.mutate();
+      }}>
+        {flow === 'device' ? <Smartphone size={16} /> : <ExternalLink size={16} />}
+        {t(busy ? 'working' : flow === 'preset' ? 'authorizationStartPreset' : flow === 'pkce' ? 'authorizationStartPkce' : 'authorizationStartDevice')}
       </button>
     </div>
+    {startPreset.error && <ErrorNotice error={startPreset.error} />}
+    {completePreset.error && <ErrorNotice error={completePreset.error} />}
+    {presetDone && <SuccessNotice>{t('authorizationPresetDone')}</SuccessNotice>}
+    {preset && <div className="notice notice-stack" role="status" data-testid="preset-instructions">
+      <p>{t('authorizationPresetStep1')}</p>
+      <p className="break-any"><a className="mono" href={preset.authorization_url} target="_blank" rel="noreferrer noopener">{preset.authorization_url}</a></p>
+      <p>{t('authorizationPresetStep2')}</p>
+      <Field label={t('authorizationPresetCode')}>
+        <input data-testid="preset-code" value={presetCode} onChange={event => setPresetCode(event.target.value)} placeholder={t('authorizationPresetCodePlaceholder')} maxLength={8192} autoComplete="off" spellCheck={false} />
+      </Field>
+      <button data-testid="preset-complete" className="button button-small" disabled={!presetCode.trim() || completePreset.isPending} onClick={() => completePreset.mutate()}>
+        {t(completePreset.isPending ? 'working' : 'authorizationPresetFinish')}
+      </button>
+    </div>}
     {startPkce.error && <ErrorNotice error={startPkce.error} />}
     {startDevice.error && <ErrorNotice error={startDevice.error} />}
     {pkce && <div className="notice" role="status" data-testid="pkce-instructions">

@@ -126,3 +126,7 @@ export interface EndpointProbe {
   status_applied: boolean;
 }
 export interface ErrorBody { error: { code: string; message: string; request_id: string; retryable: boolean } }
+
+/** Preset platform connector that ships with fixed endpoints (e.g. claude_code). */
+export type PresetPlatform = 'claude_code';
+export interface PresetStart { authorization_id: string; authorization_url: string; expires_in: number; redirect_uri: string; manual_code: boolean }

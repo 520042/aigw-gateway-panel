@@ -87,6 +87,17 @@ pub fn router(state: GatewayContext) -> Router {
             "/api/v1/subscriptions/oauth/device/:id",
             get(oauth::device_poll),
         )
+        // Preset platform connectors: endpoints fixed by the connector, so the
+        // operator only names the account. The code comes back via the
+        // provider's own page and is pasted in to finish.
+        .route(
+            "/api/v1/subscriptions/oauth/preset",
+            post(oauth::preset_start),
+        )
+        .route(
+            "/api/v1/subscriptions/oauth/preset/complete",
+            post(oauth::preset_complete),
+        )
         .route(
             "/api/v1/sources/:id/verification",
             get(verification::state).post(verification::enqueue),

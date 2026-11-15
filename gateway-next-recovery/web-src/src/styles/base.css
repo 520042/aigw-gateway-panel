@@ -59,6 +59,11 @@ summary:hover { color: var(--accent-text); }
 .notice > .button { margin-left: auto; flex-shrink: 0; }
 .notice-error { color: var(--bad); background: var(--bad-soft); border-color: transparent; }
 .notice-success { color: var(--good); background: var(--good-soft); border-color: transparent; }
+/* A notice that carries a multi-step instruction block must stack vertically:
+   the default row layout squeezes long links and inputs into unreadable columns. */
+.notice-stack { flex-direction: column; align-items: stretch; gap: 8px; }
+.notice-stack > p { margin: 0; }
+.break-any { overflow-wrap: anywhere; word-break: break-word; }
 .notice-warning { color: var(--warning); background: var(--warning-soft); border-color: transparent; }
 .error-meta { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 11px; font-weight: 400; }
 .loading { display: flex; align-items: center; justify-content: center; gap: 9px; padding: 36px 16px; color: var(--muted); }

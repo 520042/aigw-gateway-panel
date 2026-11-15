@@ -12,7 +12,8 @@ use axum::{
 };
 use gateway_domain::{
     new_id, now_ms, RefreshOutcome, StoredSubscriptionCredential, SubscriptionAccount,
-    SubscriptionCredentialInput, SubscriptionInput, PLATFORM_OAUTH2, PLATFORM_STATIC,
+    SubscriptionCredentialInput, SubscriptionInput, PLATFORM_CLAUDE_CODE, PLATFORM_OAUTH2,
+    PLATFORM_STATIC,
 };
 use serde_json::Value;
 use std::{collections::HashMap, sync::Arc, time::Duration};
@@ -68,6 +69,10 @@ pub async fn create(
     }
     let platform = match input.platform.as_str() {
         PLATFORM_OAUTH2 | PLATFORM_STATIC => input.platform.clone(),
+        // A preset platform connector is created only by its own authorization
+        // flow (`/oauth/preset` + `/oauth/preset/complete`); accepting a pasted
+        // credential here would bypass the exchange that proves the grant.
+        PLATFORM_CLAUDE_CODE => return Err(ApiError::new(400, "USE_PLATFORM_AUTHORIZATION")),
         // An unknown platform name is rejected, never silently mapped onto a
         // connector that behaves differently from what the user expects.
         _ => return Err(ApiError::new(400, "PLATFORM_UNSUPPORTED")),

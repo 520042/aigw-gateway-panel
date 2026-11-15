@@ -54,6 +54,11 @@ pub struct PendingAuthorization {
     /// Device authorization code (only for the device flow).
     pub device_code: Option<String>,
     pub kind: PendingKind,
+    /// True for preset-platform flows whose code is pasted back by the user
+    /// instead of being delivered to this gateway's own callback.
+    pub manual_code: bool,
+    /// Platform connector that started the flow, when it is a preset one.
+    pub platform: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -179,6 +184,157 @@ impl PkceStartInput {
     }
 }
 
+/// Begin a preset-platform authorization (currently Claude Code).
+///
+/// Nothing is typed in by the operator: the connector supplies its own
+/// authorize/token endpoints, client id, scopes and redirect. The flow is the
+/// same PKCE engine as the generic connector, so the security properties
+/// (verifier never leaves the host, single-use state, TTL) are identical.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PresetStartInput {
+    /// Preset connector id, e.g. `claude_code`.
+    pub platform: String,
+    /// Account display name.
+    pub name: String,
+}
+
+pub async fn preset_start(
+    State(state): State<GatewayContext>,
+    Json(input): Json<PresetStartInput>,
+) -> Result<Json<Value>, ApiError> {
+    let (authorize_url, token_url, redirect_uri, client_id, scope) = match input.platform.as_str() {
+        gateway_domain::PLATFORM_CLAUDE_CODE => (
+            gateway_domain::ClaudeCodeConnector::AUTHORIZE_URL,
+            gateway_domain::ClaudeCodeConnector::TOKEN_URL,
+            gateway_domain::ClaudeCodeConnector::REDIRECT_URI,
+            gateway_domain::ClaudeCodeConnector::CLIENT_ID,
+            gateway_domain::ClaudeCodeConnector::SCOPE,
+        ),
+        // A preset endpoint exists only for platforms this build ships; naming
+        // anything else is a client error, not a silent fallback to generic.
+        _ => return Err(ApiError::new(400, "PLATFORM_UNSUPPORTED")),
+    };
+    if input.name.trim().is_empty() || input.name.len() > 120 {
+        return Err(ApiError::new(400, "INVALID_OAUTH_REQUEST"));
+    }
+    validate_endpoint(authorize_url, false)?;
+    validate_endpoint(token_url, false)?;
+    let verifier = random_token(48);
+    let challenge = pkce_challenge(&verifier);
+    let id = state
+        .auth_flows
+        .insert(PendingAuthorization {
+            created: Instant::now(),
+            name: input.name.trim().to_owned(),
+            allow_private: false,
+            token_endpoint: token_url.to_owned(),
+            client_id: client_id.to_owned(),
+            client_secret: None,
+            scope: Some(scope.to_owned()),
+            redirect_uri: redirect_uri.to_owned(),
+            code_verifier: Some(verifier),
+            device_code: None,
+            kind: PendingKind::Pkce,
+            // Preset flows use the provider's own callback page, so the code is
+            // pasted back rather than landing on this gateway.
+            manual_code: true,
+            platform: Some(input.platform.clone()),
+        })
+        .await?;
+    let mut url =
+        url::Url::parse(authorize_url).map_err(|_| ApiError::new(400, "INVALID_OAUTH_ENDPOINT"))?;
+    {
+        let mut query = url.query_pairs_mut();
+        // `code=true` makes the provider display the code instead of trying to
+        // reach a redirect the operator's browser cannot serve.
+        query.append_pair("code", "true");
+        query.append_pair("client_id", client_id);
+        query.append_pair("response_type", "code");
+        query.append_pair("redirect_uri", redirect_uri);
+        query.append_pair("scope", scope);
+        query.append_pair("code_challenge", &challenge);
+        query.append_pair("code_challenge_method", "S256");
+        query.append_pair("state", &id);
+    }
+    Ok(Json(json!({
+        "authorization_id": id,
+        "authorization_url": url.to_string(),
+        "expires_in": PENDING_TTL.as_secs(),
+        "redirect_uri": redirect_uri,
+        "manual_code": true,
+    })))
+}
+
+/// Finish a preset-platform authorization with the code the user pasted back.
+///
+/// The provider renders the authorization code on its own callback page; the
+/// user copies it (optionally `code#state`) into the console. The state inside
+/// the pasted value must match the attempt, so a code from a different attempt
+/// cannot be applied to this one.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PresetCodeInput {
+    pub authorization_id: String,
+    /// The pasted value, either `code` or `code#state`.
+    pub code: String,
+}
+
+pub async fn preset_complete(
+    State(state): State<GatewayContext>,
+    Json(input): Json<PresetCodeInput>,
+) -> Result<Json<Value>, ApiError> {
+    if input.authorization_id.len() > 200 || input.code.trim().is_empty() || input.code.len() > 8192
+    {
+        return Err(ApiError::new(400, "INVALID_OAUTH_REQUEST"));
+    }
+    // Claim before the exchange: two concurrent submits must not both mint an
+    // account from one attempt.
+    let Some(pending) = state.auth_flows.claim(&input.authorization_id).await else {
+        return Err(ApiError::new(410, "OAUTH_AUTHORIZATION_EXPIRED"));
+    };
+    if pending.kind != PendingKind::Pkce || !pending.manual_code {
+        return Err(ApiError::new(400, "OAUTH_AUTHORIZATION_MISMATCH"));
+    }
+    let Some(verifier) = pending.code_verifier.clone() else {
+        return Err(ApiError::new(400, "OAUTH_AUTHORIZATION_MISMATCH"));
+    };
+    // `code#state` is the shape the provider's page shows.
+    let pasted = input.code.trim();
+    let (code, pasted_state) = match pasted.split_once('#') {
+        Some((code, state)) => (code, Some(state)),
+        None => (pasted, None),
+    };
+    if let Some(state_value) = pasted_state {
+        if state_value != input.authorization_id {
+            return Err(ApiError::new(400, "OAUTH_STATE_MISMATCH"));
+        }
+    }
+    let mut form = vec![
+        ("code", code),
+        ("grant_type", "authorization_code"),
+        ("client_id", pending.client_id.as_str()),
+        ("redirect_uri", pending.redirect_uri.as_str()),
+        ("code_verifier", verifier.as_str()),
+    ];
+    if let Some(state_value) = pasted_state {
+        form.push(("state", state_value));
+    }
+    let response = match state
+        .relay
+        .token_request_classified(&pending.token_endpoint, false, &form)
+        .await
+    {
+        Ok(response) => response,
+        Err(gateway_relay::OAuthFailure::Denied) => {
+            return Err(ApiError::new(401, "OAUTH_CODE_REJECTED"));
+        }
+        Err(_) => return Err(ApiError::new(502, "OAUTH_TOKEN_ENDPOINT_FAILED")),
+    };
+    finish_authorization(&state, &pending, response).await?;
+    Ok(Json(json!({"status": "authorized"})))
+}
+
 /// Begin a PKCE authorization: return the URL the operator must open.
 pub async fn pkce_start(
     State(state): State<GatewayContext>,
@@ -201,6 +357,8 @@ pub async fn pkce_start(
             code_verifier: Some(verifier),
             device_code: None,
             kind: PendingKind::Pkce,
+            manual_code: false,
+            platform: None,
         })
         .await?;
     let mut url = url::Url::parse(&input.authorize_endpoint)
@@ -369,8 +527,12 @@ async fn finish_authorization(
         .and_then(Value::as_u64)
         .map(|seconds| now_ms().saturating_add(seconds.saturating_mul(1000)));
     let account_id = new_id("sub_");
+    let platform = pending
+        .platform
+        .clone()
+        .unwrap_or_else(|| PLATFORM_OAUTH2.to_owned());
     let credential = StoredSubscriptionCredential {
-        platform: PLATFORM_OAUTH2.into(),
+        platform: platform.clone(),
         access_token: access_token.to_owned(),
         refresh_token,
         expires_at,
@@ -388,7 +550,7 @@ async fn finish_authorization(
         .map_err(ApiError::vault)?;
     let account = gateway_domain::SubscriptionAccount {
         id: account_id,
-        platform: PLATFORM_OAUTH2.into(),
+        platform,
         name: pending.name.clone(),
         status: "active".into(),
         expires_at,
@@ -485,6 +647,8 @@ pub async fn device_start(
             code_verifier: None,
             device_code: Some(device_code),
             kind: PendingKind::Device,
+            manual_code: false,
+            platform: None,
         })
         .await?;
     Ok(Json(json!({

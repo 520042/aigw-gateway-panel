@@ -52,6 +52,23 @@ OAuth 实现要点：端点全部由操作者显式填写（不假定平台）�
 `token_request_classified` 按规范错误码分类（authorization_pending /
 slow_down / access_denied / expired_token），不把提供方文本回传。
 
+## 订阅平台连接器（2026-11-15，矩阵第 4 行补齐）
+
+用户没有订阅账号，按「参照参考项目实现」的要求补了平台连接器。**这是机制交付，不是真实验收**：
+
+| 项 | 内容 |
+|---|---|
+| 预设平台 | `claude_code`（Claude Code / Anthropic） |
+| 端点来源 | `_refs/Wei-Shaw-sub2api` 的实际实现值（授权/令牌/回调地址、client_id、scope），非猜测 |
+| 授权方式 | 授权码 + PKCE（S256），**手动粘贴回调码**（`code#state`），回调页无法直连本机时可用 |
+| 与通用 OAuth2 的关系 | 共用 PKCE 引擎、state 绑定、单次领取、单飞刷新、`OAuthFailure` 归类；差别只有端点由宿主内置、不可改写 |
+| 强制约束 | 预设平台**不能**靠粘贴凭据创建（返回 `USE_PLATFORM_AUTHORIZATION`）；未知平台 `PLATFORM_UNSUPPORTED` |
+| 证据 | `scripts/preset-connector-integration.mjs` 7/7（授权 URL 形状、伪造 state 拒绝、未知 id 410、与 PKCE 共用换取/刷新） |
+| **未完成** | 真实账号授权、真实换 token、真实调用 `/v1/models` 与 `/v1/messages` —— **无账号，未做** |
+
+同时修了界面上一个真实缺陷：授权说明里的长 URL 把授权码输入框挤到 32px 宽。
+改为 `notice-stack`（纵向排列）+ `break-any`（可断行），浏览器实测输入框 938px、页面无横向溢出。
+
 ## 环境限制（本轮无法完成项的确切原因）
 
 - **Docker 未安装**（`docker: command not found`），**WSL 子系统为 Disabled**

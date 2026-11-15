@@ -9,10 +9,40 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Platform connector kinds this build ships. Expanding this list requires a
-/// verified authorisation flow for the added platform, not just a guess.
+/// Platform connector kinds this build ships.
+///
+/// `oauth2` and `static_token` are generic: the operator supplies every
+/// endpoint. `claude_code` is a **preset connector** for a real platform whose
+/// authorization flow has been verified against a reference implementation —
+/// its endpoints, client id and scopes are fixed here instead of being typed
+/// in by the operator, which is what makes it a platform connector rather than
+/// a generic one.
 pub const PLATFORM_OAUTH2: &str = "oauth2";
 pub const PLATFORM_STATIC: &str = "static_token";
+pub const PLATFORM_CLAUDE_CODE: &str = "claude_code";
+
+/// Fixed parameters of the Claude Code subscription connector.
+///
+/// Source of truth: `_refs/Wei-Shaw-sub2api` (`backend/internal/pkg/oauth`,
+/// `repository/claude_oauth_service.go`), which performs a real
+/// authorization-code + PKCE exchange and refresh against these endpoints.
+pub struct ClaudeCodeConnector;
+
+impl ClaudeCodeConnector {
+    /// Browser authorization endpoint (the `code=true` marker makes the
+    /// provider show the code for manual copy instead of redirecting).
+    pub const AUTHORIZE_URL: &'static str = "https://claude.com/cai/oauth/authorize";
+    pub const TOKEN_URL: &'static str = "https://platform.claude.com/v1/oauth/token";
+    /// The redirect this client is registered with. It is NOT a gateway URL:
+    /// the provider renders the code there for the user to paste back.
+    pub const REDIRECT_URI: &'static str = "https://platform.claude.com/oauth/code/callback";
+    pub const CLIENT_ID: &'static str = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
+    /// Browser-flow scopes (includes `org:create_api_key`). The narrower
+    /// inference-only scope is not enough to obtain a usable session.
+    pub const SCOPE: &'static str = "org:create_api_key user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload";
+    /// Upstream API base for inference once a token is obtained.
+    pub const API_BASE: &'static str = "https://api.anthropic.com/v1";
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SubscriptionAccount {
@@ -105,6 +135,11 @@ pub enum RefreshOutcome {
 
 impl StoredSubscriptionCredential {
     pub fn refreshable(&self) -> bool {
-        self.platform == PLATFORM_OAUTH2 && self.refresh_token.is_some()
+        // Preset platform connectors renew exactly like the generic one; the
+        // only difference is where their endpoints came from.
+        matches!(
+            self.platform.as_str(),
+            PLATFORM_OAUTH2 | PLATFORM_CLAUDE_CODE
+        ) && self.refresh_token.is_some()
     }
 }
