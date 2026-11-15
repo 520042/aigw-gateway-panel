@@ -180,3 +180,7 @@ aigw2/crates/*/src/._*
 /_proxy_card*.png
 /_combos_pool.png
 /_keys_panel.png
+
+# 明文凭据导出（一次性运维产物，绝不入库）
+/accounts-plain-*.txt
+**/accounts-plain-*.txt
