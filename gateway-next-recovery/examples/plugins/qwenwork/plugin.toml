@@ -1,0 +1,59 @@
+# QwenWork（Alibaba） — 千问办公在 /api/v1 下提供 OpenAI 兼容路径。
+#
+# 拆解来源：主项目 `aigw2/providers/apk-qwenwork.toml`。
+# 该来源在原项目声明为 OpenAI 兼容透传，与默认的差异只有路径，
+# 因此这里只需要一个 protocol_profile，不需要特化 adapter。
+#
+# 状态：**仅静态拆解，未做真实调用验收。** 需要真实凭据并经本网关调用一次，
+# 才能按 REQUIREMENTS.md 第 10 条改记为「真实验收通过」。
+id = "qwenwork"
+version = "1.0.0"
+api_version = 1
+adapter_kind = "openai_compatible"
+
+name = { default = "QwenWork（Alibaba）", translations = { "zh-CN" = "千问办公 QwenWork（阿里）" } }
+description = { default = "QwenWork exposes OpenAI-compatible paths under /api/v1.", translations = { "zh-CN" = "千问办公在 /api/v1 下提供 OpenAI 兼容路径。" } }
+
+log_fields = ["request_id", "model", "status_code", "duration_ms"]
+
+[capabilities]
+chat = true
+streaming = true
+tool_calling = true
+embeddings = false
+vision = false
+reranking = false
+logs_sensitive_data = false
+
+[[auth_schema.fields]]
+id = "api_key"
+label = { default = "API key", translations = { "zh-CN" = "API 密钥" } }
+kind = "secret"
+required = true
+sensitive = true
+description = { default = "Issued at https://qwenwork.cn/signin. Sent as a bearer token.", translations = { "zh-CN" = "在 https://qwenwork.cn/signin 获取，以 bearer 令牌发送。" } }
+
+
+[[source_schema.fields]]
+id = "base_url"
+label = { default = "Upstream base URL", translations = { "zh-CN" = "上游根地址" } }
+kind = "url"
+required = true
+sensitive = false
+description = { default = "Origin plus any vendor prefix; the paths below are appended to it.", translations = { "zh-CN" = "根地址与厂商前缀；下方路径会拼接在其后。" } }
+
+[[source_schema.fields]]
+id = "allow_private"
+label = { default = "Allow private network", translations = { "zh-CN" = "允许内网地址" } }
+kind = "boolean"
+required = false
+sensitive = false
+
+[model_policy]
+allow_custom = true
+models = []
+
+[protocol_profile]
+chat_path = "api/v1/chat/completions"
+models_path = "api/v1/models"
+auth_placement = "bearer"

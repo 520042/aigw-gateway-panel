@@ -1,0 +1,1546 @@
+{
+ "description": "Tier-A sources derived from the main project's provider list. Configuration only: no credential is present. Each entry needs its own API key supplied through the console before it can be used.",
+ "generated": "2026-11-15",
+ "count": 116,
+ "sources": [
+  {
+   "id": "api-302ai",
+   "name": "302.AI 聚合 API",
+   "base_url": "https://api.302.ai/v1",
+   "models": [
+    "claude-sonnet-4-6",
+    "claude-opus-4-8",
+    "gpt-5.4",
+    "gemini-3.8-flash",
+    "deepseek-v3.2",
+    "glm-5.2",
+    "qwen3.5-plus"
+   ],
+   "models_policy": "live",
+   "login_url": "https://dash.302.ai/apis/list"
+  },
+  {
+   "id": "api-agnes",
+   "name": "Agnes AI",
+   "base_url": "https://apihub.agnes-ai.com/v1",
+   "models": [
+    "agnes-2.0-flash"
+   ],
+   "models_policy": "live",
+   "login_url": "https://agnes-ai.com/"
+  },
+  {
+   "id": "api-aihubmix",
+   "name": "AiHubMix",
+   "base_url": "https://aihubmix.com/v1",
+   "models": [],
+   "models_policy": "live",
+   "login_url": "https://aihubmix.com"
+  },
+  {
+   "id": "api-aionly",
+   "name": "AIOnly",
+   "base_url": "https://api.aiionly.com/v1",
+   "models": [],
+   "models_policy": "live",
+   "login_url": "https://maas.aiionly.com/keyApi"
+  },
+  {
+   "id": "api-alayanew",
+   "name": "AlayaNew",
+   "base_url": "https://deepseek.alayanew.com/v1",
+   "models": [],
+   "models_policy": "live",
+   "login_url": "https://www.alayanew.com/"
+  },
+  {
+   "id": "api-alibaba-cloud",
+   "name": "Alibaba Cloud",
+   "base_url": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+   "models": [
+    "qwen3.5-plus",
+    "kimi-k2.5",
+    "glm-5",
+    "MiniMax-M2.5",
+    "qwen3-coder-next",
+    "qwen3-coder-plus",
+    "glm-4.7"
+   ],
+   "models_policy": "live",
+   "login_url": "https://www.alibabacloud.com/help/en/model-studio/get-api-key"
+  },
+  {
+   "id": "api-baichuan",
+   "name": "百川智能 API",
+   "base_url": "https://api.baichuan-ai.com/v1",
+   "models": [],
+   "models_policy": "live",
+   "login_url": "https://platform.baichuan-ai.com/"
+  },
+  {
+   "id": "api-bazaarlink",
+   "name": "BazaarLink",
+   "base_url": "https://bazaarlink.ai/api/v1",
+   "models": [
+    "auto:free",
+    "claude-opus-4.7",
+    "claude-sonnet-4.6",
+    "claude-haiku-4.5",
+    "gpt-5.5",
+    "gpt-5.4",
+    "gpt-5.4-mini",
+    "grok-4.3",
+    "grok-4.20",
+    "gemini-3.1-pro-preview",
+    "gemini-3-flash-preview",
+    "gemini-3.1-flash-lite-preview",
+    "minimax-m3",
+    "qwen3.6-plus"
+   ],
+   "models_policy": "live",
+   "login_url": "https://bazaarlink.ai"
+  },
+  {
+   "id": "api-bedrock",
+   "name": "Amazon Bedrock",
+   "base_url": "https://bedrock-mantle.us-east-1.api.aws/v1",
+   "models": [
+    "openai.gpt-oss-120b"
+   ],
+   "models_policy": "live",
+   "login_url": "https://console.aws.amazon.com/bedrock/"
+  },
+  {
+   "id": "api-burncloud",
+   "name": "BurnCloud",
+   "base_url": "https://ai.burncloud.com/v1",
+   "models": [],
+   "models_policy": "live",
+   "login_url": "https://ai.burncloud.com/token"
+  },
+  {
+   "id": "api-byteplus",
+   "name": "BytePlus Ark",
+   "base_url": "https://ark.ap-southeast.bytepluses.com/api/coding/v3",
+   "models": [
+    "seed-2-0-pro-260328",
+    "seed-2-0-code-preview-260328",
+    "seed-2-0-mini-260215",
+    "seed-2-0-lite-260228",
+    "kimi-k2-thinking-251104",
+    "glm-4-7-251222",
+    "gpt-oss-120b-250805"
+   ],
+   "models_policy": "live",
+   "login_url": "https://console.byteplus.com/ark/region:ark+ap-southeast-1/apiKey"
+  },
+  {
+   "id": "api-cerebras",
+   "name": "Cerebras",
+   "base_url": "https://api.cerebras.ai/v1",
+   "models": [
+    "gpt-oss-120b",
+    "zai-glm-4.7",
+    "llama-3.3-70b",
+    "llama-4-scout-17b-16e-instruct",
+    "qwen-3-235b-a22b-instruct-2507",
+    "qwen-3-32b"
+   ],
+   "models_policy": "live",
+   "login_url": "https://cloud.cerebras.ai"
+  },
+  {
+   "id": "api-cheaperinference",
+   "name": "Cheaper Inference",
+   "base_url": "https://api.cheaperinference.com/v1",
+   "models": [
+    "gpt-5.4-mini"
+   ],
+   "models_policy": "live",
+   "login_url": "https://cheaperinference.com/signup"
+  },
+  {
+   "id": "api-cherryin",
+   "name": "CherryIN API",
+   "base_url": "https://open.cherryin.net/v1",
+   "models": [
+    "deepseek/deepseek-v3.2",
+    "qwen/qwen3.5-397b-a17b",
+    "qwen/qwen3.5-122b-a10b",
+    "qwen/qwen3.5-35b-a3b(free)",
+    "qwen/qwen3.5-9b(free)"
+   ],
+   "models_policy": "live",
+   "login_url": "https://open.cherryin.ai/console/token"
+  },
+  {
+   "id": "api-chutes",
+   "name": "Chutes",
+   "base_url": "https://llm.chutes.ai/v1",
+   "models": [
+    "google/gemma-4-31B-turbo-TEE",
+    "Qwen/Qwen3.8-27B-TEE",
+    "deepseek-ai/DeepSeek-V3.2-TEE",
+    "zai-org/GLM-5.1-TEE",
+    "moonshotai/Kimi-K2.6-TEE",
+    "Qwen/Qwen3.6-27B-TEE",
+    "Qwen/Qwen3.5-397B-A17B-TEE",
+    "zai-org/GLM-5.2-TEE"
+   ],
+   "models_policy": "live",
+   "login_url": "https://chutes.ai/docs/getting-started/authentication"
+  },
+  {
+   "id": "api-cloudflare",
+   "name": "Cloudflare Workers AI",
+   "base_url": "@cloudflare_ai_url",
+   "models": [
+    "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+    "@cf/deepseek-ai/deepseek-r1-distill-qwen-32b",
+    "@cf/moonshotai/kimi-k2.6",
+    "@cf/zai-org/glm-4.7-flash",
+    "@cf/qwen/qwq-32b",
+    "@cf/qwen/qwen2.5-coder-32b-instruct",
+    "@cf/meta/llama-3.1-8b-instruct-fp8-fast",
+    "@cf/mistralai/mistral-small-3.1-24b-instruct"
+   ],
+   "models_policy": "live",
+   "login_url": "https://developers.cloudflare.com/workers-ai/"
+  },
+  {
+   "id": "api-cohere",
+   "name": "Cohere",
+   "base_url": "https://api.cohere.ai/compatibility/v1",
+   "models": [
+    "command-r-plus-08-2024",
+    "command-r-08-2024",
+    "command-a-03-2025",
+    "command-a-plus-05-2026"
+   ],
+   "models_policy": "live",
+   "login_url": "https://dashboard.cohere.com/api-keys"
+  },
+  {
+   "id": "api-dashscope",
+   "name": "阿里云百炼 API",
+   "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+   "models": [
+    "qwen3.8-max",
+    "qwen3.8-max-preview",
+    "qwen3.8-flash",
+    "qwen3.7-max",
+    "qwen3.7-plus",
+    "qwen3.6-plus",
+    "qwen3.6-flash",
+    "qwen3-235b-a22b",
+    "qwen-plus",
+    "qwen-turbo",
+    "deepseek-v4-pro",
+    "deepseek-v4-flash",
+    "kimi/kimi-k3",
+    "glm-5.2",
+    "minimax-m3"
+   ],
+   "models_policy": "live",
+   "login_url": "https://bailian.console.aliyun.com/"
+  },
+  {
+   "id": "api-deepinfra",
+   "name": "DeepInfra",
+   "base_url": "https://api.deepinfra.com/v1/openai",
+   "models": [
+    "deepseek-ai/DeepSeek-V4-Flash"
+   ],
+   "models_policy": "live",
+   "login_url": "https://deepinfra.com/dash/api_keys"
+  },
+  {
+   "id": "api-deepseek",
+   "name": "DeepSeek 官方 API",
+   "base_url": "https://api.deepseek.com/v1",
+   "models": [
+    "deepseek-v4-pro",
+    "deepseek-v4-pro-max",
+    "deepseek-v4.1-flash",
+    "deepseek-v4-flash",
+    "deepseek-chat",
+    "deepseek-reasoner"
+   ],
+   "models_policy": "live",
+   "login_url": "https://platform.deepseek.com/"
+  },
+  {
+   "id": "api-dmxapi",
+   "name": "DMXAPI",
+   "base_url": "https://www.dmxapi.cn/v1",
+   "models": [],
+   "models_policy": "live",
+   "login_url": "https://www.dmxapi.cn/"
+  },
+  {
+   "id": "api-experiential",
+   "name": "Experiential Labs",
+   "base_url": "https://api.experientiallabs.ai/v1",
+   "models": [
+    "union-alpha"
+   ],
+   "models_policy": "live",
+   "login_url": "https://platform.experientiallabs.ai/settings/api-keys"
+  },
+  {
+   "id": "api-featherless",
+   "name": "Featherless AI",
+   "base_url": "https://api.featherless.ai/v1",
+   "models": [
+    "deepseek-ai/DeepSeek-V4-Pro",
+    "deepseek-ai/DeepSeek-V4-Flash",
+    "zai-org/GLM-5.2",
+    "zai-org/GLM-5.1",
+    "moonshotai/Kimi-K2.7-Code",
+    "moonshotai/Kimi-K2.6",
+    "moonshotai/Kimi-K2.5",
+    "Qwen/Qwen3-32B"
+   ],
+   "models_policy": "live",
+   "login_url": "https://featherless.ai/account/api-keys"
+  },
+  {
+   "id": "api-fireworks",
+   "name": "Fireworks AI",
+   "base_url": "https://api.fireworks.ai/inference/v1",
+   "models": [
+    "accounts/fireworks/models/deepseek-v4-pro-0813",
+    "accounts/fireworks/models/glm-5p3",
+    "accounts/fireworks/models/kimi-k3",
+    "accounts/fireworks/models/gpt-oss-120b",
+    "accounts/fireworks/models/minimax-m3",
+    "accounts/fireworks/models/qwen3p8-max"
+   ],
+   "models_policy": "live",
+   "login_url": "https://fireworks.ai/account/api-keys"
+  },
+  {
+   "id": "api-gateway",
+   "name": "Vercel AI Gateway",
+   "base_url": "https://ai-gateway.vercel.sh/v1",
+   "models": [],
+   "models_policy": "live",
+   "login_url": "https://vercel.com/docs/ai-gateway"
+  },
+  {
+   "id": "api-groq",
+   "name": "Groq API",
+   "base_url": "https://api.groq.com/openai/v1",
+   "models": [
+    "llama-3.3-70b-versatile",
+    "meta-llama/llama-4-maverick-17b-128e-instruct",
+    "qwen/qwen3-32b",
+    "openai/gpt-oss-120b"
+   ],
+   "models_policy": "live",
+   "login_url": "https://console.groq.com/keys"
+  },
+  {
+   "id": "api-huggingface",
+   "name": "HuggingFace Inference",
+   "base_url": "https://router.huggingface.co/v1",
+   "models": [
+    "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+    "MiniMaxAI/MiniMax-M3.1-Flash",
+    "Qwen/Qwen3.8-27B",
+    "meta-models/Muse-Spark-Open-816B-A42B",
+    "reflection/Beam-1.0-501B-A23B",
+    "deepseek-ai/DeepSeek-V4.1-Flash",
+    "zai-org/GLM-5.3-Flash",
+    "meta-llama/Llama-3.1-8B-Instruct"
+   ],
+   "models_policy": "live",
+   "login_url": "https://huggingface.co/settings/tokens"
+  },
+  {
+   "id": "api-hyperbolic",
+   "name": "Hyperbolic AI",
+   "base_url": "https://api.hyperbolic.xyz/v1",
+   "models": [
+    "Qwen/QwQ-32B",
+    "deepseek-ai/DeepSeek-R1",
+    "deepseek-ai/DeepSeek-V3",
+    "meta-llama/Llama-3.3-70B-Instruct",
+    "meta-llama/Llama-3.2-3B-Instruct",
+    "Qwen/Qwen2.5-72B-Instruct",
+    "Qwen/Qwen2.5-Coder-32B-Instruct",
+    "NousResearch/Hermes-3-Llama-3.1-70B"
+   ],
+   "models_policy": "live",
+   "login_url": "https://app.hyperbolic.xyz/settings"
+  },
+  {
+   "id": "api-jina",
+   "name": "Jina AI",
+   "base_url": "https://api.jina.ai/v1",
+   "models": [],
+   "models_policy": "live",
+   "login_url": "https://jina.ai/"
+  },
+  {
+   "id": "api-kimchi",
+   "name": "Kimchi",
+   "base_url": "https://llm.kimchi.dev/openai/v1",
+   "models": [
+    "minimax-m3",
+    "kimi-k2.7",
+    "kimi-k2.6",
+    "kimi-k2.5",
+    "nemotron-3-ultra-fp4",
+    "minimax-m2.7",
+    "claude-opus-4-6",
+    "claude-sonnet-4-6"
+   ],
+   "models_policy": "live",
+   "login_url": "https://app.kimchi.dev"
+  },
+  {
+   "id": "api-lanyun",
+   "name": "蓝耘（LANYUN）MaaS",
+   "base_url": "https://maas-api.lanyun.net/v1",
+   "models": [
+    "/maas/deepseek-ai/DeepSeek-V3.2",
+    "automodel",
+    "kimi-k3",
+    "kimi-k2.7-code",
+    "glm-5.3",
+    "glm-5.3-flash",
+    "/maas/minimax/MiniMax-M2.5",
+    "minimax-m2.7"
+   ],
+   "models_policy": "live",
+   "login_url": "https://maas.lanyun.net/#/system/apiKey"
+  },
+  {
+   "id": "api-lightning",
+   "name": "Lightning AI",
+   "base_url": "https://lightning.ai/api/v1",
+   "models": [
+    "lightning-ai/Qwen3.8-27B"
+   ],
+   "models_policy": "live",
+   "login_url": "https://lightning.ai/lightning-ai/model-apis/models"
+  },
+  {
+   "id": "api-llm7",
+   "name": "LLM7.io",
+   "base_url": "https://api.llm7.io/v1",
+   "models": [
+    "claude-opus-5",
+    "kimi-k3",
+    "DeepSeek-V4.1-Flash",
+    "Inkling-Small",
+    "L3-8B-Lunaris-v1-Turbo",
+    "Voxtral-Mini-3B-2507",
+    "Voxtral-Small-24B-2507",
+    "anthropic/claude-opus-4-6"
+   ],
+   "models_policy": "live",
+   "login_url": "https://dash.llm7.io/"
+  },
+  {
+   "id": "api-longcat",
+   "name": "美团 LongCat",
+   "base_url": "https://api.longcat.chat/openai/v1",
+   "models": [
+    "LongCat-2.0"
+   ],
+   "models_policy": "live",
+   "login_url": "https://longcat.chat/platform"
+  },
+  {
+   "id": "api-minimax-global",
+   "name": "MiniMax 国际站",
+   "base_url": "https://api.minimax.io/v1",
+   "models": [
+    "MiniMax-M3.1-Flash-Preview",
+    "MiniMax-M2.7",
+    "MiniMax-M2.5"
+   ],
+   "models_policy": "live",
+   "login_url": "https://platform.minimax.io/user-center/basic-information/interface-key"
+  },
+  {
+   "id": "api-minimax",
+   "name": "MiniMax API",
+   "base_url": "https://api.minimax.chat/v1",
+   "models": [
+    "MiniMax-M3",
+    "MiniMax-M2.7",
+    "MiniMax-M2.5",
+    "MiniMax-M2.1"
+   ],
+   "models_policy": "live",
+   "login_url": "https://platform.minimaxi.com/"
+  },
+  {
+   "id": "api-mistral-codestral",
+   "name": "Mistral Codestral",
+   "base_url": "https://codestral.mistral.ai/v1",
+   "models": [
+    "codestral-latest"
+   ],
+   "models_policy": "none",
+   "login_url": "https://console.mistral.ai/"
+  },
+  {
+   "id": "api-mistral",
+   "name": "Mistral AI",
+   "base_url": "https://api.mistral.ai/v1",
+   "models": [],
+   "models_policy": "live",
+   "login_url": "https://console.mistral.ai/api-keys/"
+  },
+  {
+   "id": "api-modelscope",
+   "name": "魔搭 ModelScope API",
+   "base_url": "https://api-inference.modelscope.cn/v1",
+   "models": [
+    "deepseek-ai/DeepSeek-V4-Flash-0731",
+    "deepseek-ai/DeepSeek-V4-Pro",
+    "deepseek-ai/DeepSeek-V4-Pro-0813",
+    "deepseek-ai/DeepSeek-V4.1-Flash",
+    "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+    "early-access/EA-29B-A4B",
+    "MedAIBase/AntAngelMed",
+    "meituan-longcat/LongCat-Flash-Lite"
+   ],
+   "models_policy": "live",
+   "login_url": "https://modelscope.cn/my/myaccesstoken"
+  },
+  {
+   "id": "api-moonshot-global",
+   "name": "Kimi 国际站（Moonshot AI）",
+   "base_url": "https://api.moonshot.ai/v1",
+   "models": [
+    "kimi-k2.5",
+    "kimi-k2.6",
+    "kimi-k2.7-code",
+    "kimi-k2.7-code-highspeed"
+   ],
+   "models_policy": "live",
+   "login_url": "https://platform.moonshot.ai/console/api-keys"
+  },
+  {
+   "id": "api-moonshot",
+   "name": "Kimi 月之暗面 API",
+   "base_url": "https://api.moonshot.cn/v1",
+   "models": [
+    "kimi-k2.5",
+    "kimi-k2.6",
+    "kimi-k2.7-code",
+    "kimi-k2.7-code-highspeed",
+    "kimi-k3",
+    "kimi-k3-fast",
+    "kimi-latest"
+   ],
+   "models_policy": "live",
+   "login_url": "https://platform.moonshot.cn/"
+  },
+  {
+   "id": "api-morph",
+   "name": "Morph LLM",
+   "base_url": "https://api.morphllm.com/v1",
+   "models": [
+    "morph-v3-large",
+    "morph-v3-fast",
+    "morph-qwen35-397b",
+    "morph-minimax27-230b",
+    "morph-qwen36-27b",
+    "morph-dsv4flash"
+   ],
+   "models_policy": "live",
+   "login_url": "https://morphllm.com"
+  },
+  {
+   "id": "api-nararoute",
+   "name": "NaraRoute",
+   "base_url": "https://router.bynara.id/v1",
+   "models": [
+    "kimi-k3-free"
+   ],
+   "models_policy": "live",
+   "login_url": "https://router.bynara.id/keys"
+  },
+  {
+   "id": "api-nebius",
+   "name": "Nebius Token Factory",
+   "base_url": "https://api.tokenfactory.nebius.com/v1",
+   "models": [
+    "meta-llama/Llama-3.3-70B-Instruct",
+    "Qwen/Qwen3-30B-A3B"
+   ],
+   "models_policy": "live",
+   "login_url": "https://tokenfactory.nebius.com/project/api-keys"
+  },
+  {
+   "id": "api-nous",
+   "name": "Nous Portal",
+   "base_url": "https://inference-api.nousresearch.com/v1",
+   "models": [],
+   "models_policy": "live",
+   "login_url": "https://portal.nousresearch.com"
+  },
+  {
+   "id": "api-novita",
+   "name": "Novita AI",
+   "base_url": "https://api.novita.ai/openai/v1",
+   "models": [
+    "deepseek/deepseek-v4-flash-0731"
+   ],
+   "models_policy": "live",
+   "login_url": "https://novita.ai/settings/key-management"
+  },
+  {
+   "id": "api-nvidia",
+   "name": "NVIDIA NIM",
+   "base_url": "https://integrate.api.nvidia.com/v1",
+   "models": [
+    "deepseek-ai/deepseek-v4.1-flash",
+    "z-ai/glm-5.3",
+    "z-ai/glm-5.3-flash",
+    "minimaxai/minimax-m3.1-flash",
+    "moonshotai/kimi-k2.6",
+    "nvidia/nemotron-3-ultra-550b-a55b",
+    "nvidia/nemotron-3-super-120b-a12b",
+    "nvidia/nemotron-3.5-super-vl-120b-a12b"
+   ],
+   "models_policy": "live",
+   "login_url": "https://build.nvidia.com"
+  },
+  {
+   "id": "api-ocoolai",
+   "name": "ocoolAI",
+   "base_url": "https://api.ocoolai.com/v1",
+   "models": [],
+   "models_policy": "live",
+   "login_url": "https://one.ocoolai.com/token"
+  },
+  {
+   "id": "api-ollama-cloud",
+   "name": "Ollama Cloud",
+   "base_url": "https://ollama.com/v1",
+   "models": [
+    "gpt-oss:120b",
+    "minimax-m3",
+    "beam",
+    "glm-5.2",
+    "kimi-k2.7-code",
+    "deepseek-v4-pro:0813",
+    "deepseek-v4.1-flash:1017",
+    "mistral-large-4"
+   ],
+   "models_policy": "live",
+   "login_url": "https://ollama.com/settings/keys"
+  },
+  {
+   "id": "api-openrouter",
+   "name": "OpenRouter API",
+   "base_url": "https://openrouter.ai/api/v1",
+   "models": [
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
+    "google/gemma-4-31b-it:free",
+    "google/gemma-4-26b-a4b-it:free",
+    "cohere/north-mini-code:free",
+    "thinkingmachines/inkling:free",
+    "poolside/laguna-s-2.1:free",
+    "nvidia/nemotron-3.5-lightning:free",
+    "liquid/lfm-2.5-2.6b:free",
+    "openai/gpt-6.1-terra"
+   ],
+   "models_policy": "live",
+   "login_url": "https://openrouter.ai/keys"
+  },
+  {
+   "id": "api-opper",
+   "name": "Opper",
+   "base_url": "https://api.opper.ai/v3/compat",
+   "models": [
+    "claude-sonnet-4-6"
+   ],
+   "models_policy": "live",
+   "login_url": "https://platform.opper.ai/"
+  },
+  {
+   "id": "api-orcarouter",
+   "name": "OrcaRouter",
+   "base_url": "https://api.orcarouter.ai/v1",
+   "models": [
+    "deepseek/deepseek-v4-flash-free"
+   ],
+   "models_policy": "live",
+   "login_url": "https://www.orcarouter.ai/console"
+  },
+  {
+   "id": "api-perplexity",
+   "name": "Perplexity 官方 API",
+   "base_url": "https://api.perplexity.ai",
+   "models": [
+    "sonar",
+    "sonar-pro",
+    "sonar-reasoning",
+    "sonar-reasoning-pro",
+    "sonar-deep-research"
+   ],
+   "models_policy": "static",
+   "login_url": "https://www.perplexity.ai/settings/api"
+  },
+  {
+   "id": "api-ph8",
+   "name": "PH8",
+   "base_url": "https://ph8.co/v1",
+   "models": [],
+   "models_policy": "live",
+   "login_url": "https://ph8.co/apiKey"
+  },
+  {
+   "id": "api-poe",
+   "name": "Poe API",
+   "base_url": "https://api.poe.com/v1",
+   "models": [
+    "claude-sonnet-4.5",
+    "assistant",
+    "grok-4.7",
+    "kimi-k3.1-pro",
+    "mistral-large-4",
+    "claude-sonnet-5.5",
+    "gemini-3.8-flash",
+    "gemini-omni-1.1-flash",
+    "nano-banana-2-lite",
+    "gemini-3.5-flash-lite"
+   ],
+   "models_policy": "live",
+   "login_url": "https://poe.com/api/keys"
+  },
+  {
+   "id": "api-poolside",
+   "name": "Poolside AI",
+   "base_url": "https://inference.poolside.ai/v1",
+   "models": [
+    "poolside/laguna-s-2.1",
+    "poolside/laguna-xs-2.1"
+   ],
+   "models_policy": "live",
+   "login_url": "https://platform.poolside.ai/"
+  },
+  {
+   "id": "api-ppio",
+   "name": "PPIO 派欧云 API",
+   "base_url": "https://api.ppinfra.com/v3/openai",
+   "models": [
+    "zai-org/glm-5",
+    "zai-org/glm-4.7",
+    "moonshotai/kimi-k2.5",
+    "minimax/minimax-m2.5",
+    "qwen/qwen3.5-122b-a10b",
+    "moonshotai/kimi-k3.1-pro-highspeed",
+    "moonshotai/kimi-k3.1-pro"
+   ],
+   "models_policy": "live",
+   "login_url": "https://ppio.com/settings/key-management"
+  },
+  {
+   "id": "api-qianfan",
+   "name": "百度千帆 API",
+   "base_url": "https://qianfan.baidubce.com/v2",
+   "models": [
+    "deepseek-v4-pro",
+    "deepseek-v4-flash",
+    "glm-5.2",
+    "glm-5.1",
+    "kimi-k2.6",
+    "qwen3.5-397b-a17b",
+    "qwen3.5-27b"
+   ],
+   "models_policy": "live",
+   "login_url": "https://console.bce.baidu.com/iam/"
+  },
+  {
+   "id": "api-qiniu",
+   "name": "七牛云 AI 推理",
+   "base_url": "https://api.qnaigc.com/v1",
+   "models": [
+    "meituan/longcat-flash-lite",
+    "qwen3-vl-30b-a3b-thinking",
+    "deepseek-r1-0528",
+    "deepseek-r1",
+    "doubao-1.5-pro-32k",
+    "doubao-1.5-thinking-pro",
+    "doubao-1.5-vision-pro",
+    "glm-4.5"
+   ],
+   "models_policy": "live",
+   "login_url": "https://portal.qiniu.com/ai-inference/api-key"
+  },
+  {
+   "id": "api-qwencloud-coding",
+   "name": "QwenCloud Coding Plan",
+   "base_url": "https://coding-intl.dashscope.aliyuncs.com/v1",
+   "models": [
+    "qwen3.5-plus",
+    "kimi-k2.5",
+    "glm-5",
+    "MiniMax-M2.5",
+    "qwen3-coder-next",
+    "qwen3-coder-plus",
+    "glm-4.7"
+   ],
+   "models_policy": "live",
+   "login_url": "https://home.qwencloud.com/api-keys"
+  },
+  {
+   "id": "api-qwencloud",
+   "name": "QwenCloud Token Plan",
+   "base_url": "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1",
+   "models": [
+    "qwen3.8-max-preview",
+    "qwen3.7-max",
+    "qwen3.7-plus",
+    "qwen3.6-flash",
+    "glm-5.2",
+    "deepseek-v4-pro"
+   ],
+   "models_policy": "live",
+   "login_url": "https://home.qwencloud.com/api-keys"
+  },
+  {
+   "id": "api-radeon-cloud",
+   "name": "AMD Radeon Cloud",
+   "base_url": "https://developer.amd.com.cn/radeon/v1",
+   "models": [
+    "DeepSeek-V4-Pro",
+    "DeepSeek-V4-Flash",
+    "GLM-5.2",
+    "gpt-oss-120b",
+    "Kimi-K2.6",
+    "Qwen3.6-35B-A3B"
+   ],
+   "models_policy": "live",
+   "login_url": "https://developer.amd.com.cn/radeon/tokenfactory"
+  },
+  {
+   "id": "api-river",
+   "name": "River",
+   "base_url": "https://api.river.ai/v1",
+   "models": [],
+   "models_policy": "live",
+   "login_url": "https://console.river.ai/keys"
+  },
+  {
+   "id": "api-sambanova",
+   "name": "SambaNova",
+   "base_url": "https://api.sambanova.ai/v1",
+   "models": [
+    "Meta-Llama-3.3-70B-Instruct"
+   ],
+   "models_policy": "live",
+   "login_url": "https://cloud.sambanova.ai/apis"
+  },
+  {
+   "id": "api-scaleway",
+   "name": "Scaleway",
+   "base_url": "https://api.scaleway.ai/v1",
+   "models": [
+    "deepseek/deepseek-v4-flash"
+   ],
+   "models_policy": "live",
+   "login_url": "https://console.scaleway.com/iam/api-keys"
+  },
+  {
+   "id": "api-siliconflow",
+   "name": "SiliconFlow",
+   "base_url": "https://api.siliconflow.com/v1",
+   "models": [
+    "deepseek-ai/DeepSeek-V4-Pro",
+    "deepseek-ai/DeepSeek-V4-Flash",
+    "deepseek-ai/DeepSeek-V3.2",
+    "deepseek-ai/DeepSeek-V3.2-Exp",
+    "deepseek-ai/DeepSeek-V3.1",
+    "deepseek-ai/DeepSeek-V3.1-Terminus",
+    "deepseek-ai/DeepSeek-R1",
+    "Qwen/Qwen3.5-397B-A17B",
+    "Qwen/Qwen3.5-122B-A10B",
+    "zai-org/GLM-5.1",
+    "zai-org/GLM-5",
+    "moonshotai/Kimi-K2.6",
+    "moonshotai/Kimi-K2.5",
+    "openai/gpt-oss-120b",
+    "MiniMaxAI/MiniMax-M2.5",
+    "inclusionAI/Ling-flash-2.0",
+    "Qwen/Qwen3-32B"
+   ],
+   "models_policy": "live",
+   "login_url": "https://cloud.siliconflow.com/account/ak"
+  },
+  {
+   "id": "api-sophnet",
+   "name": "SophNet 算力科技",
+   "base_url": "https://www.sophnet.com/api/open-apis/v1",
+   "models": [
+    "DeepSeek-R1-0528",
+    "DeepSeek-v3"
+   ],
+   "models_policy": "live",
+   "login_url": "https://sophnet.com/#/project/key"
+  },
+  {
+   "id": "api-stepfun",
+   "name": "阶跃星辰 API",
+   "base_url": "https://api.stepfun.com/v1",
+   "models": [
+    "step-3-7-flash",
+    "step-3-5-flash",
+    "step-2-16k",
+    "step-1-32k"
+   ],
+   "models_policy": "live",
+   "login_url": "https://platform.stepfun.com/"
+  },
+  {
+   "id": "api-tencent",
+   "name": "Tencent Hunyuan",
+   "base_url": "https://api.hunyuan.cloud.tencent.com/v1",
+   "models": [
+    "hunyuan-turbos-latest",
+    "hunyuan-t1-latest"
+   ],
+   "models_policy": "live",
+   "login_url": "https://console.cloud.tencent.com/hunyuan/api-key"
+  },
+  {
+   "id": "api-together",
+   "name": "Together AI",
+   "base_url": "https://api.together.ai/v1",
+   "models": [
+    "deepseek-ai/DeepSeek-V4-Pro",
+    "zai-org/GLM-5",
+    "openai/gpt-oss-120b",
+    "openai/gpt-oss-20b",
+    "moonshotai/Kimi-K2.6",
+    "MiniMaxAI/MiniMax-M2.7",
+    "Qwen/Qwen3.6-Plus"
+   ],
+   "models_policy": "live",
+   "login_url": "https://api.together.ai/settings/projects/~current/api-keys"
+  },
+  {
+   "id": "api-tokendance",
+   "name": "TokenDance",
+   "base_url": "https://tokendance.space/gateway/v1",
+   "models": [],
+   "models_policy": "live",
+   "login_url": "https://tokendance.space/keys"
+  },
+  {
+   "id": "api-tokenhub",
+   "name": "腾讯 TokenHub（MaaS）",
+   "base_url": "https://tokenhub.tencentmaas.com/v1",
+   "models": [
+    "deepseek-v4-pro",
+    "deepseek-v4-flash",
+    "glm-5.2",
+    "glm-5.1",
+    "kimi-k2.6",
+    "minimax-m3",
+    "qwen3.5-plus"
+   ],
+   "models_policy": "live",
+   "login_url": "https://console.cloud.tencent.com/tokenhub/apikey"
+  },
+  {
+   "id": "api-tokenrouter",
+   "name": "TokenRouter",
+   "base_url": "https://api.tokenrouter.com/v1",
+   "models": [
+    "anthropic/claude-haiku-4.5",
+    "anthropic/claude-sonnet-4.6",
+    "anthropic/claude-opus-4.8",
+    "anthropic/claude-opus-4.8-fast",
+    "openai/gpt-5.4",
+    "openai/gpt-5.4-mini",
+    "openai/gpt-5.4-pro",
+    "openai/gpt-5.5",
+    "openai/gpt-5.6-sol",
+    "google/gemini-3.5-flash",
+    "google/gemini-3.6-flash",
+    "deepseek/deepseek-v4-flash",
+    "deepseek/deepseek-v4-pro",
+    "qwen/qwen3-coder-next",
+    "qwen/qwen3.7-max",
+    "qwen/qwen3.8-max",
+    "moonshotai/kimi-k2.7-code",
+    "moonshotai/kimi-k3-free",
+    "z-ai/glm-5.3-free",
+    "z-ai/glm-5.2",
+    "z-ai/glm-5-turbo",
+    "x-ai/grok-4.5"
+   ],
+   "models_policy": "live",
+   "login_url": "https://www.tokenrouter.com/"
+  },
+  {
+   "id": "api-venice",
+   "name": "Venice AI",
+   "base_url": "https://api.venice.ai/api/v1",
+   "models": [
+    "venice-uncensored-1-2",
+    "zai-org-glm-5",
+    "qwen3-235b-a22b-instruct-2507",
+    "qwen3-coder-480b-a35b-instruct-turbo",
+    "qwen3-vl-235b-a22b",
+    "deepseek-v4-pro",
+    "llama-3.3-70b",
+    "hermes-3-llama-3.1-405b",
+    "mistral-small-3-2-24b-instruct"
+   ],
+   "models_policy": "live",
+   "login_url": "https://venice.ai/settings/api"
+  },
+  {
+   "id": "api-volcengine",
+   "name": "火山方舟 API",
+   "base_url": "https://ark.cn-beijing.volces.com/api/v3",
+   "models": [
+    "Doubao-Seed-2.0-Code",
+    "Doubao-Seed-2.0-pro",
+    "Doubao-Seed-2.0-lite",
+    "Doubao-Seed-Code",
+    "DeepSeek-V4-Flash",
+    "DeepSeek-V4-Pro",
+    "GLM-5.1",
+    "MiniMax-M2.7",
+    "Kimi-K2.6"
+   ],
+   "models_policy": "live",
+   "login_url": "https://console.volcengine.com/ark"
+  },
+  {
+   "id": "api-voyageai",
+   "name": "Voyage AI",
+   "base_url": "https://api.voyageai.com/v1",
+   "models": [],
+   "models_policy": "none",
+   "login_url": "https://dashboard.voyageai.com/organization/api-keys"
+  },
+  {
+   "id": "api-wafer",
+   "name": "Wafer",
+   "base_url": "https://pass.wafer.ai/v1",
+   "models": [
+    "DeepSeek-V4-Pro"
+   ],
+   "models_policy": "live",
+   "login_url": "https://www.wafer.ai/pass"
+  },
+  {
+   "id": "api-wandb",
+   "name": "W&B Inference",
+   "base_url": "https://api.inference.wandb.ai/v1",
+   "models": [
+    "openai/gpt-oss-20b"
+   ],
+   "models_policy": "live",
+   "login_url": "https://wandb.ai/settings"
+  },
+  {
+   "id": "api-xfyun",
+   "name": "讯飞星辰 MaaS API",
+   "base_url": "https://spark-api-open.xf-yun.com/v1",
+   "models": [],
+   "models_policy": "live",
+   "login_url": "https://console.xfyun.cn/"
+  },
+  {
+   "id": "api-xiaomi-tokenplan",
+   "name": "Xiaomi MiMo Token Plan",
+   "base_url": "https://token-plan-sgp.xiaomimimo.com/v1",
+   "models": [
+    "mimo-v2.5-pro",
+    "mimo-v2.5-pro-claude",
+    "mimo-v2.5",
+    "mimo-v2-pro",
+    "mimo-v2-omni"
+   ],
+   "models_policy": "live",
+   "login_url": "https://mimo.xiaomi.com"
+  },
+  {
+   "id": "api-xirang",
+   "name": "天翼云 息壤",
+   "base_url": "https://wishub-x1.ctyun.cn/v1",
+   "models": [],
+   "models_policy": "live",
+   "login_url": "https://huiju.ctyun.cn/service/serviceGroup"
+  },
+  {
+   "id": "api-xkiro",
+   "name": "xKiro",
+   "base_url": "https://api.xkiro.com/v1",
+   "models": [
+    "qwen/qwen3.7-flash:free"
+   ],
+   "models_policy": "live",
+   "login_url": "https://xkiro.com/dashboard/api/keys"
+  },
+  {
+   "id": "api-zai",
+   "name": "Z.AI 国际站 API（GLM）",
+   "base_url": "https://api.z.ai/api/paas/v4",
+   "models": [
+    "glm-5.3",
+    "glm-5.3-flash",
+    "glm-5.2",
+    "glm-5.1",
+    "glm-5-turbo",
+    "glm-5",
+    "glm-4.7",
+    "glm-4.6v",
+    "glm-4.7-flash"
+   ],
+   "models_policy": "static",
+   "login_url": "https://z.ai/manage-apikey/apikey-list"
+  },
+  {
+   "id": "api-zenmux",
+   "name": "ZenMux",
+   "base_url": "https://zenmux.ai/api/v1",
+   "models": [
+    "minimax/minimax-h3-highspeed",
+    "minimax/minimax-h3-lite",
+    "moonshotai/kimi-k3.1-pro-highspeed",
+    "moonshotai/kimi-k3.1-pro",
+    "minimax/minimax-m3.1-flash",
+    "deepseek/deepseek-v4.1-flash",
+    "atria-asi/atria-dawn",
+    "minimax/minimax-h3-fast"
+   ],
+   "models_policy": "live",
+   "login_url": "https://zenmux.ai/platform/pay-as-you-go"
+  },
+  {
+   "id": "api-zhipu",
+   "name": "智谱 BigModel API",
+   "base_url": "https://open.bigmodel.cn/api/paas/v4",
+   "models": [
+    "glm-5.3",
+    "glm-5.3-flash",
+    "glm-5.2",
+    "glm-5.1",
+    "glm-5-turbo",
+    "glm-5",
+    "glm-4.7",
+    "glm-4.6v"
+   ],
+   "models_policy": "live",
+   "login_url": "https://open.bigmodel.cn/usercenter/apikeys"
+  },
+  {
+   "id": "codex",
+   "name": "Codex（自有 Key）",
+   "base_url": "https://api.openai.com/v1",
+   "models": [
+    "gpt-5.1",
+    "gpt-5.1-mini"
+   ],
+   "models_policy": "static",
+   "login_url": ""
+  },
+  {
+   "id": "free-agentrouter",
+   "name": "AgentRouter（公益）",
+   "base_url": "https://agentrouter.org/v1",
+   "models": [],
+   "models_policy": "live",
+   "login_url": "https://agentrouter.org/register?aff=jnrM"
+  },
+  {
+   "id": "free-anyrouter",
+   "name": "AnyRouter（公益）",
+   "base_url": "https://anyrouter.top/v1",
+   "models": [],
+   "models_policy": "live",
+   "login_url": "https://anyrouter.top/register?aff=pG9m"
+  },
+  {
+   "id": "free-berf",
+   "name": "BER分公益站（公益）",
+   "base_url": "https://ai.berf1.cn/v1",
+   "models": [
+    "gpt-6-astra",
+    "gpt-6-sol",
+    "grok-4.7",
+    "deepseek-v4-flash",
+    "deepseek-v4.1-flash",
+    "deepseek-v3.2",
+    "hy3",
+    "step-5-preview"
+   ],
+   "models_policy": "live",
+   "login_url": "https://ai.berf1.cn/sign-up?aff=RQvt"
+  },
+  {
+   "id": "free-cmapi",
+   "name": "CM-API 公益站（公益）",
+   "base_url": "https://api.chengmo.cc.cd/v1",
+   "models": [
+    "gemini-3.7-flash",
+    "glm-5.3-flash",
+    "glm-5.2",
+    "deepseek-v4.1-flash",
+    "kimi-k3",
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
+    "nvidia/nemotron-3-super-120b-a12b:free"
+   ],
+   "models_policy": "live",
+   "login_url": "https://api.chengmo.cc.cd/sign-up?aff=lz0Q"
+  },
+  {
+   "id": "free-hkai",
+   "name": "hkai（公益）",
+   "base_url": "https://share.hkai25.top/v1",
+   "models": [
+    "deepseek-v4.1-flash"
+   ],
+   "models_policy": "live",
+   "login_url": "https://share.hkai25.top/sign-up?aff=0qe8"
+  },
+  {
+   "id": "free-huan",
+   "name": "Huan API（公益）",
+   "base_url": "https://ai.huan666.de/v1",
+   "models": [],
+   "models_policy": "live",
+   "login_url": "https://ai.huan666.de/sign-up?aff=npLD"
+  },
+  {
+   "id": "free-kemeng",
+   "name": "可萌中转站（公益）",
+   "base_url": "https://api456.me/v1",
+   "models": [
+    "claude-opus-4-6",
+    "claude-sonnet-4-6",
+    "claude-sonnet-4-5",
+    "gpt-5.4",
+    "gpt-5.3-codex",
+    "gemini-3.1-pro",
+    "gemini-2.5-pro",
+    "gemini-2.5-flash",
+    "glm-5.2",
+    "glm-5.1",
+    "deepseek-v4-pro",
+    "deepseek-v4-flash"
+   ],
+   "models_policy": "live",
+   "login_url": "https://api456.me/register?aff=76S3"
+  },
+  {
+   "id": "free-kuaipao",
+   "name": "快跑 API（公益）",
+   "base_url": "https://kuaipao.ai/v1",
+   "models": [
+    "claude-opus-5",
+    "claude-opus-4-8",
+    "claude-opus-4-7",
+    "claude-opus-4-6",
+    "claude-sonnet-5",
+    "claude-sonnet-4-6",
+    "claude-sonnet-4-5",
+    "claude-fable-5",
+    "gpt-6.1-sol",
+    "gpt-6-astra",
+    "gpt-6-sol",
+    "gpt-6-luna"
+   ],
+   "models_policy": "live",
+   "login_url": "https://kuaipao.ai/register?aff=tOJg"
+  },
+  {
+   "id": "free-naixi",
+   "name": "奶昔 New API（公益）",
+   "base_url": "https://newapi.naixi.net/v1",
+   "models": [],
+   "models_policy": "live",
+   "login_url": "https://newapi.naixi.net/login"
+  },
+  {
+   "id": "free-newapi",
+   "name": "New API 福利站（公益）",
+   "base_url": "https://new-api.abrdns.com/v1",
+   "models": [],
+   "models_policy": "live",
+   "login_url": "https://new-api.abrdns.com/register?aff=klPR"
+  },
+  {
+   "id": "free-nuomiaomiao",
+   "name": "糯喵喵 AI 驿站（公益）",
+   "base_url": "https://ai.yangwj.me/v1",
+   "models": [],
+   "models_policy": "live",
+   "login_url": "https://ai.yangwj.me/sign-up?aff=gs6u"
+  },
+  {
+   "id": "free-onomeo",
+   "name": "onomeo（公益）",
+   "base_url": "https://onomeo.com/v1",
+   "models": [],
+   "models_policy": "live",
+   "login_url": "https://onomeo.com/?ref=AC-U4P69Q"
+  },
+  {
+   "id": "free-pmapi",
+   "name": "PM-API（公益）",
+   "base_url": "https://xn--wnup5g6so4wn.de5.net/v1",
+   "models": [],
+   "models_policy": "live",
+   "login_url": "https://xn--wnup5g6so4wn.de5.net/sign-up?aff=9b8a"
+  },
+  {
+   "id": "free-pomelo",
+   "name": "Pomelo（公益）",
+   "base_url": "https://api.67.si/v1",
+   "models": [
+    "grok-4.7",
+    "qwen3.8-max",
+    "qwen3.7-max",
+    "qwen3.7-plus",
+    "openai/gpt-oss-120b"
+   ],
+   "models_policy": "live",
+   "login_url": "https://api.67.si/sign-up?aff=zpBO"
+  },
+  {
+   "id": "free-token",
+   "name": "Token 能量站（公益）",
+   "base_url": "https://factory.pub/v1",
+   "models": [
+    "claude-opus-5",
+    "claude-opus-4-8",
+    "claude-opus-4-7",
+    "claude-opus-4-6",
+    "claude-sonnet-5",
+    "claude-sonnet-4-6",
+    "claude-fable-5",
+    "gpt-6.1-sol",
+    "gpt-6-astra",
+    "gpt-6-sol",
+    "gpt-6-luna",
+    "gpt-5.6-sol"
+   ],
+   "models_policy": "live",
+   "login_url": "https://factory.pub/sign-up?aff=6oZK"
+  },
+  {
+   "id": "free-vsllm",
+   "name": "维云模型（公益）",
+   "base_url": "https://vsllm.cc/v1",
+   "models": [
+    "claude-opus-5",
+    "claude-opus-4-8",
+    "claude-opus-4-6",
+    "claude-sonnet-5",
+    "claude-sonnet-4-6",
+    "claude-fable-5",
+    "gpt-6.1-sol",
+    "gpt-6-astra",
+    "gpt-6-sol",
+    "gpt-6-luna",
+    "gpt-5.6-sol",
+    "gpt-5.6-terra"
+   ],
+   "models_policy": "live",
+   "login_url": "https://vsllm.cc/i/z2IN"
+  },
+  {
+   "id": "free-zerocat",
+   "name": "ZeroCat（公益）",
+   "base_url": "https://zero.cat/v1",
+   "models": [
+    "claude-opus-5",
+    "claude-opus-4-8",
+    "claude-opus-4-7",
+    "claude-opus-4-6",
+    "claude-sonnet-5",
+    "claude-sonnet-4-6",
+    "claude-fable-5",
+    "gpt-6.1-sol",
+    "gpt-6-astra",
+    "gpt-6-sol",
+    "gpt-6-luna",
+    "gpt-5.6-sol"
+   ],
+   "models_policy": "live",
+   "login_url": "https://zero.cat/sign-up?aff=esyf"
+  },
+  {
+   "id": "kimi-code",
+   "name": "Kimi Coding（直连端点）",
+   "base_url": "https://api.kimi.com/coding/v1",
+   "models": [
+    "kimi-k2.7-code"
+   ],
+   "models_policy": "static",
+   "login_url": ""
+  },
+  {
+   "id": "lobster",
+   "name": "网易 Lobster AI（有道龙虾）",
+   "base_url": "https://lobsterai-server.youdao.com/api/proxy/v1",
+   "models": [
+    "glm-5.3",
+    "deepseek-v4-flash",
+    "deepseek-v4-pro",
+    "kimi-k2.7-code",
+    "qwen3.8-max"
+   ],
+   "models_policy": "static",
+   "login_url": "https://lobsterai.youdao.com/portal#/login"
+  },
+  {
+   "id": "minimax",
+   "name": "MiniMax Code（网页版·设备码）",
+   "base_url": "https://agent.minimax.cn/v1",
+   "models": [
+    "minimax-m3",
+    "minimax-m2.7",
+    "minimax-m2.5",
+    "MiniMax-M3.1-Flash-Preview"
+   ],
+   "models_policy": "live",
+   "login_url": "https://account.minimax.cn"
+  },
+  {
+   "id": "search1api",
+   "name": "Search1API（联网搜索）",
+   "base_url": "https://api.search1api.com",
+   "models": [
+    "search",
+    "news",
+    "ask",
+    "crawl",
+    "sitemap",
+    "trending"
+   ],
+   "models_policy": "static",
+   "login_url": "https://s1.dev/"
+  },
+  {
+   "id": "sub-claude",
+   "name": "Anthropic Claude Code",
+   "base_url": "https://api.anthropic.com/v1",
+   "models": [
+    "claude-sonnet-4-20250514",
+    "claude-opus-4-20250514",
+    "claude-3-5-sonnet-20241022"
+   ],
+   "models_policy": "live",
+   "login_url": "https://claude.ai/login"
+  },
+  {
+   "id": "sub-codex",
+   "name": "OpenAI Codex",
+   "base_url": "https://api.openai.com/v1",
+   "models": [
+    "gpt-6-astra",
+    "gpt-6-sol",
+    "gpt-6-luna",
+    "gpt-6.1-sol",
+    "gpt-5.6-sol",
+    "gpt-5.6-terra",
+    "gpt-5.6-luna",
+    "gpt-5.5",
+    "gpt-5.4",
+    "gpt-5.4-mini",
+    "gpt-5.3-codex-spark"
+   ],
+   "models_policy": "live",
+   "login_url": "https://chatgpt.com/auth/login"
+  },
+  {
+   "id": "sub-copilot",
+   "name": "GitHub Copilot",
+   "base_url": "https://api.githubcopilot.com",
+   "models": [],
+   "models_policy": "live",
+   "login_url": "https://github.com/settings/copilot"
+  },
+  {
+   "id": "sub-factory",
+   "name": "Factory（Droid）",
+   "base_url": "https://api.factory.ai",
+   "models": [],
+   "models_policy": "live",
+   "login_url": "https://app.factory.ai"
+  },
+  {
+   "id": "sub-grok",
+   "name": "xAI Grok",
+   "base_url": "https://api.x.ai/v1",
+   "models": [
+    "grok-4.6",
+    "grok-4.5",
+    "grok-4",
+    "grok-4-fast-reasoning",
+    "grok-code-fast-1",
+    "grok-3"
+   ],
+   "models_policy": "live",
+   "login_url": "https://grok.com"
+  },
+  {
+   "id": "sub-kimi-ai",
+   "name": "Kimi Code 国际站",
+   "base_url": "https://api.kimi.ai/coding/v1",
+   "models": [
+    "kimi-k2.7-code",
+    "kimi-k2.7-code-highspeed",
+    "kimi-k3",
+    "kimi-k3-fast",
+    "kimi-k2.6",
+    "kimi-for-coding",
+    "kimi-latest"
+   ],
+   "models_policy": "live",
+   "login_url": "https://kimi.com/login"
+  },
+  {
+   "id": "sub-kimi",
+   "name": "Kimi Code 国内站",
+   "base_url": "https://api.kimi.com/coding/v1",
+   "models": [
+    "kimi-k3",
+    "kimi-for-coding",
+    "kimi-k2.7-code",
+    "kimi-k2.7-code-highspeed",
+    "kimi-k2.6",
+    "kimi-k2.5",
+    "kimi-k2.5-thinking",
+    "kimi-latest"
+   ],
+   "models_policy": "live",
+   "login_url": "https://kimi.moonshot.cn"
+  },
+  {
+   "id": "sub-meta",
+   "name": "Meta Muse",
+   "base_url": "https://api.meta.ai/v1",
+   "models": [
+    "meta-muse"
+   ],
+   "models_policy": "static",
+   "login_url": "https://muse.ai/login"
+  },
+  {
+   "id": "sub-zed",
+   "name": "Zed（Zed 托管模型）",
+   "base_url": "https://cloud.zed.dev",
+   "models": [],
+   "models_policy": "live",
+   "login_url": "https://zed.dev"
+  }
+ ]
+}
