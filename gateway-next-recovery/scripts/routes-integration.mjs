@@ -157,16 +157,108 @@ try {
   assert.equal(broken.status, 409, JSON.stringify(broken.value));
   assert.equal(broken.value.error.code, 'ROUTE_TARGET_UNAVAILABLE');
   // A target that lost its model is not callable, so the catalog must stop
-  // advertising the alias too: an agent that discovered it here would read the
-  // 409 as an upstream fault rather than a routing problem.
+  // advertising that alias: an agent that discovered it here would read the 409
+  // as an upstream fault rather than a routing problem. Alpha serves a real
+  // model of the same name, but it is advertised only in its explicit
+  // `model@source` form — the bare name belonged to the alias.
   const staleCatalog = await fetch(base + '/v1/models', { headers: { authorization: `Bearer ${key}` } }).then(r => r.json());
-  assert.ok(!staleCatalog.data.some(entry => entry.id === 'unique-model'), JSON.stringify(staleCatalog.data));
+  const bare = staleCatalog.data.filter(entry => entry.id === 'unique-model');
+  assert.deepEqual(bare, [], `the broken alias must leave the catalog: ${JSON.stringify(staleCatalog.data)}`);
+  assert.ok(
+    staleCatalog.data.some(entry => entry.id === `unique-model@${alpha}`),
+    'the underlying model stays addressable through its explicit form',
+  );
   // Restoring the target model revives the alias.
   await api(`/sources/${beta}`, 'PUT', { name: 'B', base_url, auth_kind: 'none', models: ['shared-model', 'renamed-target'], enabled: true, allow_private: true });
   assert.equal((await chat('unique-model')).status, 200);
   const liveCatalog = await fetch(base + '/v1/models', { headers: { authorization: `Bearer ${key}` } }).then(r => r.json());
   assert.ok(liveCatalog.data.some(entry => entry.id === 'unique-model'));
   pass('broken alias targets fail loudly, leave the catalog, and recover');
+
+  // 10. A failover chain: an alias with two targets keeps working when the
+  //     first one becomes unavailable, without the client knowing.
+  const chain = await api('/routes', 'PUT', {
+    alias: 'chained',
+    targets: [
+      { source_id: alpha, model: 'shared-model' },
+      { source_id: beta, model: 'renamed-target' },
+    ],
+  });
+  assert.equal(chain.status, 201, JSON.stringify(chain.value));
+  assert.equal(chain.value.source_id, alpha, 'the first target stays the alias primary');
+  // Primary is usable, so it answers.
+  assert.equal((await chat('chained')).status, 200);
+  assert.equal(seenModels.at(-1), 'shared-model');
+  // Disable the primary source: the alias must fall through to the second
+  // target rather than failing, because a chain exists precisely for this.
+  await api(`/sources/${alpha}`, 'PUT', { name: 'A', base_url, auth_kind: 'none', models: ['shared-model', 'unique-model'], enabled: false, allow_private: true });
+  const failedOver = await chat('chained');
+  assert.equal(failedOver.status, 200, JSON.stringify(failedOver.value));
+  assert.equal(seenModels.at(-1), 'renamed-target', 'the chain must use its fallback target');
+  await api(`/sources/${alpha}`, 'PUT', { name: 'A', base_url, auth_kind: 'none', models: ['shared-model', 'unique-model'], enabled: true, allow_private: true });
+  pass('a failover chain falls through to the next available target');
+
+  // 11. When every target is unavailable the alias fails loudly, and a chain
+  //     with a duplicate destination is refused at write time.
+  await api(`/sources/${alpha}`, 'PUT', { name: 'A', base_url, auth_kind: 'none', models: ['shared-model', 'unique-model'], enabled: false, allow_private: true });
+  await api(`/sources/${beta}`, 'PUT', { name: 'B', base_url, auth_kind: 'none', models: ['shared-model'], enabled: false, allow_private: true });
+  const allDown = await chat('chained');
+  assert.equal(allDown.status, 409, JSON.stringify(allDown.value));
+  assert.equal(allDown.value.error.code, 'ROUTE_TARGET_UNAVAILABLE');
+  const duplicate = await api('/routes', 'PUT', {
+    alias: 'dup',
+    targets: [
+      { source_id: alpha, model: 'shared-model' },
+      { source_id: alpha, model: 'shared-model' },
+    ],
+  });
+  assert.equal(duplicate.status, 400);
+  const tooMany = await api('/routes', 'PUT', {
+    alias: 'many',
+    targets: Array.from({ length: 9 }, () => ({ source_id: alpha, model: 'shared-model' })),
+  });
+  assert.equal(tooMany.status, 400);
+  // Restore both sources: later assertions must not inherit a disabled source.
+  await api(`/sources/${alpha}`, 'PUT', { name: 'A', base_url, auth_kind: 'none', models: ['shared-model', 'unique-model'], enabled: true, allow_private: true });
+  await api(`/sources/${beta}`, 'PUT', { name: 'B', base_url, auth_kind: 'none', models: ['shared-model', 'renamed-target'], enabled: true, allow_private: true });
+  pass('an exhausted chain fails as ROUTE_TARGET_UNAVAILABLE and bad chains are refused');
+
+  // 12. Deleting the alias removes its chain too, so a later alias of the same
+  //     name cannot inherit stale fallbacks. Uses its own alias so the earlier
+  //     assertions' state is untouched.
+  const ghostAlias = 'ghost-chain';
+  // Both targets must be callable right now, or the route is refused at write
+  // time; beta no longer serves `renamed-target` at this point in the run.
+  await api(`/sources/${beta}`, 'PUT', { name: 'B', base_url, auth_kind: 'none', models: ['shared-model', 'renamed-target'], enabled: true, allow_private: true });
+  await api('/routes', 'PUT', {
+    alias: ghostAlias,
+    targets: [
+      { source_id: alpha, model: 'shared-model' },
+      { source_id: beta, model: 'renamed-target' },
+    ],
+  });
+  assert.equal((await chat(ghostAlias)).status, 200);
+  await api(`/sources/${alpha}`, 'PUT', { name: 'A', base_url, auth_kind: 'none', models: ['shared-model', 'unique-model'], enabled: false, allow_private: true });
+  // The fallback answers, so the chain is live.
+  assert.equal((await chat(ghostAlias)).status, 200);
+  // Delete the route and recreate it with only the primary target. Do the
+  // rewrite while alpha is still enabled: a route to a disabled source cannot be
+  // written at all, and that refusal would mask what this step is testing.
+  await api(`/sources/${alpha}`, 'PUT', { name: 'A', base_url, auth_kind: 'none', models: ['shared-model', 'unique-model'], enabled: true, allow_private: true });
+  assert.equal((await api(`/routes/${ghostAlias}`, 'DELETE')).status, 204);
+  assert.equal(
+    (await api('/routes', 'PUT', { alias: ghostAlias, source_id: alpha, model: 'shared-model' })).status,
+    201,
+  );
+  // Now disable the only target. If the old chain survived, the call would still
+  // succeed through the deleted fallback; it must instead fail as unavailable.
+  await api(`/sources/${alpha}`, 'PUT', { name: 'A', base_url, auth_kind: 'none', models: ['shared-model', 'unique-model'], enabled: false, allow_private: true });
+  const noGhost = await chat(ghostAlias);
+  assert.equal(noGhost.status, 409, JSON.stringify(noGhost.value));
+  await api(`/routes/${ghostAlias}`, 'DELETE');
+  // Restore alpha so nothing after this depends on a disabled source.
+  await api(`/sources/${alpha}`, 'PUT', { name: 'A', base_url, auth_kind: 'none', models: ['shared-model', 'unique-model'], enabled: true, allow_private: true });
+  pass('deleting a route discards its chain instead of leaving ghosts');
 
   console.log(`RESULT ${checks} route checks passed`);
 } finally {

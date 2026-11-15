@@ -29,49 +29,102 @@ pub async fn save(
 ) -> Result<(StatusCode, Json<ModelRoute>), ApiError> {
     let invalid = || ApiError::new(400, "INVALID_MODEL_ROUTE");
     let object = body.as_object().ok_or_else(invalid)?;
-    if object
-        .keys()
-        .any(|key| !matches!(key.as_str(), "alias" | "source_id" | "model"))
-    {
+    // Two shapes:
+    //   {alias, source_id, model}                  single target (unchanged)
+    //   {alias, targets: [{source_id, model}, …]}   ordered chain
+    //
+    // The chain form exists so an alias can keep working when its first target
+    // is rate limited. It is strictly opt-in: without `targets` the alias stays
+    // pinned to exactly one destination.
+    if object.keys().any(|key| {
+        !matches!(key.as_str(), "alias" | "source_id" | "model" | "targets")
+    }) {
         return Err(invalid());
     }
     let alias = object
         .get("alias")
         .and_then(Value::as_str)
         .ok_or_else(invalid)?;
-    let source_id = object
-        .get("source_id")
-        .and_then(Value::as_str)
-        .ok_or_else(invalid)?;
-    let model = object
-        .get("model")
-        .and_then(Value::as_str)
-        .ok_or_else(invalid)?;
-    if !valid_alias(alias) || model.is_empty() || model.len() > 256 || model.contains('@') {
+    if !valid_alias(alias) {
         return Err(invalid());
     }
-    let record = state
-        .store
-        .source(source_id)
-        .map_err(ApiError::storage)?
-        .ok_or_else(|| ApiError::new(404, "SOURCE_NOT_FOUND"))?;
-    if record.source.is_demo {
-        return Err(ApiError::new(400, "DEMO_READ_ONLY"));
+    let mut targets: Vec<(String, String)> = Vec::new();
+    if let Some(list) = object.get("targets") {
+        let list = list.as_array().ok_or_else(invalid)?;
+        if list.is_empty() || list.len() > MAX_ROUTE_TARGETS {
+            return Err(invalid());
+        }
+        for entry in list {
+            let entry = entry.as_object().ok_or_else(invalid)?;
+            if entry
+                .keys()
+                .any(|key| !matches!(key.as_str(), "source_id" | "model"))
+            {
+                return Err(invalid());
+            }
+            let source_id = entry
+                .get("source_id")
+                .and_then(Value::as_str)
+                .ok_or_else(invalid)?;
+            let model = entry
+                .get("model")
+                .and_then(Value::as_str)
+                .ok_or_else(invalid)?;
+            if model.is_empty() || model.len() > 256 || model.contains('@') {
+                return Err(invalid());
+            }
+            targets.push((source_id.to_owned(), model.to_owned()));
+        }
+        // The same destination twice in one chain would make the second entry
+        // unreachable and the chain's length misleading.
+        let mut seen = std::collections::HashSet::new();
+        if targets
+            .iter()
+            .any(|(source_id, model)| !seen.insert((source_id.clone(), model.clone())))
+        {
+            return Err(invalid());
+        }
+    } else {
+        let source_id = object
+            .get("source_id")
+            .and_then(Value::as_str)
+            .ok_or_else(invalid)?;
+        let model = object
+            .get("model")
+            .and_then(Value::as_str)
+            .ok_or_else(invalid)?;
+        if model.is_empty() || model.len() > 256 || model.contains('@') {
+            return Err(invalid());
+        }
+        targets.push((source_id.to_owned(), model.to_owned()));
     }
-    if !record.source.enabled || !record.source.models.iter().any(|m| m == model) {
-        return Err(ApiError::new(400, "INVALID_MODEL_ROUTE"));
+    // Every target must be callable right now, or the chain would advertise a
+    // fallback that fails the moment it is reached.
+    for (source_id, model) in &targets {
+        let record = state
+            .store
+            .source(source_id)
+            .map_err(ApiError::storage)?
+            .ok_or_else(|| ApiError::new(404, "SOURCE_NOT_FOUND"))?;
+        if record.source.is_demo {
+            return Err(ApiError::new(400, "DEMO_READ_ONLY"));
+        }
+        if !record.source.enabled || !record.source.models.iter().any(|m| m == model) {
+            return Err(ApiError::new(400, "INVALID_MODEL_ROUTE"));
+        }
+        // The bound adapter must still allow the model, or the route would point
+        // at a request the gateway would refuse on the very first call.
+        sources::runnable_plugin(&state, &record.source.plugin_id, 400)?;
     }
-    // The bound adapter must still allow the model, or the route would point
-    // at a request the gateway would refuse on the very first call.
-    sources::runnable_plugin(&state, &record.source.plugin_id, 400)?;
     state
         .store
-        .save_model_route(alias, source_id, model)
+        .save_model_route_chain(alias, &targets)
         .map_err(ApiError::storage)?;
+    let (source_id, model) = &targets[0];
     let route = ModelRoute {
         alias: alias.to_owned(),
-        source_id: source_id.to_owned(),
-        model: model.to_owned(),
+        source_id: source_id.clone(),
+        model: model.clone(),
         last_used_at: None,
     };
     Ok((StatusCode::CREATED, Json(route)))
@@ -169,21 +222,48 @@ pub(crate) fn select_source(
 /// Turn a configured route into a concrete target, recording usage. A route
 /// whose target is disabled or has lost its model must fail loudly: silently
 /// rerouting a pinned alias would break the agent's stability guarantee.
+/// How many fallback targets one alias may carry. A cap keeps a single client
+/// call from turning into an unbounded series of upstream attempts.
+pub const MAX_ROUTE_TARGETS: usize = 8;
+
+/// Resolve an alias to its first *available* target.
+///
+/// The primary target is tried first. If it is unavailable — disabled, or it
+/// lost the model — the chain's remaining entries are tried in order. This is
+/// only about *availability*, not about runtime failures: a target that is
+/// configured but currently rate limited is still returned, because the pool
+/// and the retry path already handle that. Keeping the two concerns apart means
+/// a chain never silently changes destination for a transient reason.
 fn resolve_route_target(
     state: &GatewayContext,
     route: &gateway_storage::ModelRoute,
 ) -> Result<(gateway_domain::SourceRecord, String), ApiError> {
-    let record = state
+    let chain = state
         .store
-        .source(&route.source_id)
-        .map_err(ApiError::storage)?
-        .ok_or_else(|| ApiError::new(409, "ROUTE_TARGET_UNAVAILABLE"))?;
-    if !record.source.enabled || !record.source.models.iter().any(|m| m == &route.model) {
-        return Err(ApiError::new(409, "ROUTE_TARGET_UNAVAILABLE"));
-    }
-    state
-        .store
-        .touch_model_route(&route.alias)
+        .model_route_chain(&route.alias)
         .map_err(ApiError::storage)?;
-    Ok((record, route.model.clone()))
+    // A route read outside `model_route_chain` (or a chain deleted concurrently)
+    // still resolves through its own row.
+    let chain = if chain.is_empty() {
+        vec![route.clone()]
+    } else {
+        chain
+    };
+    let mut last_error = None;
+    for target in &chain {
+        match state.store.source(&target.source_id).map_err(ApiError::storage)? {
+            Some(record)
+                if record.source.enabled
+                    && record.source.models.iter().any(|m| m == &target.model) =>
+            {
+                state
+                    .store
+                    .touch_model_route(&route.alias)
+                    .map_err(ApiError::storage)?;
+                return Ok((record, target.model.clone()));
+            }
+            _ => last_error = Some(ApiError::new(409, "ROUTE_TARGET_UNAVAILABLE")),
+        }
+    }
+    Err(last_error.unwrap_or_else(|| ApiError::new(409, "ROUTE_TARGET_UNAVAILABLE")))
 }

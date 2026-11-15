@@ -88,4 +88,86 @@ impl Store {
             .map_err(|_| anyhow!("route touch failed"))?;
         Ok(())
     }
+
+    /// The ordered targets of one alias, including the primary one.
+    ///
+    /// Position 0 is the alias's own `model_routes` row; positions 1.. come from
+    /// `model_route_targets`. A route with no extra targets returns one entry, so
+    /// callers need no special case for "not a chain".
+    pub fn model_route_chain(&self, alias: &str) -> Result<Vec<ModelRoute>> {
+        let Some(primary) = self.model_route(alias)? else {
+            return Ok(Vec::new());
+        };
+        let connection = self.connection()?;
+        let mut statement = connection
+            .prepare(
+                "SELECT source_id, model FROM model_route_targets
+                 WHERE alias = ?1 ORDER BY position",
+            )
+            .map_err(|_| anyhow!("route chain query failed"))?;
+        let extras = statement
+            .query_map([alias], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .map_err(|_| anyhow!("route chain query failed"))?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|_| anyhow!("route chain record invalid"))?;
+        let mut chain = vec![primary.clone()];
+        for (source_id, model) in extras {
+            chain.push(ModelRoute {
+                alias: primary.alias.clone(),
+                source_id,
+                model,
+                last_used_at: primary.last_used_at,
+            });
+        }
+        Ok(chain)
+    }
+
+    /// Replace an alias's chain.
+    ///
+    /// `targets` is the full ordered list; the first element becomes the alias's
+    /// primary target so every existing reader keeps working. An empty list
+    /// deletes the route entirely.
+    pub fn save_model_route_chain(&self, alias: &str, targets: &[(String, String)]) -> Result<()> {
+        let mut connection = self.connection()?;
+        let transaction = connection
+            .transaction()
+            .map_err(|_| anyhow!("route chain transaction failed"))?;
+        if targets.is_empty() {
+            transaction
+                .execute("DELETE FROM model_routes WHERE alias = ?1", [alias])
+                .map_err(|_| anyhow!("route delete failed"))?;
+            transaction
+                .commit()
+                .map_err(|_| anyhow!("route chain commit failed"))?;
+            return Ok(());
+        }
+        let (source_id, model) = &targets[0];
+        transaction
+            .execute(
+                "INSERT INTO model_routes (alias, source_id, model, last_used_at)
+                 VALUES (?1, ?2, ?3, NULL)
+                 ON CONFLICT(alias) DO UPDATE SET source_id = excluded.source_id,
+                     model = excluded.model",
+                params![alias, source_id, model],
+            )
+            .map_err(|_| anyhow!("route save failed"))?;
+        transaction
+            .execute("DELETE FROM model_route_targets WHERE alias = ?1", [alias])
+            .map_err(|_| anyhow!("route chain delete failed"))?;
+        for (position, (source_id, model)) in targets.iter().enumerate().skip(1) {
+            transaction
+                .execute(
+                    "INSERT INTO model_route_targets (alias, position, source_id, model)
+                     VALUES (?1, ?2, ?3, ?4)",
+                    params![alias, position as i64, source_id, model],
+                )
+                .map_err(|_| anyhow!("route chain save failed"))?;
+        }
+        transaction
+            .commit()
+            .map_err(|_| anyhow!("route chain commit failed"))?;
+        Ok(())
+    }
 }

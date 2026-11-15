@@ -546,6 +546,13 @@ pub async fn models(State(state): State<GatewayContext>) -> Result<Json<Value>, 
         if !source.enabled {
             return false;
         }
+        // The model must be one this source actually serves. `model_policy`
+        // describes what the *adapter* permits, not what the operator
+        // configured: with `allow_custom` a policy accepts any name, so checking
+        // it alone would advertise an alias whose target model was removed.
+        if !source.models.iter().any(|candidate| candidate == model) {
+            return false;
+        }
         let Ok(descriptor) = runnable_plugin(&state, &source.plugin_id, 503) else {
             return false;
         };
@@ -568,6 +575,15 @@ pub async fn models(State(state): State<GatewayContext>) -> Result<Json<Value>, 
     }
     // Explicit aliases are callable model names; advertise them alongside the
     // per-source routes so an agent can discover the stable names.
+    //
+    // An alias may share its name with a real model on some source. Both would
+    // then be advertised under the same `id`, and a client reading the catalog
+    // could not tell which one a call would reach — worse, `id` is the field a
+    // client keys on, so a duplicate is simply ambiguous. The alias wins, since
+    // it is the name the operator deliberately made stable; the colliding
+    // per-source entry is dropped. Calling `model@source` explicitly still
+    // reaches the underlying model.
+    let mut aliases = Vec::new();
     for route in state.store.model_routes().map_err(ApiError::storage)? {
         let Some(source) = sources.iter().find(|source| source.id == route.source_id) else {
             continue;
@@ -575,8 +591,15 @@ pub async fn models(State(state): State<GatewayContext>) -> Result<Json<Value>, 
         if !advertises(source, &route.model) {
             continue;
         }
-        data.push(json!({"id":route.alias,"object":"model",
-            "created":source.updated_at/1000,"owned_by":route.source_id}));
+        aliases.push((route.alias.clone(), source.updated_at / 1000, route.source_id.clone()));
+    }
+    // Per-source entries are always `model@source`, so they can never collide
+    // with an alias (aliases may not contain `@`). No de-duplication is needed
+    // there; the explicit form stays addressable even when an alias shadows the
+    // bare name.
+    for (alias, created, source_id) in aliases {
+        data.push(json!({"id": alias, "object": "model",
+            "created": created, "owned_by": source_id}));
     }
     Ok(Json(json!({"object":"list","data":data})))
 }
