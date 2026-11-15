@@ -60,7 +60,19 @@ async fn worker(state: GatewayContext, mut shutdown: watch::Receiver<bool>) {
         match state.store.claim_verification_job() {
             Ok(Some(job)) => {
                 last_claim_failed = false;
-                run_job(&state, job, &mut shutdown).await;
+                // One panicking job must not kill the worker. Without this, a
+                // panic inside `run_job` ends this task for good: the queue keeps
+                // accepting work while a slot silently disappears, and nothing in
+                // the log says a worker died. The job's lease expires and is
+                // reclaimed, which is exactly the behaviour we want.
+                let job_id = job.id.clone();
+                let task = run_job(&state, job, &mut shutdown);
+                if futures_util::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(task))
+                    .await
+                    .is_err()
+                {
+                    eprintln!("verification_worker_panic job={job_id}; continuing");
+                }
             }
             Ok(None) => {
                 last_claim_failed = false;

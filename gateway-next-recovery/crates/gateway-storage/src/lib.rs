@@ -1,7 +1,7 @@
 mod keys;
 mod migrations;
 mod plugin_execution;
-mod requests;
+pub mod requests;
 mod routes;
 mod sources;
 mod subscription;

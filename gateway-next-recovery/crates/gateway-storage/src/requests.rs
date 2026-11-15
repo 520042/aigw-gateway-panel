@@ -3,11 +3,20 @@ use anyhow::{anyhow, Result};
 use gateway_domain::{RequestRecord, Usage};
 use rusqlite::{params, Row};
 
+/// How many request rows are kept. The console only ever reads the most recent
+/// 200, so anything beyond this is dead weight that would otherwise grow the
+/// database (and every backup) without bound for the life of the deployment.
+pub const RETAINED_REQUESTS: usize = 2000;
+
 impl Store {
     /// Persist only the domain's allowlisted request metadata, never messages,
     /// response text, Authorization headers, or full upstream error bodies.
     pub fn record(&self, record: &RequestRecord) -> Result<()> {
-        self.connection()?
+        let mut connection = self.connection()?;
+        let transaction = connection
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(|_| anyhow!("request record transaction failed"))?;
+        transaction
             .execute(
                 "INSERT INTO requests
                  (id, source_id, model, key_id, status, status_code, error_code, stream,
@@ -31,7 +40,33 @@ impl Store {
                 ],
             )
             .map_err(|_| anyhow!("request record save failed"))?;
+        // Trim in the same transaction as the insert; nothing else ever deletes
+        // from this table, so without this it would grow forever. Newest rows
+        // are kept by insertion order (rowid) rather than by `created_at`, so a
+        // clock that jumps backwards cannot delete fresh history.
+        transaction
+            .execute(
+                "DELETE FROM requests WHERE rowid NOT IN (
+                     SELECT rowid FROM requests ORDER BY rowid DESC LIMIT ?1
+                 )",
+                [RETAINED_REQUESTS as i64],
+            )
+            .map_err(|_| anyhow!("request history trim failed"))?;
+        transaction
+            .commit()
+            .map_err(|_| anyhow!("request record commit failed"))?;
         Ok(())
+    }
+
+    /// Total rows currently stored, independent of the console's 200-row page.
+    /// Used by tests to prove the retention bound actually holds.
+    pub fn count_requests(&self) -> Result<usize> {
+        self.connection()?
+            .query_row("SELECT count(*) FROM requests", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .map(|count| count as usize)
+            .map_err(|_| anyhow!("request count failed"))
     }
 
     pub fn requests(&self) -> Result<Vec<RequestRecord>> {

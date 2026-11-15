@@ -122,6 +122,29 @@ fn save(
     if let Some(settings) = &next_settings {
         validate_verification_settings(settings, &input.models)?;
     }
+    // Health is evidence about connectivity, so only a change that can affect
+    // connectivity invalidates it. Editing the display name (or any other
+    // purely cosmetic field) used to reset a real "verified" result to
+    // "untested" — losing the one piece of operational evidence the operator
+    // had, for a change that cannot possibly have affected the upstream.
+    // These are exactly the columns the DB revision trigger watches.
+    let connection_unchanged = old.as_ref().is_some_and(|previous| {
+        let previous = &previous.source;
+        previous.base_url == input.base_url
+            && previous.auth_kind == input.auth_kind
+            && previous.enabled == input.enabled
+            && previous.allow_private == input.allow_private
+            && previous.models == input.models
+            && previous.plugin_id == plugin_id
+            && previous.has_secret == encrypted.is_some()
+    });
+    let (status, last_error) = match old.as_ref() {
+        Some(previous) if connection_unchanged => (
+            previous.source.status.clone(),
+            previous.source.last_error.clone(),
+        ),
+        _ => ("untested".to_owned(), None),
+    };
     let source = Source {
         id,
         name: input.name,
@@ -133,8 +156,8 @@ fn save(
         is_demo: false,
         models: input.models,
         has_secret: encrypted.is_some(),
-        status: "untested".into(),
-        last_error: None,
+        status,
+        last_error,
         updated_at: now_ms(),
     };
     let saved = if let Some(expected) = old {
@@ -514,17 +537,28 @@ pub async fn test(
 pub async fn models(State(state): State<GatewayContext>) -> Result<Json<Value>, ApiError> {
     let sources = state.store.sources().map_err(ApiError::storage)?;
     let mut data = Vec::new();
-    for source in sources.iter().filter(|source| source.enabled) {
+    // A model is only advertised when calling it would actually work. The same
+    // three checks therefore guard both branches below: an alias pointing at a
+    // source whose plugin disappeared must not be listed either, because an
+    // agent that discovers it here would receive a 503 and read that as an
+    // upstream outage rather than a routing problem.
+    let advertises = |source: &gateway_domain::Source, model: &str| {
+        if !source.enabled {
+            return false;
+        }
         let Ok(descriptor) = runnable_plugin(&state, &source.plugin_id, 503) else {
-            continue;
+            return false;
         };
         if validate_bound_values(descriptor, &source.base_url, source.has_secret).is_err() {
-            continue;
+            return false;
         }
+        descriptor.model_policy.allows(model)
+    };
+    for source in &sources {
         for model in source
             .models
             .iter()
-            .filter(|model| descriptor.model_policy.allows(model))
+            .filter(|model| advertises(source, model))
         {
             data.push(
                 json!({"id":format!("{model}@{}", source.id),"object":"model",
@@ -538,7 +572,7 @@ pub async fn models(State(state): State<GatewayContext>) -> Result<Json<Value>, 
         let Some(source) = sources.iter().find(|source| source.id == route.source_id) else {
             continue;
         };
-        if !source.enabled {
+        if !advertises(source, &route.model) {
             continue;
         }
         data.push(json!({"id":route.alias,"object":"model",

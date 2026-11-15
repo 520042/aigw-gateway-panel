@@ -22,8 +22,9 @@ use tokio::sync::Mutex;
 /// A refresh is due when the access token expires within this window.
 const PROACTIVE_REFRESH_WINDOW_MS: u64 = 60_000;
 
-/// Per-account refresh locks. The map only grows with account ids and entries
-/// live for the process lifetime; account ids are never reused.
+/// Per-account refresh locks. Account ids are never reused, so an entry for a
+/// deleted account can be dropped without any risk of two different accounts
+/// sharing a lock.
 #[derive(Default)]
 pub struct RefreshSingleFlight {
     locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
@@ -43,6 +44,16 @@ impl RefreshSingleFlight {
         };
         let _guard = entry.lock().await;
         task().await
+    }
+
+    /// Forget an account's lock once the account no longer exists.
+    ///
+    /// Without this the map only ever grows: ids are never reused, so a deleted
+    /// account's entry would stay for the life of the process. Dropping it is
+    /// safe even if a refresh is in flight, because the running task holds its
+    /// own `Arc` to the same mutex.
+    async fn forget(&self, id: &str) {
+        self.locks.lock().await.remove(id);
     }
 }
 
@@ -190,6 +201,8 @@ pub async fn delete(
     {
         return Err(ApiError::new(404, "SUBSCRIPTION_NOT_FOUND"));
     }
+    // The account is gone, so its refresh lock can never be used again.
+    state.subscription_refresh.forget(&id).await;
     Ok(StatusCode::NO_CONTENT)
 }
 

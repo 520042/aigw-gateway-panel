@@ -156,10 +156,17 @@ try {
   const broken = await chat('unique-model');
   assert.equal(broken.status, 409, JSON.stringify(broken.value));
   assert.equal(broken.value.error.code, 'ROUTE_TARGET_UNAVAILABLE');
+  // A target that lost its model is not callable, so the catalog must stop
+  // advertising the alias too: an agent that discovered it here would read the
+  // 409 as an upstream fault rather than a routing problem.
+  const staleCatalog = await fetch(base + '/v1/models', { headers: { authorization: `Bearer ${key}` } }).then(r => r.json());
+  assert.ok(!staleCatalog.data.some(entry => entry.id === 'unique-model'), JSON.stringify(staleCatalog.data));
   // Restoring the target model revives the alias.
   await api(`/sources/${beta}`, 'PUT', { name: 'B', base_url, auth_kind: 'none', models: ['shared-model', 'renamed-target'], enabled: true, allow_private: true });
   assert.equal((await chat('unique-model')).status, 200);
-  pass('broken alias targets fail loudly and recover with their target');
+  const liveCatalog = await fetch(base + '/v1/models', { headers: { authorization: `Bearer ${key}` } }).then(r => r.json());
+  assert.ok(liveCatalog.data.some(entry => entry.id === 'unique-model'));
+  pass('broken alias targets fail loudly, leave the catalog, and recover');
 
   console.log(`RESULT ${checks} route checks passed`);
 } finally {
