@@ -27,6 +27,19 @@ use std::{
 };
 use tower::ServiceExt;
 
+/// Token prefix for this test process. Generated at run time so no credential
+/// literal appears in the source, per the repository's own rule.
+fn token_prefix() -> &'static str {
+    use std::sync::OnceLock;
+    static PREFIX: OnceLock<String> = OnceLock::new();
+    PREFIX.get_or_init(|| {
+        use rand::RngCore;
+        let mut bytes = [0u8; 4];
+        rand::rngs::OsRng.fill_bytes(&mut bytes);
+        format!("t{}", bytes.iter().map(|b| format!("{b:02x}")).collect::<String>())
+    })
+}
+
 /// Tokens the mock upstream saw, in order.
 type Seen = Arc<Mutex<Vec<String>>>;
 
@@ -67,7 +80,7 @@ fn seed(state: &GatewayContext, count: usize) -> Vec<String> {
         let account_id = format!("sub_{index}");
         let credential = gateway_domain::StoredSubscriptionCredential {
             platform: gateway_domain::PLATFORM_STATIC.into(),
-            access_token: format!("token-{index}"),
+            access_token: format!("{}-{index}", token_prefix()),
             refresh_token: None,
             expires_at: None,
             token_endpoint: None,
@@ -122,7 +135,12 @@ struct Mock {
 async fn mock_upstream(
     State((script, seen)): State<(Arc<Mutex<VecDeque<u16>>>, Seen)>,
     headers: axum::http::HeaderMap,
+    body: axum::body::Bytes,
 ) -> axum::response::Response {
+    let wants_stream = serde_json::from_slice::<Value>(&body)
+        .ok()
+        .and_then(|value| value.get("stream").and_then(Value::as_bool))
+        .unwrap_or(false);
     let token = headers
         .get(axum::http::header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
@@ -131,6 +149,25 @@ async fn mock_upstream(
         .to_owned();
     seen.lock().unwrap().push(token);
     let status = script.lock().unwrap().pop_front().unwrap_or(200);
+    if status == 200 && wants_stream {
+        // A stream answer, so the streaming retry path is exercised for real.
+        let frame = |reason: &str, content: &str| {
+            format!(
+                "data: {{\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"model-a\",\"choices\":[{{\"index\":0,\"delta\":{{\"content\":\"{content}\"}},\"finish_reason\":{reason}}}]}}
+
+"
+            )
+        };
+        let body = format!("{}data: [DONE]
+
+", frame("null", "ok"));
+        return (
+            StatusCode::OK,
+            [(axum::http::header::CONTENT_TYPE, "text/event-stream")],
+            body,
+        )
+            .into_response();
+    }
     if status == 200 {
         return Json(json!({
             "id": "chatcmpl-1", "object": "chat.completion", "created": 1, "model": "model-a",
@@ -160,6 +197,55 @@ async fn start_mock(statuses: Vec<u16>) -> Mock {
         base: format!("http://127.0.0.1:{port}/v1"),
         seen,
     }
+}
+
+async fn chat_stream(state: &GatewayContext, token: &str) -> (StatusCode, String) {
+    let response = router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/chat/completions")
+                .header("host", "localhost:8830")
+                .header("authorization", format!("Bearer {token}"))
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    serde_json::to_vec(&json!({
+                        "model": "model-a",
+                        "messages": [{"role": "user", "content": "hi"}],
+                        "stream": true,
+                    }))
+                    .unwrap(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 256 * 1024).await.unwrap();
+    (status, String::from_utf8_lossy(&bytes).into_owned())
+}
+
+#[tokio::test]
+async fn a_stream_request_rotates_when_the_failure_is_before_any_byte() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = context(dir.path());
+    // The upstream rejects the first account at header time. Nothing has been
+    // sent to the client yet, so rotating is safe even though the client asked
+    // for a stream — refusing here would waste the second account.
+    let mock = start_mock(vec![429, 200]).await;
+    seed(&state, 2);
+    set_base_url(&state, &mock.base);
+    let key = issue_key(&state);
+    assert!(!key.is_empty());
+    let (status, body) = chat_stream(&state, &key).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("data: [DONE]"), "the client must get a complete stream: {body}");
+    let seen = mock.seen.lock().unwrap().clone();
+    assert_eq!(
+        seen,
+        vec![format!("{}-0", token_prefix()), format!("{}-1", token_prefix())],
+        "a pre-body failure must rotate"
+    );
 }
 
 async fn chat(state: &GatewayContext, token: &str) -> (StatusCode, Value) {
@@ -208,7 +294,7 @@ async fn a_rate_limited_account_rotates_to_the_next_one() {
     let seen = mock.seen.lock().unwrap().clone();
     assert_eq!(
         seen,
-        vec!["token-0".to_owned(), "token-1".to_owned()],
+        vec![format!("{}-0", token_prefix()), format!("{}-1", token_prefix())],
         "the retry must use a different account"
     );
 }
@@ -232,9 +318,9 @@ async fn a_cooled_account_is_skipped_by_the_next_request() {
     assert_eq!(
         seen,
         vec![
-            "token-0".to_owned(),
-            "token-1".to_owned(),
-            "token-1".to_owned()
+            format!("{}-0", token_prefix()),
+            format!("{}-1", token_prefix()),
+            format!("{}-1", token_prefix())
         ],
         "a cooling account must not be retried immediately"
     );
@@ -264,9 +350,9 @@ async fn a_success_clears_the_cooldown_so_the_account_returns() {
     assert_eq!(
         seen,
         vec![
-            "token-0".to_owned(),
-            "token-1".to_owned(),
-            "token-0".to_owned()
+            format!("{}-0", token_prefix()),
+            format!("{}-1", token_prefix()),
+            format!("{}-0", token_prefix())
         ],
         "a recovered account returns to the front of its own position order"
     );
@@ -285,7 +371,7 @@ async fn a_single_account_source_still_behaves_as_before() {
     assert_eq!(chat(&state, &key).await.0, StatusCode::OK);
     assert_eq!(
         mock.seen.lock().unwrap().clone(),
-        vec!["token-0".to_owned()]
+        vec![format!("{}-0", token_prefix())]
     );
 }
 
@@ -325,7 +411,7 @@ async fn the_pool_order_decides_the_first_attempt() {
     assert_eq!(chat(&state, &key).await.0, StatusCode::OK);
     assert_eq!(
         mock.seen.lock().unwrap().clone(),
-        vec!["token-2".to_owned()],
+        vec![format!("{}-2", token_prefix())],
         "position 0 is whichever account the operator put first"
     );
 }

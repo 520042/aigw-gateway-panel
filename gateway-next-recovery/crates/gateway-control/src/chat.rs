@@ -291,7 +291,14 @@ async fn execute_attributed(
                     .source_accounts(&source.id)
                     .map(|ids| ids.len() > cooled_accounts.len())
                     .unwrap_or(false);
-                if !account_related || journal.record.stream {
+                // At this point only the upstream's response *headers* have been
+                // awaited: no body byte has reached the client, streaming or not.
+                // So rotating accounts is safe even for a stream request, and
+                // skipping it would waste a perfectly good second account.
+                // REQUIREMENTS §9 forbids replaying a stream that has started
+                // *emitting* — that happens later, in the body-forwarding loop,
+                // which never retries.
+                if !account_related {
                     journal.finish("error", error.status, Some(&error.code));
                     return Err(ApiError::from(error).request(&request_id));
                 }
@@ -417,6 +424,20 @@ async fn execute_attributed(
                     }
                 }
                 Ok(None) => {
+                    // A clean end-of-body is only a complete answer if the
+                    // upstream already said it was done. Without either signal
+                    // the body simply stopped, and forwarding that as success
+                    // would hand the client a truncated answer.
+                    if saw_completion {
+                        if tx
+                            .send(Ok(Bytes::from_static(b"data: [DONE]\n\n")))
+                            .await
+                            .is_ok()
+                        {
+                            journal.finish("success", 200, None);
+                        }
+                        return;
+                    }
                     fail_stream(&tx, &mut journal, "STREAM_TRUNCATED").await;
                     return;
                 }
@@ -427,10 +448,13 @@ async fn execute_attributed(
             };
             for frame in frames {
                 if frame == "[DONE]" {
-                    if !saw_completion {
-                        fail_stream(&tx, &mut journal, "STREAM_TRUNCATED").await;
-                        return;
-                    }
+                    // The sentinel is itself a terminal signal. Requiring a
+                    // non-empty finish_reason *as well* would reject a perfectly
+                    // complete stream from any upstream that omits it — several
+                    // real ones do — and the aggregating path already accepts
+                    // either signal on its own. Both paths must agree on what
+                    // "finished" means, or the same upstream would be judged
+                    // complete in one mode and truncated in the other.
                     if tx
                         .send(Ok(Bytes::from_static(b"data: [DONE]\n\n")))
                         .await
