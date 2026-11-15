@@ -69,17 +69,38 @@ slow_down / access_denied / expired_token），不把提供方文本回传。
 | 订阅来源 | ✅ 模拟闭环完整 | 授权→保存→模型→agent 调用→并发单飞→401 重试→撤销报错→**重启恢复**→过期拒绝→删除规则（10 项）；OAuth 端点为本地模拟器 |
 | 客户端反代 | ⚠️ 机制就绪 | manifest 声明路径/认证头→探测/对话/凭据放置全按 manifest（5 项）；**真实反代待用户提供** |
 
+## 第二轮复核（REVIEW-2026-11-15）后的修复 · 2026-11-15
+
+独立复核 `3d5e05d → 04083e8` 指出 10 类问题，逐条核对后**全部属实**，已修复并各自补了回归证据：
+
+| # | 缺陷 | 修复 | 证据 |
+|---|---|---|---|
+| 1 | **订阅凭据可发往旧地址**（P1）：目标用旧快照、绑定每次重读当前值 | 新增 `bound_credential(source_id, expected_revision)`：目的地/密文/revision 一次读取，revision 不符即 409 失败关闭；401 重试前再核对配置，变了就终止；重试判定改用本次解析出的 account_id | `snapshot-integration.mjs`：两个本地上游复现原路径，断言新令牌绝不到达旧地址、旧地址无第二次尝试、新请求走新地址 |
+| 2 | **显式 `model@source` 被别名覆盖**（P1）：`m@A` 实际发 `n` 到 B | `select_source` 重排为「显式@来源（最高优先）→ 裸名别名（权威，发 route.model）→ 唯一直配 → 歧义报错」；显式来源不再被别名改写 | routes 集成 10 项，新增断言**实际到达的上游模型名**而非仅状态码 |
+| 3 | **备份恢复可成功返回错误数据且非原子**（P1） | 恢复全程持协作锁；目标目录有他人 WAL/SHM 即拒；暂存内先 checkpoint 折叠 WAL 再校验；校验含长度/头部/`integrity_check`/**schema 版本**/**必需表**；无 sqlite3 直接拒；全部通过后才发布，失败回滚已写文件 | 正负向各实测：22 字节垃圾库拒绝、版本 7 归档拒绝、他人 sidecar 拒绝、正常归档恢复后数据正确且能启动读出来源 |
+| 4 | **验证队列写入失败后永久占槽**（P1） | 迁移 009 加 `running_at` 租约；claim 时回收超租约任务并标记 `failed/verification_lease_expired`（**不回队、不重发上游**）；`Ok(false)`（正常失效）与 `Err`（存储故障）分开处理 | 单测 `expired_lease_reclaims_running_jobs_without_reprobing`：两槽占满→租约过期→释放且状态为 failed |
+| 5 | **OAuth 回跳被同源防护拦截**（P2） | Origin/Referer 例外**限定在固定 callback 路径**，其余 /api/ 保持原样；Host 校验、一次性 state、PKCE 校验保留 | oauth 集成：带 provider Referer 的回跳成功；其他管理端点带外部 Origin 仍 403 |
+| 6 | **设备码同 ID 并发可重复建号**（P2） | 轮询改为**先原子 claim 再做网络交换**，失败按类别 restore（pending/slow_down/transport）或终结（expired/denied） | oauth 集成：并发两次 poll 结果为 `[200, 410]`，只建一个账号 |
+| 7 | **轮询忽略 slow_down / 切换不清计时器**（P2） | 采用服务端返回的新间隔；flow 切换与重新开始 `stopPolling()` 递增 generation，在途响应无法再排下一拍；接 `usePageVisible`，离开页面暂停、返回恢复 | 前端 4 项测试 + 浏览器验收 |
+| 8 | **结构化日志覆盖不全**（P2） | 新增 `emit_rejected`：路由/校验/凭据解析失败也输出相关行（request_id 与错误体一致）；Anthropic 入口接入同一 reqlog | 单测字段白名单 + 真实二进制实测 |
+| 9 | **Anthropic usage/取消边界**（P2） | usage 用 `Option` 区分「未报告」与「报告 0」；消息收尾 send 失败改记失败（`CLIENT_CLOSED_EARLY`）而非 success；工具块 send 失败不再静默返回 | 编译期类型保证 + 集成 |
+| 10 | **body 超时误判不可达 / retryable 丢失**（P2） | 新增 `upstream_body_timeout` / `upstream_body_read_failed`（已到达，不计入不可达）；`ApiError::from(RelayError)` 透传 `retryable` | relay 测试断言新错误码 |
+
+另补两项升级补偿：
+
+- 迁移 010 一次性把所有历史验证结果置 `stale`、在跑任务置 `cancelled/upgrade_invalidated`——覆盖「008 之前账号切换未失效」的遗留状态。
+- DEPLOY.md 写明 systemd 密钥路径从 `/etc/gateway` 迁到 `/var/lib/gateway` 的**迁移步骤与后果**（直接替换单元文件会新建不同密钥，旧库将无法解密）。
+
 ## 测试总量（全部通过）
 
-- Rust：**171**（storage 43 / relay 22 / control 12 / plugin-api 18 / registry 13+10 / 其他集成测试）
-- 前端：**121**（15 个测试文件，含订阅页、授权面板、探测三轴、密钥、偏好、i18n）
-- 契约：**28 路径 / 35 操作**，27 正例 + 84 反例结构校验（生成器可重建）
-- 真实二进制集成：**11 套 113 项**
-  - 探测 8 / 路由 9 / 订阅 10 / Anthropic 5 / **OAuth 9** / 主链路 32 /
-    验证 12 / 插件 13 / 请求映射 4 / 插件身份 6 / 观测 5
-- 备份恢复演练：备份→integrity ok→恢复→重启→调用 200 ✅
-- 复核后实测：订阅关联来源可编辑 200、账号切换 revision 1→2、
-  结构化日志成功/失败各一行且无泄漏、375px 无横向溢出（360<375）
+- Rust：**172**（storage 44 / relay 22 / control 12 / plugin-api 18 / registry 13+10 / 其他集成测试）
+- 前端：**121**（15 个测试文件）
+- 契约：**28 路径 / 35 操作**（生成器可重建）
+- 真实二进制集成：**12 套 117 项**
+  - 探测 8 / 路由 10 / 订阅 10 / Anthropic 5 / **OAuth 11** / **凭据快照 1** /
+    主链路 32 / 验证 12 / 插件 13 / 请求映射 4 / 插件身份 6 / 观测 5
+- 备份恢复：正向演练通过；4 个负向反例（垃圾库、版本不符、他人 sidecar、正常归档）全部按预期处理
+- 浏览器：1280/375、中文/英文、深色/浅色，375px `scrollWidth=360`
 
 > 构建/测试一律走 `scripts/build.ps1`。注意 bash 的 `HOME` 与
 > `USERPROFILE` 可能不同，手动 cargo 构建须显式
@@ -113,7 +134,11 @@ slow_down / access_denied / expired_token），不把提供方文本回传。
    但**分布式追踪与 trace 上下文传播未做**。
 7. Anthropic 入口未覆盖 vision 等不支持块（按设计拒绝）；多模态不在范围。
 8. OAuth 并发/多实例：待授权状态在进程内存中，**多节点共享不成立**（当前也
-   只支持单节点 SQLite）。设备码轮询由控制台驱动，网关不后台自行轮询。
+   只支持单节点 SQLite）。设备码轮询由控制台驱动，网关不后台自行轮询；
+   同一账号的并发轮询已做原子领取，但**跨进程**仍不成立。
+9. 备份恢复的「应用层可用性」只校验到 schema 版本 + 必需表 + 完整性；
+   **没有逐表业务规则校验**（例如 checks 与 jobs 的一致性），也**未在真实
+   Linux 上用 sqlite3 CLI 验证**（本机 sqlite3 来自 Android platform-tools）。
 
 ## 安全说明（需用户知悉）
 
