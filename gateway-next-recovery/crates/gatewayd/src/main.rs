@@ -16,6 +16,9 @@ use std::{
 };
 
 #[derive(Parser)]
+// `--version` lets an operator (and the release packager) confirm which build
+// is actually deployed without starting the gateway.
+#[command(version, about = "gateway-next personal AI aggregation relay")]
 struct Args {
     #[arg(long, default_value = "127.0.0.1")]
     host: IpAddr,

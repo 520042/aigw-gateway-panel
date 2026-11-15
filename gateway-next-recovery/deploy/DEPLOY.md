@@ -7,11 +7,27 @@
 ## 1. 本地（Windows，已实测）
 
 ```powershell
-# 构建（前端 typecheck+test+build → Rust fmt+test+clippy+build）
+# 开发构建（前端 typecheck+test+build → Rust fmt+test+clippy+build）
 powershell -File scripts/build.ps1 -Task build          # 产物: %USERPROFILE%\.cache\gateway-next-recovery\target\x86_64-pc-windows-msvc\debug\gatewayd.exe
 # 预览（生成一次性临时管理令牌，只打印一次）
 powershell -File scripts/preview.ps1                    # http://127.0.0.1:8830/app/
 ```
+
+### 发布包（版本化产物，已实测）
+
+```powershell
+powershell -File scripts/build.ps1 -Task release
+# → %USERPROFILE%\.cache\gateway-next-recovery\dist\gateway-next-<version>-win64.zip
+#   同目录保留同名文件夹（zip 被企业加密策略改写时的备选分发形态）
+```
+
+发布包内容：`gatewayd.exe`（release）、`BUILD-INFO.txt`（版本/commit/sha256）、
+`README.md`/`OPERATIONS.md`/`REQUIREMENTS.md`/`SOURCE-MATRIX.md`/`ARCHITECTURE.md`、
+`deploy/`（Dockerfile、systemd 单元、本文件）、`backup.ps1`、`examples/`（反代接入示例）。
+
+打包任务本身会先跑完整的 fmt/test/clippy 门，再解包回读校验 sha256、确认必需文件齐全、
+并执行 `gatewayd.exe --version` 与包名版本比对——**打包失败或版本不符都会直接报错**，
+不会产出一个"看起来有、实际不可用"的产物。
 
 数据目录 `.local/data`（SQLite WAL），密钥 `.local/secrets/master.key`。
 Windows 上凭据加密用 **DPAPI（绑定当前用户）**，因此备份只能还原到同一台机器同一账户。

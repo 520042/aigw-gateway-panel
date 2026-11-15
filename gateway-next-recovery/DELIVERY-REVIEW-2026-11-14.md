@@ -91,6 +91,28 @@ slow_down / access_denied / expired_token），不把提供方文本回传。
 - 迁移 010 一次性把所有历史验证结果置 `stale`、在跑任务置 `cancelled/upgrade_invalidated`——覆盖「008 之前账号切换未失效」的遗留状态。
 - DEPLOY.md 写明 systemd 密钥路径从 `/etc/gateway` 迁到 `/var/lib/gateway` 的**迁移步骤与后果**（直接替换单元文件会新建不同密钥，旧库将无法解密）。
 
+## P8 发布包（2026-11-15 补齐）
+
+计划要求「版本化可执行产物，不只提供开发目录」。此前只有 debug 构建，现已补齐：
+
+- `scripts/build.ps1 -Task release`：先跑完整 fmt/test/clippy 门 → release 编译 →
+  打包 `gateway-next-<version>-win64.zip`（版本取自 workspace `Cargo.toml`，
+  不会与二进制自报版本不一致）。
+- 包内含：`gatewayd.exe`、`BUILD-INFO.txt`（版本/commit/sha256/快速开始）、
+  五份交付文档、`deploy/`、`backup.ps1`、`examples/`。
+- **打包自身有验收**：解包回读 → 校验 sha256 → 核对必需文件 → 运行
+  `gatewayd.exe --version` 与包名版本比对。任一失败即报错，不产出假产物。
+- 同目录保留同名**文件夹**形态：企业透明加密会改写 .zip（本机实测），
+  文件夹是可用的备选分发形态。
+- `gatewayd --version` 由本轮补上，运维可直接确认部署版本。
+
+**冷启动实测**：从发布包目录启动 → `/healthz` ok → `version: 0.2.0` →
+两个插件加载（含示例反代 manifest）→ 创建来源与密钥 → 真实补全调用 **200** →
+结构化日志输出一行且无提示词泄漏。
+
+未做：Linux/容器实机运行（本机无 Docker、WSL Disabled）；发布包目前只产出
+Windows 目标，Linux 目标需在 Linux 主机上执行同一 `cargo build --release`。
+
 ## 测试总量（全部通过）
 
 - Rust：**172**（storage 44 / relay 22 / control 12 / plugin-api 18 / registry 13+10 / 其他集成测试）
