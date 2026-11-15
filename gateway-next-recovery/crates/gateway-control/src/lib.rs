@@ -151,9 +151,10 @@ async fn health(State(state): State<GatewayContext>) -> Result<Json<Health>, Api
         data_auth_required: true,
         limitations: vec![
             "text_chat_only".into(),
-            // Generic OAuth2/static-token accounts exist; no specific platform
-            // is claimed as verified until its real flow has been exercised.
-            "subscriptions_generic_only".into(),
+            // A preset connector for one platform now ships, but it has only been
+            // exercised against a simulated provider: no real authorization has
+            // been performed, so no platform is claimed as verified.
+            "subscriptions_no_real_platform".into(),
             "request_history_latest_200".into(),
             // Plugin support is descriptor-only; claiming otherwise would imply
             // third-party adapters already run inside this process.

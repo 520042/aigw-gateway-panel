@@ -19,7 +19,7 @@ export function statusLabel(status: string, t: Translator): string {
     reachable: 'statusReachable', path_error: 'statusPathError', unreachable: 'statusUnreachable',
     active: 'statusActive', expiring: 'statusExpiring', expired: 'statusExpired', invalid: 'statusInvalid',
     unknown: 'statusUnknown',
-    subscriptions_generic_only: 'subscriptionsGenericOnly', request_history_latest_200: 'recent200',
+    subscriptions_no_real_platform: 'subscriptionsGenericOnly', request_history_latest_200: 'recent200',
     plugins_descriptor_only: 'pluginRuntimeLimit',
   };
   return keys[status.toLowerCase()] ? t(keys[status.toLowerCase()]) : status;
