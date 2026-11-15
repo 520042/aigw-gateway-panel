@@ -27,16 +27,28 @@
 > 429 属正常限速。它只适合作为免费联调/回归上游，不能当作稳定生产来源。
 > 同项目内另一条 `anon-zen`（OpenCode Zen）实测被上游 403 FreeTierError 车道级封锁，未接入。
 
-## 客户端反代来源（用户已有，待登记）
+## 客户端反代来源（Agent 客户端中继）
+
+> **分类说明（2026-11-15 按用户纠正）**：WorkBuddy / CodeBuddy 这类是**客户端反代**，
+> 与「Agent 客户端」属同一类——某个 agent 客户端/CLI 背后那条已被授权的同名中继接口。
+> 它不是订阅来源（订阅来源指按账号订阅计费、需要 OAuth 续期以保证订阅权益的官方 API）。
 
 | # | 来源类型 | 平台/服务 | 协议 | 认证 | 续期 | 网络 | 模型清单 | 验证状态 |
 |---|---|---|---|---|---|---|---|---|
-| 3 | 客户端反代来源 | **待资料确认**（用户需提供：反代服务地址、暴露的协议、认证方式） | 待资料确认 | 待资料确认 | 待资料确认 | 同机部署或用户控制的私网；禁默认暴露公网 | 待资料确认 | 接入机制模拟验证通过（`examples/plugins/client-reverse-proxy/` + `scripts/reverse-proxy-integration.mjs` 5 项，2026-11-14）；**真实验收待用户提供实际反代信息** |
+| 3a | 客户端反代 | 示例 manifest（`examples/plugins/client-reverse-proxy/`） | `/api/chat` + `/api/models`，自定义头 `X-Api-Key` | 自定义头 | 无 | 内网/私网 | GET models | 机制模拟验证通过（5 项集成） |
+| **3b** | **客户端反代（真实）** | **WorkBuddy / CodeBuddy 中继**<br>`https://copilot.tencent.com` | `/v2/chat/completions`，**仅流式** | `Bearer <设备授权 JWT>`（约 27 天） | 过期需重新设备授权 | 公网 | 无清单接口 → 静态白名单 | ✅ **真实验收通过（2026-11-15）**（`examples/plugins/client-relay-v2/`） |
 
-> P3 执行原则：先问清用户已有的客户端反代是什么协议（OpenAI 兼容 → 直接接入；
-> 轻微差异 → protocol profile；异构 → 适配模块）。不得假定它是 Anthropic/Gemini。
-> 机制证据：manifest 声明 /api 路径与 X-Api-Key 头 → 面板出现新适配器 → 探测/对话/
-> 凭据放置全部按 manifest 执行（5 项集成检查），零核心代码改动。
+> **3b 真实证据（全部经网关发起）**：
+> - 模型验证：`hy3` / `auto` 均 `available`（流式探测）
+> - 流式透传：原始 SSE 帧原样到达客户端
+> - 非流式：网关自动改写为流式后**聚合**，返回标准 `chat.completion`，usage `22/4/26`
+> - Anthropic 入口 `/v1/messages`：`stop_reason=end_turn`，usage `23/6`，`model` 不带 `@source`
+> - 工具透传：上游返回 `finish_reason=tool_calls` + 合法 `tool_calls`（网关不执行）
+> - 上游协议差异（已固化为代码与测试）：`function_call:null` 占位、`tool_calls:[]`、
+>   `finish_reason:""`、拒绝非流式请求（`11101 Non-stream chat request is currently not supported`）
+>
+> **注意**：该 token 绑定单个账号（本次用的是设备授权账号），过期后需重新授权；
+> 上游对非流式请求直接拒绝，因此 `capabilities.streaming_only` 必须为 true。
 
 ## 订阅来源（待登记与核实）
 
@@ -49,6 +61,25 @@
 > 2. 不是每种订阅都提供可用的 API 授权方式；逐平台核实，不假造接通。
 > 3. 401 后自动重发补全必须考虑重复执行与计费风险；已输出流绝不自动重放。
 > 4. 参考项目清单见仓库根 `_refs/`（aigw2 等已有订阅凭据/续期实现可直接核对）。
+
+## 主项目账号清单核查（2026-11-15，11 个账号）
+
+用户从 aigw2 导出 11 个账号（`accounts-plain-*.txt`）。**仅记录平台、类型与状态，
+不记录任何凭据值**；凭据只经网关 Vault 持有。
+
+| 平台 | 类型 | aigw2 状态 | 本次复核结论 |
+|---|---|---|---|
+| wb-gateway（设备授权 `18e1eeab…`） | token(JWT) | active | ✅ 验活通过 → **已接入网关并完成真实验收**（见 3b） |
+| wb-gateway（`4b2e003c…`） | token(JWT) | unknown | ❌ 上游 401（凭据已失效） |
+| apk-raccoon | cookie | active | ❌ 上游 401（session/access_token 已过期） |
+| apk-qoder | cookie | active | ❌ 上游拒绝该凭据 |
+| apk-doubao / apk-wps / apk-yuanbao / apk-orcaterm | cookie | unknown/active | 未接入：需逐一口径核实上游协议，且 cookie 类需要完整 Cookie 头 |
+| anon-zen | token | unknown | ❌ 上游 403 FreeTierError（车道级封锁，主项目注释亦如此记载） |
+| kilo | token | unknown | 未接入：免费池，需核实其协议与配额 |
+| web-deepseek | token | unknown | 未接入：需核实网页版协议 |
+
+> 结论：11 个账号中**当前只有 wb-gateway 设备授权账号可用**，已接入并完成三条主链路。
+> 其余账号的失效/封锁状态已如实记录，未做任何绕过。
 
 ## 登记流程
 
