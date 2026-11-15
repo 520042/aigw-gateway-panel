@@ -13,6 +13,10 @@ use std::collections::HashSet;
 
 const DAILY_LIMIT: usize = 40;
 const QUEUE_LIMIT: usize = 100;
+/// How long a `running` job may hold its worker slot before another worker may
+/// reclaim it. Generous compared with the 30s probe timeout + retries, so a
+/// slow-but-alive job is never stolen, while a dead one frees the slot.
+const VERIFICATION_LEASE_MS: u64 = 180_000;
 const JOB_COLUMNS: &str = "id, batch_id, source_id, model, revision, automatic, status, created_at, request_id, error_code";
 const DAY_MS: u64 = 86_400_000;
 pub(crate) fn db_error(_: impl std::fmt::Debug) -> anyhow::Error {
@@ -361,11 +365,29 @@ impl Store {
         tx.commit().map_err(db_error)?;
         Ok(Some(batch))
     }
+    /// Reclaim jobs whose worker died or whose completion write never landed.
+    ///
+    /// A row that never leaves `running` occupies a worker slot forever, and
+    /// global capacity is only two — two such rows stop verification entirely.
+    /// Reclaimed jobs are **failed**, never requeued: repairing the queue must
+    /// not re-query an upstream by itself.
+    fn reclaim_expired_leases(&self, tx: &rusqlite::Transaction<'_>) -> Result<()> {
+        let cutoff = gateway_domain::now_ms().saturating_sub(VERIFICATION_LEASE_MS) as i64;
+        tx.execute(
+            "UPDATE verification_jobs SET status = 'failed', error_code = 'verification_lease_expired'
+             WHERE status = 'running' AND COALESCE(running_at, 0) <= ?1",
+            [cutoff],
+        )
+        .map_err(db_error)?;
+        Ok(())
+    }
+
     pub fn claim_verification_job(&self) -> Result<Option<VerificationJob>> {
         let mut connection = self.connection()?;
         let tx = connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(db_error)?;
+        self.reclaim_expired_leases(&tx)?;
         let mut statement = tx.prepare(&format!("SELECT {JOB_COLUMNS} FROM verification_jobs WHERE status = 'queued' ORDER BY created_at, rowid")).map_err(db_error)?;
         let jobs = statement
             .query_map([], read_job)
@@ -393,7 +415,7 @@ impl Store {
             for mut job in eligible {
                 let source_running: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM verification_jobs WHERE source_id = ?1 AND status = 'running')", [&job.source_id], |row| row.get(0)).map_err(db_error)?;
                 if !source_running {
-                    tx.execute("UPDATE verification_jobs SET status = 'running' WHERE id = ?1 AND status = 'queued'", [&job.id]).map_err(db_error)?;
+                    tx.execute("UPDATE verification_jobs SET status = 'running', running_at = ?2 WHERE id = ?1 AND status = 'queued'", params![&job.id, gateway_domain::now_ms() as i64]).map_err(db_error)?;
                     job.status = "running".into();
                     claimed = Some(job);
                     break;

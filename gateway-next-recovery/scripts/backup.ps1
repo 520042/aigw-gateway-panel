@@ -195,68 +195,157 @@ function Get-BackupContents {
   return $staging
 }
 
+function Get-RequiredSchemaVersion {
+  # The schema version this build expects. Kept explicit so a backup from a
+  # different generation is rejected instead of silently restored. Must match
+  # MIGRATIONS.len() in crates/gateway-storage/src/migrations.rs.
+  return 10
+}
+
+function Assert-DatabaseUsable {
+  param([string]$DatabasePath, [string]$What)
+  # A 22-byte file passes nothing: enforce a plausible page-aligned size first,
+  # then the SQLite header, then the integrity check, then the schema version.
+  $info = Get-Item $DatabasePath
+  if ($info.Length -lt 512) {
+    throw "Not a usable SQLite database ($($info.Length) bytes): $DatabasePath"
+  }
+  $header = [System.IO.File]::ReadAllBytes($DatabasePath)[0..15]
+  $magic = [System.Text.Encoding]::ASCII.GetString($header)
+  if ($magic -ne 'SQLite format 3' + [char]0) {
+    throw "File is not a SQLite database (bad header): $DatabasePath"
+  }
+  Assert-IntegrityOk -DatabasePath $DatabasePath -What $What
+  Push-Location (Split-Path -Parent $DatabasePath)
+  try {
+    $version = (& $What (Split-Path -Leaf $DatabasePath) 'PRAGMA user_version;' 2>&1 | Out-String).Trim()
+  } finally {
+    Pop-Location
+  }
+  if ($version -ne (Get-RequiredSchemaVersion).ToString()) {
+    throw "Backup schema version is $version, this build expects $(Get-RequiredSchemaVersion). Refusing to restore an incompatible database."
+  }
+  # Required data must exist, so an empty-but-valid database is not mistaken
+  # for a successful restore. `&` returns an array of lines, so match per line.
+  Push-Location (Split-Path -Parent $DatabasePath)
+  try {
+    $tables = @(& $What (Split-Path -Leaf $DatabasePath) "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('sources','access_keys','requests');" 2>&1 |
+      ForEach-Object { "$_".Trim() })
+  } finally {
+    Pop-Location
+  }
+  foreach ($required in 'sources', 'access_keys', 'requests') {
+    if ($tables -notcontains $required) {
+      throw "Backup is missing the required table '$required'; refusing to publish it."
+    }
+  }
+}
+
 function Restore-Backup {
   if (!$Archive) { throw 'Pass -Archive <path to backup .zip or folder>' }
   New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
+  # Held for the WHOLE restore: a pre-check alone leaves a window in which a
+  # gateway could start and then be overwritten.
   Test-GatewayNotRunning -Directory $DataDir
-  if (Test-Path (Join-Path $DataDir 'gateway.sqlite')) {
-    throw "Refusing to overwrite an existing database in $DataDir. Move it aside first."
-  }
-  $staging = Get-BackupContents -Source $Archive -Prefix 'gateway-restore'
+  $lockPath = Join-Path $DataDir 'gatewayd.lock'
+  $restoreLock = $null
   try {
-    $db = Join-Path $staging 'gateway.sqlite'
-    $wal = Join-Path $staging 'gateway.sqlite-wal'
-    $shm = Join-Path $staging 'gateway.sqlite-shm'
-    $key = Join-Path $staging 'master.key'
-    $manifest = Read-BackupManifest -Staging $staging
-    if (!(Test-Path $db)) { throw 'Archive has no gateway.sqlite' }
-    $isWindows = [System.Runtime.InteropServices.RuntimeInformation]::IsOSPlatform(
-      [System.Runtime.InteropServices.OSPlatform]::Windows)
-    if ($manifest.vault -eq 'windows-dpapi-machine-bound' -and !$isWindows) {
-      throw 'This archive was created with Windows DPAPI-bound encryption. Its credentials can never decrypt on this platform; restore on the original machine and account instead.'
+    $restoreLock = [System.IO.File]::Open($lockPath, 'OpenOrCreate', 'ReadWrite', 'None')
+  } catch {
+    throw "Could not take the restore lock at $lockPath; a gateway may be starting."
+  }
+  try {
+    if (Test-Path (Join-Path $DataDir 'gateway.sqlite')) {
+      throw "Refusing to overwrite an existing database in $DataDir. Move it aside first."
     }
-    if ($manifest.key_file -and !(Test-Path $key)) {
-      throw 'Archive declares a key file but master.key is missing; credentials would be unreadable'
-    }
-    # A direct-copy backup taken after a clean shutdown legitimately has no
-    # WAL/SHM (SQLite removed them on close). Sidecars are only suspicious when
-    # the manifest does not declare a direct copy.
-    $hasSidecars = (Test-Path $wal) -or (Test-Path $shm)
-    if ($hasSidecars -and !$manifest.direct_copy) {
-      throw 'Archive contains WAL/SHM sidecars without being marked direct_copy; refusing a suspicious archive.'
+    # A stale sidecar from an unrelated database would be replayed on top of
+    # the restored file by SQLite, silently yielding the wrong data.
+    foreach ($stale in 'gateway.sqlite-wal', 'gateway.sqlite-shm') {
+      if (Test-Path (Join-Path $DataDir $stale)) {
+        throw "Target directory already contains $stale from another database; move it aside before restoring."
+      }
     }
     $sqlite = Resolve-SqliteBin
-    if ($sqlite) {
-      Assert-IntegrityOk -DatabasePath $db -What $sqlite
+    if (!$sqlite) {
+      # Failing closed: without sqlite3 the archive cannot be validated, and an
+      # unvalidated restore is how garbage databases get published.
+      throw 'sqlite3.exe not found; the archive cannot be validated. Install sqlite3 and retry; refusing to publish an unverified database.'
     }
-    # Everything below only runs after every validation above has passed, so a
-    # failed restore can never leave a half-written data directory behind.
-    if ((Test-Path $wal) -xor (Test-Path $shm)) {
-      throw 'Archive has only one of gateway.sqlite-wal / -shm; the pair must be restored together.'
-    }
-    if (Test-Path $key) {
-      # The key file decrypts every stored credential. Overwriting a DIFFERENT
-      # instance's key silently destroys that instance's secrets, so an
-      # existing key file is a stop, not a suggestion.
-      if (Test-Path $KeyFile) {
-        throw "Refusing to overwrite an existing key file at $KeyFile. Move it aside first if this restore is really meant to replace it."
+    $staging = Get-BackupContents -Source $Archive -Prefix 'gateway-restore'
+    try {
+      $db = Join-Path $staging 'gateway.sqlite'
+      $wal = Join-Path $staging 'gateway.sqlite-wal'
+      $shm = Join-Path $staging 'gateway.sqlite-shm'
+      $key = Join-Path $staging 'master.key'
+      $manifest = Read-BackupManifest -Staging $staging
+      if (!(Test-Path $db)) { throw 'Archive has no gateway.sqlite' }
+      $isWindows = [System.Runtime.InteropServices.RuntimeInformation]::IsOSPlatform(
+        [System.Runtime.InteropServices.OSPlatform]::Windows)
+      if ($manifest.vault -eq 'windows-dpapi-machine-bound' -and !$isWindows) {
+        throw 'This archive was created with Windows DPAPI-bound encryption. Its credentials can never decrypt on this platform; restore on the original machine and account instead.'
       }
-      New-Item -ItemType Directory -Force -Path (Split-Path $KeyFile -Parent) | Out-Null
-      Copy-Item $key $KeyFile
-    }
-    New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
-    Copy-Item $db (Join-Path $DataDir 'gateway.sqlite')
-    if ($hasSidecars) {
-      Copy-Item $wal (Join-Path $DataDir 'gateway.sqlite-wal')
-      Copy-Item $shm (Join-Path $DataDir 'gateway.sqlite-shm')
-    }
-    if (Test-Path $key) {
-      Write-Output "Restored into $DataDir. Upstream credentials remain encrypted with the restored key."
-    } else {
-      Write-Output "Restored into $DataDir. Vault is OS-bound: credentials only decrypt on the original machine and account."
+      if ($manifest.key_file -and !(Test-Path $key)) {
+        throw 'Archive declares a key file but master.key is missing; credentials would be unreadable'
+      }
+      $hasSidecars = (Test-Path $wal) -or (Test-Path $shm)
+      if ($hasSidecars -and !$manifest.direct_copy) {
+        throw 'Archive contains WAL/SHM sidecars without being marked direct_copy; refusing a suspicious archive.'
+      }
+      if ((Test-Path $wal) -xor (Test-Path $shm)) {
+        throw 'Archive has only one of gateway.sqlite-wal / -shm; the pair must be restored together.'
+      }
+      # Fold any WAL content into the main file and drop the sidecars BEFORE
+      # validating, so what gets published is exactly what got checked. This
+      # also removes the "recorded hasSidecars but the check consumed them"
+      # failure mode that used to leave a half-restored directory.
+      if ($hasSidecars) {
+        Push-Location $staging
+        try {
+          $null = & $sqlite 'gateway.sqlite' 'PRAGMA wal_checkpoint(TRUNCATE);' 2>&1
+        } finally {
+          Pop-Location
+        }
+        Remove-Item -Force $wal, $shm -ErrorAction SilentlyContinue
+        if ((Test-Path $wal) -or (Test-Path $shm)) {
+          throw 'Could not fold the WAL into the database; refusing to publish a partly-merged restore.'
+        }
+      }
+      Assert-DatabaseUsable -DatabasePath $db -What $sqlite
+      if (Test-Path $key) {
+        if (Test-Path $KeyFile) {
+          throw "Refusing to overwrite an existing key file at $KeyFile. Move it aside first if this restore is really meant to replace it."
+        }
+      }
+      # ---- publish: only after every check passed ----------------------
+      $published = @()
+      try {
+        if (Test-Path $key) {
+          New-Item -ItemType Directory -Force -Path (Split-Path $KeyFile -Parent) | Out-Null
+          Copy-Item $key $KeyFile
+          $published += $KeyFile
+        }
+        $targetDb = Join-Path $DataDir 'gateway.sqlite'
+        Copy-Item $db $targetDb
+        $published += $targetDb
+        if (Test-Path $key) {
+          Write-Output "Restored into $DataDir. Upstream credentials remain encrypted with the restored key."
+        } else {
+          Write-Output "Restored into $DataDir. Vault is OS-bound: credentials only decrypt on the original machine and account."
+        }
+      } catch {
+        # Roll back what this run created, so a failure never leaves a
+        # half-restored data directory behind.
+        foreach ($path in $published) {
+          Remove-Item -Force $path -ErrorAction SilentlyContinue
+        }
+        throw
+      }
+    } finally {
+      Remove-Item -Recurse -Force $staging -ErrorAction SilentlyContinue
     }
   } finally {
-    Remove-Item -Recurse -Force $staging -ErrorAction SilentlyContinue
+    if ($restoreLock) { $restoreLock.Close() }
+    Remove-Item -Force $lockPath -ErrorAction SilentlyContinue
   }
 }
 
@@ -273,7 +362,7 @@ function Test-Backup {
     }
     $sqlite = Resolve-SqliteBin
     if ($sqlite) {
-      Assert-IntegrityOk -DatabasePath (Join-Path $staging 'gateway.sqlite') -What $sqlite
+      Assert-DatabaseUsable -DatabasePath (Join-Path $staging 'gateway.sqlite') -What $sqlite
       if ((Test-Path (Join-Path $staging 'gateway.sqlite-wal')) -and !$manifest.direct_copy) {
         throw 'Archive contains WAL/SHM without being marked direct_copy; refusing a suspicious archive.'
       }

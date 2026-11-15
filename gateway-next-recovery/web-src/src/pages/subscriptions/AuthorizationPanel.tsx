@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { ExternalLink, KeyRound, Smartphone } from 'lucide-react';
 import { api } from '../../lib/api';
 import { queryClient, queryKeys } from '../../lib/queries';
 import { usePreferences } from '../../components/Preferences';
+import { usePageVisible } from '../../components/PageVisibility';
 import { ErrorNotice, Field } from '../../components/UI';
 import type { DeviceStart, PkceStart } from '../../lib/types';
 
@@ -26,8 +27,21 @@ export function AuthorizationPanel() {
   const [device, setDevice] = useState<DeviceStart | null>(null);
   const [polling, setPolling] = useState(false);
   const pollTimer = useRef<number | null>(null);
+  // Bumped whenever the flow restarts or the panel is left, so a request that
+  // was already in flight cannot schedule another tick for a stale attempt.
+  const pollGeneration = useRef(0);
+  const visible = usePageVisible();
 
-  useEffect(() => () => { if (pollTimer.current !== null) window.clearTimeout(pollTimer.current); }, []);
+  const stopPolling = useCallback(() => {
+    pollGeneration.current += 1;
+    if (pollTimer.current !== null) {
+      window.clearTimeout(pollTimer.current);
+      pollTimer.current = null;
+    }
+    setPolling(false);
+  }, []);
+
+  useEffect(() => () => stopPolling(), [stopPolling]);
 
   const redirectUri = (() => {
     if (typeof window === 'undefined') return '';
@@ -52,32 +66,61 @@ export function AuthorizationPanel() {
       ...(scope.trim() ? { scope: scope.trim() } : {}),
       allow_private: allowPrivate,
     }),
-    onSuccess: result => { setDevice(result); schedulePoll(result); },
+    onSuccess: result => {
+      setDevice(result);
+      stopPolling();
+      schedulePoll(result, Math.max(1, result.interval_seconds));
+    },
   });
 
-  function schedulePoll(auth: DeviceStart) {
+  /** Poll one tick, honouring the server's interval and the attempt identity. */
+  function schedulePoll(auth: DeviceStart, delaySeconds: number) {
+    const generation = pollGeneration.current;
     setPolling(true);
     const tick = async () => {
+      if (generation !== pollGeneration.current) return;
       try {
         const result = await api.pollDeviceAuthorization(auth.authorization_id);
+        if (generation !== pollGeneration.current) return;
         if (result.status === 'authorized') {
-          setPolling(false);
+          stopPolling();
           setDevice(null);
           void queryClient.invalidateQueries({ queryKey: queryKeys.subscriptions });
           return;
         }
+        // The provider may ask for a longer interval (slow_down).
+        const next = Math.max(1, result.interval_seconds ?? auth.interval_seconds);
+        pollTimer.current = window.setTimeout(tick, next * 1000);
       } catch {
-        // A refused or expired attempt stops polling; the account list shows
-        // the authoritative state, so a stale pending block is cleared.
-        setPolling(false);
+        // Refused, expired or unreachable: stop instead of hammering, and let
+        // the account list stay authoritative.
+        if (generation !== pollGeneration.current) return;
+        stopPolling();
         setDevice(null);
         void queryClient.invalidateQueries({ queryKey: queryKeys.subscriptions });
-        return;
       }
-      pollTimer.current = window.setTimeout(tick, Math.max(1, auth.interval_seconds) * 1000);
     };
-    pollTimer.current = window.setTimeout(tick, Math.max(1, auth.interval_seconds) * 1000);
+    pollTimer.current = window.setTimeout(tick, delaySeconds * 1000);
   }
+
+  // Leaving the page (the console keeps pages mounted) pauses polling; coming
+  // back resumes it without restarting the provider-side attempt.
+  useEffect(() => {
+    if (!visible) {
+      if (pollTimer.current !== null) {
+        window.clearTimeout(pollTimer.current);
+        pollTimer.current = null;
+      }
+      setPolling(false);
+      return;
+    }
+    if (device && !pollTimer.current) {
+      schedulePoll(device, Math.max(1, device.interval_seconds));
+    }
+    // schedulePoll is stable for one attempt; re-running on `device`/`visible`
+    // only is the intent here.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visible, device]);
 
   function refreshAccounts() {
     void queryClient.invalidateQueries({ queryKey: queryKeys.subscriptions });
@@ -91,7 +134,7 @@ export function AuthorizationPanel() {
     <h2><KeyRound size={18} />{t('authorizationTitle')}</h2>
     <p className="hint">{t('authorizationHint')}</p>
     <div className="filter-bar">
-      <select data-testid="authorization-flow" value={flow} onChange={event => { setFlow(event.target.value as Flow); setPkce(null); setDevice(null); }} disabled={busy}>
+      <select data-testid="authorization-flow" value={flow} onChange={event => { stopPolling(); setFlow(event.target.value as Flow); setPkce(null); setDevice(null); }} disabled={busy}>
         <option value="pkce">{t('authorizationFlowPkce')}</option>
         <option value="device">{t('authorizationFlowDevice')}</option>
       </select>
@@ -123,7 +166,7 @@ export function AuthorizationPanel() {
     <label className="check-label"><input data-testid="authorization-allow-private" type="checkbox" checked={allowPrivate} onChange={event => setAllowPrivate(event.target.checked)} />{t('subscriptionAllowPrivate')}</label>
     {flow === 'pkce' && <p className="hint mono">{t('authorizationRedirect', { uri: redirectUri })}</p>}
     <div className="actions">
-      <button data-testid="authorization-start" className="button button-primary" disabled={!canSubmit} onClick={() => { setPkce(null); setDevice(null); if (flow === 'pkce') startPkce.mutate(); else startDevice.mutate(); }}>
+      <button data-testid="authorization-start" className="button button-primary" disabled={!canSubmit} onClick={() => { stopPolling(); setPkce(null); setDevice(null); if (flow === 'pkce') startPkce.mutate(); else startDevice.mutate(); }}>
         {flow === 'pkce' ? <ExternalLink size={16} /> : <Smartphone size={16} />}
         {t(busy ? 'working' : flow === 'pkce' ? 'authorizationStartPkce' : 'authorizationStartDevice')}
       </button>

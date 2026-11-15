@@ -27,6 +27,7 @@ pub async fn chat(
     State(state): State<GatewayContext>,
     request: axum::extract::Request,
 ) -> Result<Response, ApiError> {
+    let started = crate::reqlog::Stopwatch::start();
     // Read the attribution recorded by the client-key layer, then hand the
     // untouched request to the JSON extractor.
     let key_id = request
@@ -35,8 +36,40 @@ pub async fn chat(
         .map(|identity| identity.key_id.clone());
     let body: Result<Json<CanonicalRequest>, JsonRejection> =
         Json::<CanonicalRequest>::from_request(request, &state).await;
-    let Json(request) = body.map_err(|_| ApiError::new(400, "INVALID_CHAT_REQUEST"))?;
-    execute_attributed(state, request, key_id).await
+    let request = match body {
+        Ok(Json(request)) => request,
+        Err(_) => {
+            let error = ApiError::new(400, "INVALID_CHAT_REQUEST");
+            crate::reqlog::emit_rejected(
+                &error.body.error.request_id,
+                "/v1/chat/completions",
+                "POST",
+                &error,
+                started.elapsed_ms(),
+                key_id.as_deref(),
+                None,
+            );
+            return Err(error);
+        }
+    };
+    let requested_model = request.model.clone();
+    match execute_attributed(state, request, key_id).await {
+        Ok(response) => Ok(response),
+        Err(error) => {
+            // Rejections before a Journal (routing, validation, credential
+            // resolution) would otherwise leave no correlated log line.
+            crate::reqlog::emit_rejected(
+                &error.body.error.request_id,
+                "/v1/chat/completions",
+                "POST",
+                &error,
+                started.elapsed_ms(),
+                None,
+                Some(&requested_model),
+            );
+            Err(error)
+        }
+    }
 }
 
 struct Journal {
@@ -115,6 +148,14 @@ async fn execute_attributed(
     if !source.enabled || !source.models.iter().any(|candidate| candidate == &model) {
         return Err(ApiError::new(409, "SOURCE_CHANGED"));
     }
+    // Pin the configuration revision the routing decision was made against:
+    // a later credential resolution must prove it is still the same config.
+    let revision = state
+        .store
+        .probe_source(&source.id)
+        .map_err(ApiError::storage)?
+        .ok_or_else(|| ApiError::new(404, "SOURCE_NOT_FOUND"))?
+        .revision;
     // A source bound to an adapter this build no longer ships must not be
     // forwarded through a different adapter just because one is available.
     request.model = model;
@@ -148,27 +189,39 @@ async fn execute_attributed(
     // subscription account whose token expired mid-flight: a 401 proves the
     // upstream did not execute the request (no double billing), and nothing
     // has been sent to the client yet (nothing to replay).
+    //
+    // The credential is re-resolved through `bound_credential`, which fails
+    // closed if the source configuration changed while the first attempt was
+    // in flight — otherwise a new account's token could be sent to the old
+    // destination.
     let mut retried_auth = false;
     let upstream = loop {
-        let secret = subscriptions::resolve_credential(&state, &record).await?;
+        let bound = subscriptions::bound_credential(&state, &source.id, revision).await?;
         match state
             .relay
-            .send_with_profile(&source, &request, secret.as_deref(), &profile)
+            .send_with_profile(&source, &request, bound.secret.as_deref(), &profile)
             .await
         {
             Ok(response) => break response,
             Err(error) => {
                 let can_retry = !retried_auth
                     && error.code == "upstream_authentication_failed"
-                    && state
-                        .store
-                        .subscription_for_source(&source.id)
-                        .map_err(ApiError::storage)?
-                        .is_some();
+                    && bound.account_id.is_some();
                 retried_auth = true;
                 if !can_retry {
                     journal.finish("error", error.status, Some(&error.code));
                     return Err(ApiError::from(error).request(&request_id));
+                }
+                // Re-check the configuration before any second attempt: a
+                // changed source means the first request's premise is gone.
+                let current = state
+                    .store
+                    .probe_source(&source.id)
+                    .map_err(ApiError::storage)?
+                    .ok_or_else(|| ApiError::new(409, "SOURCE_CHANGED"))?;
+                if current.revision != revision {
+                    journal.finish("error", 409, Some("SOURCE_CHANGED"));
+                    return Err(ApiError::new(409, "SOURCE_CHANGED").request(&request_id));
                 }
                 if !subscriptions::refresh_from_401(&state, &source.id).await? {
                     journal.finish("error", error.status, Some(&error.code));

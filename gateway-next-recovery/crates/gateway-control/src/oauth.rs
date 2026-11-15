@@ -90,12 +90,23 @@ impl AuthFlows {
         (entry.created.elapsed() < PENDING_TTL).then_some(entry)
     }
 
-    async fn peek(&self, id: &str) -> Option<PendingAuthorization> {
-        let pending = self.pending.lock().await;
-        pending
-            .get(id)
-            .filter(|entry| entry.created.elapsed() < PENDING_TTL)
-            .cloned()
+    /// Atomically claim an attempt for a single consumer.
+    ///
+    /// This is the same as [`Self::take`], named separately at call sites so
+    /// the intent is explicit: whoever claims an attempt owns the one network
+    /// exchange it allows. A concurrent claim sees `None` and fails closed.
+    async fn claim(&self, id: &str) -> Option<PendingAuthorization> {
+        self.take(id).await
+    }
+
+    /// Put a claimed attempt back, preserving its original creation time so the
+    /// TTL still counts from when the user started.
+    async fn restore(&self, id: String, state: PendingAuthorization) {
+        let mut pending = self.pending.lock().await;
+        if state.created.elapsed() >= PENDING_TTL {
+            return;
+        }
+        pending.insert(id, state);
     }
 }
 
@@ -505,7 +516,10 @@ pub async fn device_poll(
     State(state): State<GatewayContext>,
     axum::extract::Path(id): axum::extract::Path<String>,
 ) -> Result<Json<Value>, ApiError> {
-    let Some(pending) = state.auth_flows.peek(&id).await else {
+    // Claim the attempt atomically BEFORE any network call. Two concurrent
+    // polls of the same id must not both exchange the device code and create
+    // two accounts; the loser sees 410 because the id is already consumed.
+    let Some(pending) = state.auth_flows.claim(&id).await else {
         return Err(ApiError::new(410, "OAUTH_AUTHORIZATION_EXPIRED"));
     };
     if pending.kind != PendingKind::Device {
@@ -533,27 +547,41 @@ pub async fn device_poll(
         Ok(response) => response,
         Err(failure) => {
             return match failure {
-                gateway_relay::OAuthFailure::Pending => Ok(Json(json!({"status": "pending"}))),
-                gateway_relay::OAuthFailure::SlowDown => Ok(Json(json!({
-                    "status": "pending",
-                    "interval_seconds": DEVICE_POLL_INTERVAL.as_secs() + 5,
-                }))),
+                // Still waiting: put the attempt back so the next tick can
+                // continue, preserving its original creation time.
+                gateway_relay::OAuthFailure::Pending => {
+                    state.auth_flows.restore(id.clone(), pending).await;
+                    Ok(Json(json!({"status": "pending"})))
+                }
+                gateway_relay::OAuthFailure::SlowDown => {
+                    let interval = DEVICE_POLL_INTERVAL.as_secs() + 5;
+                    state.auth_flows.restore(id.clone(), pending).await;
+                    Ok(Json(json!({
+                        "status": "pending",
+                        "interval_seconds": interval,
+                    })))
+                }
+                // Terminal: the claim already removed it, nothing to restore.
                 gateway_relay::OAuthFailure::Expired => {
-                    let _ = state.auth_flows.take(&id).await;
                     Err(ApiError::new(410, "OAUTH_AUTHORIZATION_EXPIRED"))
                 }
                 gateway_relay::OAuthFailure::Denied => {
-                    let _ = state.auth_flows.take(&id).await;
                     Err(ApiError::new(401, "OAUTH_DEVICE_DENIED"))
                 }
-                gateway_relay::OAuthFailure::Transport | gateway_relay::OAuthFailure::Other => {
+                // A transport failure is retryable by the console: restore the
+                // attempt rather than burning the user's flow.
+                gateway_relay::OAuthFailure::Transport => {
+                    state.auth_flows.restore(id.clone(), pending).await;
+                    Err(ApiError::new(502, "OAUTH_TOKEN_ENDPOINT_FAILED"))
+                }
+                gateway_relay::OAuthFailure::Other => {
+                    state.auth_flows.restore(id.clone(), pending).await;
                     Err(ApiError::new(502, "OAUTH_TOKEN_ENDPOINT_FAILED"))
                 }
             };
         }
     };
     finish_authorization(&state, &pending, response).await?;
-    let _ = state.auth_flows.take(&id).await;
     Ok(Json(json!({"status": "authorized"})))
 }
 

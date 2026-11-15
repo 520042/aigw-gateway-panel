@@ -111,6 +111,19 @@ try {
   assert.equal(seenModels.at(-1), 'shared-model');
   pass('explicit model@source selection keeps working alongside routes');
 
+  // 4b. An explicit model@source must never be overridden by an alias that
+  //     happens to use the same name. A provides `m`, the alias `m` is pinned
+  //     to B/n: `m@A` must send m to A, not n to B.
+  assert.equal((await api('/routes', 'PUT', { alias: 'unique-model', source_id: beta, model: 'renamed-target' })).status, 201);
+  const explicitWins = await chat(`unique-model@${alpha}`);
+  assert.equal(explicitWins.status, 200, JSON.stringify(explicitWins.value));
+  assert.equal(seenModels.at(-1), 'unique-model', 'explicit @source must beat an alias of the same name');
+  // The same name without a source still follows the alias.
+  const aliasWins = await chat('unique-model');
+  assert.equal(aliasWins.status, 200, JSON.stringify(aliasWins.value));
+  assert.equal(seenModels.at(-1), 'renamed-target');
+  pass('explicit @source always beats an alias; the bare name still follows it');
+
   // 5. The alias is discoverable in /v1/models.
   const catalog = await fetch(base + '/v1/models', { headers: { authorization: `Bearer ${key}` } }).then(r => r.json());
   assert.ok(catalog.data.some(entry => entry.id === 'stable-name'));
@@ -137,21 +150,16 @@ try {
   assert.equal((await chat(`shared-model@${alpha}`)).status, 200, 'explicit selection must still bypass the route');
   pass('a route on the ambiguous name itself makes bare calls deterministic');
 
-  // 9. The alias is authoritative even when a bare model of the same name
-  //    exists elsewhere, and the upstream model is route.model, not the alias.
-  assert.equal((await api('/routes', 'PUT', { alias: 'unique-model', source_id: beta, model: 'renamed-target' })).status, 201);
-  const hijacked = await chat('unique-model');
-  assert.equal(hijacked.status, 200, JSON.stringify(hijacked.value));
-  assert.equal(seenModels.at(-1), 'renamed-target', 'the upstream must receive route.model');
-  // A stale alias target fails loudly instead of silently rerouting.
+  // 9. A stale alias target fails loudly instead of silently rerouting, and
+  //    comes back once the target model is restored.
   await api(`/sources/${beta}`, 'PUT', { name: 'B', base_url, auth_kind: 'none', models: ['shared-model'], enabled: true, allow_private: true });
   const broken = await chat('unique-model');
-  assert.equal(broken.status, 409);
+  assert.equal(broken.status, 409, JSON.stringify(broken.value));
   assert.equal(broken.value.error.code, 'ROUTE_TARGET_UNAVAILABLE');
   // Restoring the target model revives the alias.
   await api(`/sources/${beta}`, 'PUT', { name: 'B', base_url, auth_kind: 'none', models: ['shared-model', 'renamed-target'], enabled: true, allow_private: true });
   assert.equal((await chat('unique-model')).status, 200);
-  pass('aliases are authoritative, send route.model, and fail loudly when broken');
+  pass('broken alias targets fail loudly and recover with their target');
 
   console.log(`RESULT ${checks} route checks passed`);
 } finally {

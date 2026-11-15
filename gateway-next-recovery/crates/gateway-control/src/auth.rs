@@ -23,31 +23,35 @@ pub async fn guard(
     if !state.allowed_hosts.iter().any(|h| h == hostname) {
         return Err(ApiError::new(403, "INVALID_HOST"));
     }
-    // A foreign website must not be able to drive a loopback administration API.
-    for header_name in [header::ORIGIN, header::REFERER] {
-        if let Some(origin) = request.headers().get(header_name) {
-            let origin = origin
-                .to_str()
-                .ok()
-                .and_then(|s| url::Url::parse(s).ok())
-                .ok_or_else(|| ApiError::new(403, "INVALID_ORIGIN"))?;
-            if !matches!(origin.scheme(), "http" | "https")
-                || origin.host_str() != parsed.host_str()
-                || origin.port() != parsed.port()
-            {
-                return Err(ApiError::new(403, "INVALID_ORIGIN"));
+    // The OAuth2 callback is reached by the *provider's redirect* inside a
+    // browser. Two consequences, both deliberate and both scoped to this one
+    // path: it cannot carry the admin header (protected by the single-use,
+    // expiring `state` instead), and the browser may send the provider's own
+    // Origin/Referer. Every other /api/ path keeps the same-origin rule.
+    let is_oauth_callback = request.method() == Method::GET
+        && request.uri().path() == "/api/v1/subscriptions/oauth/callback";
+    if !is_oauth_callback {
+        // A foreign website must not be able to drive a loopback admin API.
+        for header_name in [header::ORIGIN, header::REFERER] {
+            if let Some(origin) = request.headers().get(header_name) {
+                let origin = origin
+                    .to_str()
+                    .ok()
+                    .and_then(|s| url::Url::parse(s).ok())
+                    .ok_or_else(|| ApiError::new(403, "INVALID_ORIGIN"))?;
+                if !matches!(origin.scheme(), "http" | "https")
+                    || origin.host_str() != parsed.host_str()
+                    || origin.port() != parsed.port()
+                {
+                    return Err(ApiError::new(403, "INVALID_ORIGIN"));
+                }
             }
         }
     }
     if request.uri().path().starts_with("/api/") {
-        // The OAuth2 callback is opened by the *provider's redirect* in a
-        // browser, which cannot carry the admin header. It is protected by the
-        // single-use, expiring `state` value instead, and it only ever returns
-        // a self-contained HTML page — never API data. Host/Origin checks above
-        // still apply.
-        let is_oauth_callback = request.method() == Method::GET
-            && request.uri().path() == "/api/v1/subscriptions/oauth/callback";
         if is_oauth_callback {
+            // Host check above still applies; the handler validates the
+            // single-use state and PKCE verifier before doing anything.
             return Ok(next.run(request).await);
         }
         if let Some(token) = &state.admin_token {

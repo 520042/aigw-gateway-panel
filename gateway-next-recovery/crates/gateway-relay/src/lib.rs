@@ -820,13 +820,24 @@ async fn read_bounded(mut response: Response, limit: usize) -> Result<Vec<u8>, R
         return Err(RelayError::new("upstream_response_too_large", 502, false));
     }
     let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(RelayError::from_transport)? {
+    while let Some(chunk) = response.chunk().await.map_err(body_read_error)? {
         if chunk.len() > limit.saturating_sub(bytes.len()) {
             return Err(RelayError::new("upstream_response_too_large", 502, false));
         }
         bytes.extend_from_slice(&chunk);
     }
     Ok(bytes)
+}
+
+/// A body-read failure happens *after* the upstream answered, so the endpoint
+/// was proven reachable. Reporting it as a transport failure would flip the
+/// probe to "unreachable" even though response headers arrived.
+fn body_read_error(error: reqwest::Error) -> RelayError {
+    if error.is_timeout() {
+        RelayError::new("upstream_body_timeout", 504, true)
+    } else {
+        RelayError::new("upstream_body_read_failed", 502, true)
+    }
 }
 
 fn inspect_error(value: &Value) -> Result<(), RelayError> {

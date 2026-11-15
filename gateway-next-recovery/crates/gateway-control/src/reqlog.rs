@@ -67,6 +67,35 @@ impl Stopwatch {
     }
 }
 
+/// Emit one structured line for a request rejected before any Journal existed
+/// (routing/model/auth/validation failures).
+///
+/// Without this, exactly the calls a user is most likely to ask about — "why
+/// did my request fail before it was forwarded?" — would have no correlated
+/// log line. The request id reuses the one returned in the error body.
+pub fn emit_rejected(
+    request_id: &str,
+    route: &str,
+    method: &str,
+    error: &crate::ApiError,
+    duration_ms: u64,
+    key_id: Option<&str>,
+    model: Option<&str>,
+) {
+    emit(&RequestLog {
+        request_id,
+        route,
+        method,
+        status: error.status.as_u16(),
+        error_code: Some(&error.body.error.code),
+        key_id,
+        source_id: None,
+        model,
+        stream: None,
+        duration_ms,
+    });
+}
+
 fn now_rfc3339() -> String {
     // No chrono dependency: format UTC from the system clock directly.
     let now = std::time::SystemTime::now()

@@ -82,7 +82,7 @@ export interface DeviceStart {
   authorization_id: string; user_code: string; verification_uri: string;
   interval_seconds: number; expires_in: number;
 }
-export interface DevicePoll { status: 'pending' | 'authorized' }
+export interface DevicePoll { status: 'pending' | 'authorized'; interval_seconds?: number }
 export interface Usage { input_tokens?: number | null; output_tokens?: number | null; total_tokens?: number | null }
 export interface RequestRecord {
   id: string; source_id: string; model: string; key_id: string | null; status: string; status_code: number;

@@ -74,7 +74,7 @@ fn migration_from_v1_preserves_records_and_defaults_opt_out() -> Result<()> {
         store
             .connection()?
             .query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?,
-        8
+        10
     );
     seed(&store, "new", 1)?;
     assert_eq!(
@@ -667,5 +667,48 @@ fn obsolete_queued_jobs_are_cancelled_before_claim_and_disabled_sources_no_work(
     store.save_source(s, Some("ciphertext".into()))?;
     let r = store.probe_source("s")?.unwrap().revision;
     assert!(enqueue(&store, "s", r, &m, false)?.is_none());
+    Ok(())
+}
+
+/// A job whose worker died (or whose completion write never landed) must not
+/// occupy a worker slot forever: two such rows would stop verification
+/// entirely. An expired lease is reclaimed as a **failed** job — never
+/// requeued, because repairing the queue must not re-query an upstream.
+#[test]
+fn expired_lease_reclaims_running_jobs_without_reprobing() -> Result<()> {
+    let dir = tempdir()?;
+    let path = dir.path().join("db");
+    let store = Store::open(&path)?;
+    for id in ["a", "b"] {
+        let (revision, models) = seed(&store, id, 1)?;
+        enqueue(&store, id, revision, &models, false)?;
+        assert!(store.claim_verification_job()?.is_some());
+    }
+    // Both slots are occupied, so a third source is not claimable yet.
+    let (revision, models) = seed(&store, "c", 1)?;
+    enqueue(&store, "c", revision, &models, false)?;
+    assert!(store.claim_verification_job()?.is_none());
+
+    // Simulate two dead workers: their leases are far in the past.
+    store.connection()?.execute(
+        "UPDATE verification_jobs SET running_at = 0 WHERE status = 'running'",
+        [],
+    )?;
+
+    // The stuck jobs are retired as failures, freeing both slots.
+    assert!(
+        store.claim_verification_job()?.is_some(),
+        "capacity must be released after lease expiry"
+    );
+    let rows: Vec<(String, String)> = store
+        .connection()?
+        .prepare("SELECT status, COALESCE(error_code,'') FROM verification_jobs WHERE source_id IN ('a','b')")?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    assert!(
+        rows.iter()
+            .all(|(status, code)| status == "failed" && code == "verification_lease_expired"),
+        "reclaimed jobs must be failed, not requeued: {rows:?}"
+    );
     Ok(())
 }

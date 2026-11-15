@@ -38,7 +38,13 @@ impl ApiError {
 }
 impl From<gateway_relay::RelayError> for ApiError {
     fn from(error: gateway_relay::RelayError) -> Self {
-        Self::new(error.status, &error.code)
+        // Carry the relay's own retryability: it knows whether the upstream
+        // could have executed the request (a 403 or a refused credential is
+        // final, and re-deriving it from the HTTP status would mark those
+        // retryable again).
+        let mut converted = Self::new(error.status, &error.code);
+        converted.body.error.retryable = error.retryable;
+        converted
     }
 }
 impl IntoResponse for ApiError {

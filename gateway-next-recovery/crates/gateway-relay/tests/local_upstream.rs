@@ -653,9 +653,12 @@ async fn premature_http_body_close_is_reported_for_models_and_streaming_body() {
         };
         let relay = OpenAiRelay::new().unwrap();
         if endpoint == "models" {
+            // Response headers already arrived, so this is a body-level failure,
+            // not an unreachable transport: probes must keep reporting the
+            // endpoint as reached.
             assert_eq!(
                 relay.models(&source, None).await.unwrap_err().code,
-                "upstream_transport_error"
+                "upstream_body_read_failed"
             );
         } else {
             let response = relay

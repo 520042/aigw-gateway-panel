@@ -259,6 +259,54 @@ try {
   assert.equal(unknown.status, 410);
   pass('unknown authorization ids are refused');
 
+  // 9. Concurrent polls of the same device authorization must create exactly
+  //    one account: the attempt is claimed atomically before any exchange.
+  const concurrent = await api('/subscriptions/oauth/device', 'POST', {
+    name: '并发账号',
+    device_authorization_endpoint: `http://127.0.0.1:${providerPort}/device/authorize`,
+    token_endpoint: `http://127.0.0.1:${providerPort}/oauth/token`,
+    client_id: 'gateway-client',
+    allow_private: true,
+  });
+  assert.equal(concurrent.status, 200, JSON.stringify(concurrent.value));
+  const concurrentCode = [...devices.keys()].at(-1);
+  await fetch(`http://127.0.0.1:${providerPort}/approve?device_code=${concurrentCode}`);
+  const before = (await api('/subscriptions')).value.filter(a => a.name === '并发账号').length;
+  const races = await Promise.all([
+    api(`/subscriptions/oauth/device/${concurrent.value.authorization_id}`),
+    api(`/subscriptions/oauth/device/${concurrent.value.authorization_id}`),
+  ]);
+  const statuses = races.map(r => r.status).sort();
+  assert.deepEqual(statuses, [200, 410], 'exactly one poll may win: ' + JSON.stringify(statuses));
+  const created = (await api('/subscriptions')).value.filter(a => a.name === '并发账号').length;
+  assert.equal(created - before, 1, 'concurrent polls must create a single account');
+  pass('concurrent device polls claim the attempt atomically');
+
+  // 10. The callback tolerates a provider Referer (browsers send one) while a
+  //     foreign Origin is still refused on other admin paths.
+  const refererStart = await api('/subscriptions/oauth/pkce', 'POST', {
+    name: 'Referer 账号',
+    authorize_endpoint: `http://127.0.0.1:${providerPort}/authorize`,
+    token_endpoint: `http://127.0.0.1:${providerPort}/oauth/token`,
+    client_id: 'gateway-client',
+    redirect_uri: callbackUri,
+    allow_private: true,
+  });
+  const withReferer = await fetch(refererStart.value.authorization_url, { redirect: 'manual' });
+  const callbackUrl = withReferer.headers.get('location');
+  const callbackWithReferer = await fetch(callbackUrl, {
+    headers: { referer: 'https://provider.example/authorize' },
+  });
+  const refererPage = await callbackWithReferer.text();
+  assert.equal(callbackWithReferer.status, 200, refererPage);
+  assert.match(refererPage, /授权完成/);
+  // A foreign Origin on an ordinary admin endpoint is still rejected.
+  const foreignOrigin = await fetch(base + '/api/v1/subscriptions', {
+    headers: { 'x-gateway-admin': adminToken, origin: 'https://attacker.example' },
+  });
+  assert.equal(foreignOrigin.status, 403);
+  pass('callback accepts a provider Referer; other admin paths keep same-origin');
+
   console.log(`RESULT ${checks} oauth checks passed`);
 } finally {
   for (const child of children) {

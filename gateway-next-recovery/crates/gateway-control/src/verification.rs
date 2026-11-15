@@ -302,8 +302,10 @@ async fn finish_job(
     // The completion write is the job's only exit from `running`: a storage
     // failure here must not be mislabelled as "cancelled" while the row stays
     // running forever (it would occupy worker slots indefinitely). Retry a
-    // bounded number of times, then fail loudly instead of pretending.
+    // bounded number of times, then finish as a storage failure. The upstream
+    // is never re-queried to repair the queue; the storage lease reclaims it.
     let mut applied = false;
+    let mut superseded = false;
     for attempt in 0..3u32 {
         match state.store.complete_verification_job(
             job,
@@ -313,8 +315,12 @@ async fn finish_job(
                 applied = true;
                 break;
             }
-            // Superseded by a newer configuration: no retry can change that.
-            Ok(false) => break,
+            // Superseded by a newer configuration: no retry can change that,
+            // and it is a normal cancellation, not a storage failure.
+            Ok(false) => {
+                superseded = true;
+                break;
+            }
             Err(error) => {
                 eprintln!(
                     "verification_completion_failed attempt={} job={} error={error}",
@@ -324,6 +330,10 @@ async fn finish_job(
                 tokio::time::sleep(Duration::from_millis(100 * u64::from(attempt + 1))).await;
             }
         }
+    }
+    if superseded {
+        journal.finish("cancelled", 499, Some("verification_cancelled"));
+        return;
     }
     if !applied {
         journal.finish("error", 500, Some("verification_completion_failed"));

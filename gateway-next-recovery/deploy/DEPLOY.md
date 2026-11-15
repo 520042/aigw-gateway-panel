@@ -25,6 +25,14 @@ Windows 上凭据加密用 **DPAPI（绑定当前用户）**，因此备份只�
 3. 生成密钥文件与令牌：`sudo sh -c 'umask 077 && mkdir -p /etc/gateway && openssl rand -hex 32 > /etc/gateway/gatewayd.env'` 后编辑加入
    `GATEWAY_ADMIN_TOKEN=<≥24 字符>`；首次启动会在**数据目录**内自动生成
    `/var/lib/gateway/master.key`（单元文件的 ProtectSystem 只允许写 /var/lib/gateway）。
+
+   > **从旧版本升级**：早期单元文件把密钥放在 `/etc/gateway/master.key`。新的
+   > 单元文件指向数据目录；直接替换单元文件会让网关在数据目录里**新建一把不同的
+   > 密钥**，旧库的凭据将无法解密。升级必须先迁移密钥：
+   > `sudo install -m 600 -o gateway -g gateway /etc/gateway/master.key /var/lib/gateway/master.key`
+   > 确认 `/var/lib/gateway/master.key` 存在且字节数与旧文件一致后，再重启。
+   > 若数据目录已存在 master.key 而它与旧文件不同，网关会以无法解密报错——此时
+   > 不要删库，把旧密钥放回原位即可。
 4. 安装 `deploy/gatewayd.service`（单元文件已内置 ProtectSystem/NoNewPrivileges）。
 5. TLS 反代（nginx/Caddy 终止 TLS），反代需传 `Host` 头；网关侧用
    `--allow-host <对外域名>` 把该域名加入白名单。**服务只监听 127.0.0.1**，

@@ -349,9 +349,11 @@ pub async fn probe_endpoint(
             // are distinct facts; report which one actually failed, never echo
             // upstream text. A 404 is a path problem, not an unreachable host.
             // DNS and address-policy failures happen before any HTTP exchange,
-            // so they count as unreachable exactly like a refused connection;
-            // an HTTP-level 408/504 (upstream_response_timeout) is the opposite:
-            // the upstream answered, so reachability was proven.
+            // so they count as unreachable exactly like a refused connection.
+            // Anything that arrives after response headers — an HTTP 408/504
+            // (`upstream_response_timeout`) or a body-level timeout
+            // (`upstream_body_timeout`) — proves the upstream answered and must
+            // therefore NOT be reported as an unreachable network.
             let network_failed = matches!(
                 error.code.as_str(),
                 "upstream_connection_failed"

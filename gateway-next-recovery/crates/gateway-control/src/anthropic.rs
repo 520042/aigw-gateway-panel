@@ -448,6 +448,20 @@ fn record(
         created_at: now_ms(),
     };
     state.metrics.record_request(status);
+    // Same structured line as the native entry: one per completed call, with
+    // the request id the client saw and no prompt/credential content.
+    crate::reqlog::emit(&crate::reqlog::RequestLog {
+        request_id,
+        route: "/v1/messages",
+        method: "POST",
+        status: http,
+        error_code: error,
+        key_id,
+        source_id: Some(source_id),
+        model: Some(model),
+        stream: Some(stream),
+        duration_ms: record.duration_ms,
+    });
     if state.store.record(&record).is_err() {
         eprintln!("request_record_persist_failed id={request_id}");
     }
@@ -742,15 +756,18 @@ async fn translate_stream(
         let mut tool_blocks: std::collections::BTreeMap<u64, u64> =
             std::collections::BTreeMap::new();
         let mut next_block_index = 1u64;
-        let mut input_tokens = 0u64;
-        let mut output_tokens = 0u64;
+        // Presence is tracked separately from the value: an upstream that
+        // reports 0 is different from one that reports nothing, and only the
+        // latter may be persisted as "unknown".
+        let mut input_tokens: Option<u64> = None;
+        let mut output_tokens: Option<u64> = None;
         let mut stop_reason = "end_turn";
         let mut ttfb: Option<u64> = None;
         let message_id = format!("msg_{}", request_id.trim_start_matches("req_"));
         let _ = tx
             .send(Ok(event(
                 "message_start",
-                json!({"type": "message_start", "message": {"id": message_id, "type": "message", "role": "assistant", "model": model, "content": [], "stop_reason": Value::Null, "stop_sequence": Value::Null, "usage": {"input_tokens": 0, "output_tokens": 0}}}),
+                json!({"type": "message_start", "message": {"id": message_id, "type": "message", "role": "assistant", "model": model, "content": [], "stop_reason": Value::Null, "stop_sequence": Value::Null, "usage": {"input_tokens": input_tokens, "output_tokens": output_tokens}}}),
             )))
             .await;
         loop {
@@ -849,15 +866,35 @@ async fn translate_stream(
                             )))
                             .await;
                     }
-                    let _ = tx
+                    // The closing events must actually reach the client: a
+                    // send failure means the response was truncated, so this
+                    // is logged as a failure instead of a success.
+                    let delta_ok = tx
                         .send(Ok(event(
                             "message_delta",
                             json!({"type": "message_delta", "delta": {"stop_reason": stop_reason, "stop_sequence": Value::Null}, "usage": {"input_tokens": input_tokens, "output_tokens": output_tokens}}),
                         )))
-                        .await;
-                    let _ = tx
-                        .send(Ok(event("message_stop", json!({"type": "message_stop"}))))
-                        .await;
+                        .await
+                        .is_ok();
+                    let stop_ok = delta_ok
+                        && tx
+                            .send(Ok(event("message_stop", json!({"type": "message_stop"}))))
+                            .await
+                            .is_ok();
+                    if !stop_ok {
+                        record_failure(
+                            &state,
+                            &request_id,
+                            &source_id,
+                            &upstream_model,
+                            true,
+                            key_id.as_deref(),
+                            499,
+                            "CLIENT_CLOSED_EARLY",
+                            &started,
+                        );
+                        return;
+                    }
                     record(
                         &state,
                         &request_id,
@@ -870,16 +907,8 @@ async fn translate_stream(
                         None,
                         &started,
                         Usage {
-                            input_tokens: if input_tokens > 0 {
-                                Some(input_tokens)
-                            } else {
-                                None
-                            },
-                            output_tokens: if output_tokens > 0 {
-                                Some(output_tokens)
-                            } else {
-                                None
-                            },
+                            input_tokens,
+                            output_tokens,
                             total_tokens: None,
                         },
                         ttfb,
@@ -921,10 +950,10 @@ async fn translate_stream(
                 }
                 if let Some(usage) = value.get("usage") {
                     if let Some(tokens) = usage.get("prompt_tokens").and_then(Value::as_u64) {
-                        input_tokens = tokens;
+                        input_tokens = Some(tokens);
                     }
                     if let Some(tokens) = usage.get("completion_tokens").and_then(Value::as_u64) {
-                        output_tokens = tokens;
+                        output_tokens = Some(tokens);
                     }
                 }
                 let Some(choice) = value

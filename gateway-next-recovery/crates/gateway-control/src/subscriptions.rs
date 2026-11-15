@@ -225,34 +225,75 @@ pub async fn link_source(
     Ok(Json(updated.source))
 }
 
-/// Resolve the outbound credential for a source: its own stored secret, or the
-/// current access token of the linked subscription account (refreshed first
-/// when it is about to expire or has already lapsed).
-pub async fn resolve_credential(
+/// The credential a source will actually present, together with the exact
+/// configuration it was resolved against.
+///
+/// The destination (base URL, plugin, auth kind) and the credential source
+/// (own secret vs. a subscription account) must come from *one* snapshot: if a
+/// request resolves its token after an administrator repointed the source, it
+/// would otherwise send the new account's token to the old address.
+pub struct BoundCredential {
+    /// Secret to send on the wire.
+    pub secret: Option<String>,
+    /// Subscription account this secret came from, if any.
+    pub account_id: Option<String>,
+    /// Configuration revision the resolution was made against.
+    pub revision: u64,
+    /// Destination the revision was observed for.
+    pub source_id: String,
+}
+
+/// Resolve the credential **and** prove the source configuration has not
+/// changed since the caller captured its routing decision.
+pub async fn bound_credential(
     state: &GatewayContext,
-    record: &gateway_domain::SourceRecord,
-) -> Result<Option<String>, ApiError> {
-    let Some(account_id) = state
+    source_id: &str,
+    expected_revision: u64,
+) -> Result<BoundCredential, ApiError> {
+    // One read: destination, ciphertext and revision together.
+    let snapshot = state
         .store
-        .subscription_for_source(&record.source.id)
+        .probe_source(source_id)
         .map_err(ApiError::storage)?
-    else {
-        return sources::secret(state, record);
+        .ok_or_else(|| ApiError::new(404, "SOURCE_NOT_FOUND"))?;
+    if snapshot.revision != expected_revision {
+        // The source was reconfigured while the request was in flight. Failing
+        // closed is the only safe answer: retrying would pair a decision made
+        // against the old configuration with the new one.
+        return Err(ApiError::new(409, "SOURCE_CHANGED"));
+    }
+    let account_id = state
+        .store
+        .subscription_for_source(source_id)
+        .map_err(ApiError::storage)?;
+    let secret = match &account_id {
+        None => sources::secret(state, &snapshot.record)?,
+        Some(account_id) => Some(subscription_token(state, account_id).await?),
     };
+    Ok(BoundCredential {
+        secret,
+        account_id,
+        revision: snapshot.revision,
+        source_id: source_id.to_owned(),
+    })
+}
+
+/// Current access token of an account, refreshing first when it is near expiry.
+async fn subscription_token(state: &GatewayContext, account_id: &str) -> Result<String, ApiError> {
     let (account, _) = state
         .store
-        .subscription_credential(&account_id)
+        .subscription_credential(account_id)
         .map_err(ApiError::storage)?
         .ok_or_else(|| ApiError::new(404, "SUBSCRIPTION_NOT_FOUND"))?;
     let needs_refresh = account.expires_at.is_some_and(|expires_at| {
         expires_at.saturating_sub(now_ms()) <= PROACTIVE_REFRESH_WINDOW_MS
     });
     if needs_refresh && account.platform == PLATFORM_OAUTH2 {
-        refresh_account(state, &account_id).await?;
+        refresh_account(state, account_id).await?;
     }
     let (account, encrypted) = state
         .store
-        .subscription_credential(&account_id)
+        .subscription_credential(account_id)
         .map_err(ApiError::storage)?
         .ok_or_else(|| ApiError::new(404, "SUBSCRIPTION_NOT_FOUND"))?;
     // After a refresh attempt (or a fresh read), an already-lapsed token is a
@@ -273,7 +314,27 @@ pub async fn resolve_credential(
     if credential.access_token.is_empty() {
         return Err(ApiError::new(401, "SUBSCRIPTION_EXPIRED"));
     }
-    Ok(Some(credential.access_token))
+    Ok(credential.access_token)
+}
+
+/// Resolve the outbound credential for a source: its own stored secret, or the
+/// current access token of the linked subscription account (refreshed first
+/// when it is about to expire or has already lapsed).
+///
+/// Prefer [`bound_credential`] on request paths: this variant does not verify
+/// that the configuration is unchanged since the routing decision.
+pub async fn resolve_credential(
+    state: &GatewayContext,
+    record: &gateway_domain::SourceRecord,
+) -> Result<Option<String>, ApiError> {
+    let account_id = state
+        .store
+        .subscription_for_source(&record.source.id)
+        .map_err(ApiError::storage)?;
+    match account_id {
+        None => sources::secret(state, record),
+        Some(account_id) => Ok(Some(subscription_token(state, &account_id).await?)),
+    }
 }
 
 /// Refresh one account, single-flighted. Concurrent callers either drive the
