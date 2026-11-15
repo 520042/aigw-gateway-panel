@@ -1517,17 +1517,24 @@
               "schema": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": [
-                  "account_id"
-                ],
                 "properties": {
                   "account_id": {
                     "type": [
                       "string",
                       "null"
-                    ]
+                    ],
+                    "description": "Single account: replaces the whole pool. null unlinks every account."
+                  },
+                  "account_ids": {
+                    "type": "array",
+                    "maxItems": 20,
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Ordered account pool; index 0 is tried first. Mutually exclusive with account_id."
                   }
-                }
+                },
+                "description": "Either account_id (one account, replaces the pool) or account_ids (a pool in attempt order). Omitting both unlinks everything. The source revision is bumped, invalidating previous verification results."
               }
             }
           }

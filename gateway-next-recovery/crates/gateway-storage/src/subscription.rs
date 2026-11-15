@@ -13,7 +13,7 @@ pub(crate) const SUBSCRIPTION_ENCRYPTED_INDEX: usize = 9;
 impl Store {
     fn linked_ids(&self, connection: &rusqlite::Connection, id: &str) -> Result<Vec<String>> {
         let mut statement = connection
-            .prepare("SELECT source_id FROM source_subscription WHERE account_id = ?1 ORDER BY source_id")
+            .prepare("SELECT source_id FROM source_account WHERE account_id = ?1 ORDER BY source_id")
             .map_err(|_| anyhow!("subscription query failed"))?;
         let rows = statement
             .query_map([id], |row| row.get::<_, String>(0))
@@ -28,10 +28,10 @@ impl Store {
         let mut statement = connection
             .prepare(&format!(
                 "SELECT {SUBSCRIPTION_COLUMNS},
-                    (SELECT COUNT(*) FROM source_subscription m
+                    (SELECT COUNT(*) FROM source_account m
                      JOIN sources s ON s.id = m.source_id AND s.enabled
                      WHERE m.account_id = subscription_accounts.id),
-                    (SELECT COALESCE(GROUP_CONCAT(source_id), '') FROM source_subscription m
+                    (SELECT COALESCE(GROUP_CONCAT(source_id), '') FROM source_account m
                      WHERE m.account_id = subscription_accounts.id)
                  FROM subscription_accounts ORDER BY created_at DESC, id"
             ))
@@ -59,7 +59,7 @@ impl Store {
             .query_row(
                 &format!(
                     "SELECT {SUBSCRIPTION_COLUMNS},
-                        (SELECT COUNT(*) FROM source_subscription m
+                        (SELECT COUNT(*) FROM source_account m
                          JOIN sources s ON s.id = m.source_id AND s.enabled
                          WHERE m.account_id = subscription_accounts.id)
                      FROM subscription_accounts WHERE id = ?1"
@@ -111,7 +111,7 @@ impl Store {
         let connection = self.connection()?;
         let mut statement = connection
             .prepare(
-                "SELECT m.source_id FROM source_subscription m
+                "SELECT m.source_id FROM source_account m
                  JOIN sources s ON s.id = m.source_id AND s.enabled WHERE m.account_id = ?1",
             )
             .map_err(|_| anyhow!("subscription query failed"))?;
@@ -130,7 +130,7 @@ impl Store {
             .map_err(|_| anyhow!("subscription transaction failed"))?;
         transaction
             .execute(
-                "DELETE FROM source_subscription WHERE account_id = ?1",
+                "DELETE FROM source_account WHERE account_id = ?1",
                 [id],
             )
             .map_err(|_| anyhow!("subscription unlink failed"))?;
@@ -152,7 +152,7 @@ impl Store {
             .query_row(
                 &format!(
                     "SELECT {SUBSCRIPTION_COLUMNS}, encrypted_credential,
-                        (SELECT COUNT(*) FROM source_subscription m
+                        (SELECT COUNT(*) FROM source_account m
                          JOIN sources s ON s.id = m.source_id AND s.enabled
                          WHERE m.account_id = subscription_accounts.id)
                      FROM subscription_accounts WHERE id = ?1"
@@ -230,35 +230,58 @@ impl Store {
     /// consistent: an account-backed source presents the account token as a
     /// Bearer credential, so linking forces `bearer`; unlinking reverts to
     /// `none` only when the source has no stored secret of its own.
+    ///
+    /// Replaces the source's whole account set with this one account. Use
+    /// [`Self::set_source_accounts`] to configure a pool.
     pub fn set_source_subscription(&self, source_id: &str, account_id: Option<&str>) -> Result<()> {
+        self.set_source_accounts(source_id, account_id.into_iter().collect())
+    }
+
+    /// Replace the ordered account pool of one source.
+    ///
+    /// Index 0 is tried first. An empty slice unlinks every account. Positions
+    /// are stored explicitly so the operator's ordering survives a restart and
+    /// "which account gets used first" is answerable without reading code.
+    pub fn set_source_accounts(&self, source_id: &str, account_ids: Vec<&str>) -> Result<()> {
         let mut connection = self.connection()?;
         let transaction = connection
             .transaction()
             .map_err(|_| anyhow!("subscription link transaction failed"))?;
+        // A duplicate would violate the composite primary key and surface as an
+        // opaque constraint error, so it is rejected with a clear message.
+        let mut seen = std::collections::HashSet::new();
+        for account_id in &account_ids {
+            if !seen.insert(*account_id) {
+                return Err(anyhow!("duplicate account in source pool"));
+            }
+        }
         transaction
             .execute(
-                "DELETE FROM source_subscription WHERE source_id = ?1",
+                "DELETE FROM source_account WHERE source_id = ?1",
                 [source_id],
             )
             .map_err(|_| anyhow!("subscription unlink failed"))?;
-        if let Some(account_id) = account_id {
+        for (position, account_id) in account_ids.iter().enumerate() {
             transaction
                 .execute(
-                    "INSERT INTO source_subscription (source_id, account_id) VALUES (?1, ?2)",
-                    params![source_id, account_id],
+                    "INSERT INTO source_account (source_id, account_id, position, created_at)
+                     VALUES (?1, ?2, ?3, ?4)",
+                    params![source_id, account_id, position as i64, now_ms()],
                 )
                 .map_err(|_| anyhow!("subscription link failed"))?;
+        }
+        if account_ids.is_empty() {
             transaction
                 .execute(
-                    "UPDATE sources SET auth_kind = 'bearer' WHERE id = ?1",
+                    "UPDATE sources SET auth_kind = 'none'
+                     WHERE id = ?1 AND encrypted_secret IS NULL",
                     params![source_id],
                 )
                 .map_err(|_| anyhow!("subscription auth update failed"))?;
         } else {
             transaction
                 .execute(
-                    "UPDATE sources SET auth_kind = 'none'
-                     WHERE id = ?1 AND encrypted_secret IS NULL",
+                    "UPDATE sources SET auth_kind = 'bearer' WHERE id = ?1",
                     params![source_id],
                 )
                 .map_err(|_| anyhow!("subscription auth update failed"))?;
@@ -269,15 +292,87 @@ impl Store {
         Ok(())
     }
 
+    /// First account of a source in pool order. Kept for callers that only need
+    /// "is this source account-backed, and by whom".
     pub fn subscription_for_source(&self, source_id: &str) -> Result<Option<String>> {
-        self.connection()?
+        Ok(self.source_accounts(source_id)?.into_iter().next())
+    }
+
+    /// The source's account ids in attempt order.
+    pub fn source_accounts(&self, source_id: &str) -> Result<Vec<String>> {
+        let connection = self.connection()?;
+        let mut statement = connection
+            .prepare(
+                "SELECT account_id FROM source_account
+                 WHERE source_id = ?1 ORDER BY position",
+            )
+            .map_err(|_| anyhow!("subscription pool query failed"))?;
+        let rows = statement
+            .query_map([source_id], |row| row.get::<_, String>(0))
+            .map_err(|_| anyhow!("subscription pool query failed"))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|_| anyhow!("subscription pool query failed"))
+    }
+
+    /// Whether an account is cooling down for this source, and why.
+    ///
+    /// Cooldown is per (source, account): a rate limit for one model does not
+    /// make the same account useless for another.
+    pub fn account_cooling(
+        &self,
+        source_id: &str,
+        account_id: &str,
+    ) -> Result<Option<(u64, Option<String>)>> {
+        let row: Option<(Option<i64>, Option<String>)> = self
+            .connection()?
             .query_row(
-                "SELECT account_id FROM source_subscription WHERE source_id = ?1",
-                [source_id],
-                |row| row.get(0),
+                "SELECT cooldown_until, cooldown_reason FROM source_account
+                 WHERE source_id = ?1 AND account_id = ?2",
+                params![source_id, account_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()
-            .map_err(|_| anyhow!("subscription link query failed"))
+            .map_err(|_| anyhow!("subscription cooldown query failed"))?;
+        let Some((until, reason)) = row else {
+            return Ok(None);
+        };
+        match until {
+            // An expired cooldown reads as eligible. The row keeps its last
+            // reason instead of being erased, so the console can still show why
+            // it cooled down.
+            Some(until) if until as u64 > now_ms() => Ok(Some((until as u64, reason))),
+            _ => Ok(None),
+        }
+    }
+
+    /// Put one account of a source into cooldown until `until_ms`.
+    pub fn set_account_cooldown(
+        &self,
+        source_id: &str,
+        account_id: &str,
+        until_ms: u64,
+        reason: &str,
+    ) -> Result<()> {
+        self.connection()?
+            .execute(
+                "UPDATE source_account SET cooldown_until = ?3, cooldown_reason = ?4
+                 WHERE source_id = ?1 AND account_id = ?2",
+                params![source_id, account_id, until_ms as i64, reason],
+            )
+            .map_err(|_| anyhow!("subscription cooldown update failed"))?;
+        Ok(())
+    }
+
+    /// Clear a cooldown after a successful attempt.
+    pub fn clear_account_cooldown(&self, source_id: &str, account_id: &str) -> Result<()> {
+        self.connection()?
+            .execute(
+                "UPDATE source_account SET cooldown_until = NULL, cooldown_reason = NULL
+                 WHERE source_id = ?1 AND account_id = ?2",
+                params![source_id, account_id],
+            )
+            .map_err(|_| anyhow!("subscription cooldown clear failed"))?;
+        Ok(())
     }
 }
 

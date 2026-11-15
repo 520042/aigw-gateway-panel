@@ -4,7 +4,7 @@
 //! responses expose metadata plus derived status, never credential material.
 //! Refreshes are single-flighted per account, so N concurrent 401s trigger at
 //! most one token-endpoint call and every waiter reuses the same renewal.
-use crate::{sources, ApiError, GatewayContext};
+use crate::{pool, sources, ApiError, GatewayContext};
 use axum::{
     extract::{Path, State},
     http::StatusCode,
@@ -21,6 +21,11 @@ use tokio::sync::Mutex;
 
 /// A refresh is due when the access token expires within this window.
 const PROACTIVE_REFRESH_WINDOW_MS: u64 = 60_000;
+
+/// How many accounts one source may rotate through. A cap keeps a
+/// misconfiguration from turning a single request into a long series of
+/// upstream attempts.
+const MAX_POOL_ACCOUNTS: usize = 20;
 
 /// Per-account refresh locks. Account ids are never reused, so an entry for a
 /// deleted account can be dropped without any risk of two different accounts
@@ -211,12 +216,41 @@ pub async fn link_source(
     Path(id): Path<String>,
     Json(body): Json<Value>,
 ) -> Result<Json<gateway_domain::Source>, ApiError> {
-    let account_id = match body.get("account_id") {
-        None | Some(Value::Null) => None,
-        Some(Value::String(id)) if !id.is_empty() && id.len() <= 200 => Some(id.clone()),
+    // Two accepted shapes, one meaning: the ordered account pool of this source.
+    //
+    //   {"account_id": "sub_x"}        single account, replaces the pool
+    //   {"account_id": null}           unlink everything
+    //   {"account_ids": ["a", "b"]}    a pool, in attempt order
+    //
+    // The single-account form is kept because it is what the console has always
+    // sent; the array form is what makes a pool configurable at all.
+    let account_ids: Vec<String> = match (body.get("account_ids"), body.get("account_id")) {
+        (Some(Value::Array(ids)), _) => {
+            let mut out = Vec::with_capacity(ids.len());
+            for id in ids {
+                match id.as_str() {
+                    Some(id) if !id.is_empty() && id.len() <= 200 => out.push(id.to_owned()),
+                    _ => return Err(ApiError::new(400, "INVALID_SUBSCRIPTION")),
+                }
+            }
+            out
+        }
+        (None, None | Some(Value::Null)) => Vec::new(),
+        (None, Some(Value::String(id))) if !id.is_empty() && id.len() <= 200 => vec![id.clone()],
         _ => return Err(ApiError::new(400, "INVALID_SUBSCRIPTION")),
     };
-    if let Some(account_id) = &account_id {
+    // A pool is capped so a mistake cannot turn one request into hundreds of
+    // upstream attempts.
+    if account_ids.len() > MAX_POOL_ACCOUNTS {
+        return Err(ApiError::new(400, "POOL_TOO_LARGE"));
+    }
+    // A repeated account is a client mistake, not a storage fault: report it as
+    // such instead of surfacing the composite-key violation as a 500.
+    let mut seen = std::collections::HashSet::new();
+    if account_ids.iter().any(|id| !seen.insert(id)) {
+        return Err(ApiError::new(400, "DUPLICATE_ACCOUNT"));
+    }
+    for account_id in &account_ids {
         if state
             .store
             .subscription_account(account_id)
@@ -234,9 +268,10 @@ pub async fn link_source(
     if record.source.is_demo {
         return Err(ApiError::new(400, "DEMO_READ_ONLY"));
     }
+    let refs: Vec<&str> = account_ids.iter().map(String::as_str).collect();
     state
         .store
-        .set_source_subscription(&id, account_id.as_deref())
+        .set_source_accounts(&id, refs)
         .map_err(ApiError::storage)?;
     let updated = state
         .store
@@ -283,10 +318,26 @@ pub async fn bound_credential(
         // against the old configuration with the new one.
         return Err(ApiError::new(409, "SOURCE_CHANGED"));
     }
-    let account_id = state
+    // A source may be backed by a pool of accounts. Pick in the operator's
+    // configured order, skipping accounts that are cooling down for this source.
+    let pool = state
         .store
-        .subscription_for_source(source_id)
+        .source_accounts(source_id)
         .map_err(ApiError::storage)?;
+    let account_id = if pool.is_empty() {
+        None
+    } else {
+        let picked = pool::pick_account(&pool, |account_id| {
+            state
+                .store
+                .account_cooling(source_id, account_id)
+                .ok()
+                .flatten()
+                .map(|(until, _)| until)
+        })
+        .ok_or_else(|| ApiError::new(503, "NO_ACCOUNT_AVAILABLE"))?;
+        Some(picked.account_id)
+    };
     let secret = match &account_id {
         None => sources::secret(state, &snapshot.record)?,
         Some(account_id) => Some(subscription_token(state, account_id).await?),

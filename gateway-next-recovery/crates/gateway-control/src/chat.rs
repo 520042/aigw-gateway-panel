@@ -1,7 +1,7 @@
 use crate::aggregate::{
     AggregateError, StreamAggregator, INVALID_SSE, STREAM_TRUNCATED,
 };
-use crate::{sources, subscriptions, ApiError, GatewayContext};
+use crate::{pool, sources, subscriptions, ApiError, GatewayContext};
 use axum::extract::FromRequest;
 use axum::{
     body::Body,
@@ -217,6 +217,7 @@ async fn execute_attributed(
     // in flight — otherwise a new account's token could be sent to the old
     // destination.
     let mut retried_auth = false;
+    let mut cooled_accounts: Vec<String> = Vec::new();
     let upstream = loop {
         let bound = subscriptions::bound_credential(&state, &source.id, revision).await?;
         match state
@@ -229,18 +230,52 @@ async fn execute_attributed(
             )
             .await
         {
-            Ok(response) => break response,
+            Ok(response) => {
+                // A success clears any cooldown this account was carrying, so a
+                // recovered account returns to the pool immediately instead of
+                // waiting out a stale timer.
+                if let Some(account_id) = bound.account_id.as_deref() {
+                    let _ = state.store.clear_account_cooldown(&source.id, account_id);
+                }
+                break response;
+            }
             Err(error) => {
-                let can_retry = !retried_auth
-                    && error.code == "upstream_authentication_failed"
-                    && bound.account_id.is_some();
-                retried_auth = true;
-                if !can_retry {
+                let cause = pool::CooldownCause::from_code(&error.code);
+                // Cool the account that just failed so the next request skips it.
+                // A transport blip is not the account's fault, so it never
+                // triggers a cooldown: marking an account down for the network
+                // would take a working account out of rotation.
+                if let Some(account_id) = bound.account_id.as_deref() {
+                    if !matches!(cause, pool::CooldownCause::Transient) {
+                        let until = now_ms() + cause.duration_ms(cooled_accounts.len() as u32);
+                        let _ =
+                            state
+                                .store
+                                .set_account_cooldown(&source.id, account_id, until, cause.code());
+                    }
+                    cooled_accounts.push(account_id.to_owned());
+                }
+                // Whether a second attempt is even possible. A stream that has
+                // already started is never replayed (REQUIREMENTS §9), and a
+                // request that is not account-related cannot be fixed by
+                // changing accounts.
+                let account_related = matches!(
+                    cause,
+                    pool::CooldownCause::RateLimited
+                        | pool::CooldownCause::Quota
+                        | pool::CooldownCause::Credential
+                );
+                let pool_has_more = state
+                    .store
+                    .source_accounts(&source.id)
+                    .map(|ids| ids.len() > cooled_accounts.len())
+                    .unwrap_or(false);
+                if !account_related || journal.record.stream {
                     journal.finish("error", error.status, Some(&error.code));
                     return Err(ApiError::from(error).request(&request_id));
                 }
-                // Re-check the configuration before any second attempt: a
-                // changed source means the first request's premise is gone.
+                // The configuration must still be the one the routing decision
+                // was made against; otherwise the retry's premise is gone.
                 let current = state
                     .store
                     .probe_source(&source.id)
@@ -250,10 +285,20 @@ async fn execute_attributed(
                     journal.finish("error", 409, Some("SOURCE_CHANGED"));
                     return Err(ApiError::new(409, "SOURCE_CHANGED").request(&request_id));
                 }
-                if !subscriptions::refresh_from_401(&state, &source.id).await? {
+                if pool_has_more {
+                    // Rotate to the next account. Cheapest fix for a spent
+                    // account and the reason the pool exists.
+                    continue;
+                }
+                // The pool is exhausted. For a refused credential, one refresh
+                // of the current account is still worth trying before failing.
+                let can_refresh = !retried_auth && cause == pool::CooldownCause::Credential;
+                retried_auth = true;
+                if !can_refresh || !subscriptions::refresh_from_401(&state, &source.id).await? {
                     journal.finish("error", error.status, Some(&error.code));
                     return Err(ApiError::from(error).request(&request_id));
                 }
+                continue;
             }
         }
     };

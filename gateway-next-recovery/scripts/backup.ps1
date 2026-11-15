@@ -214,7 +214,7 @@ function Get-RequiredSchemaVersion {
   # The schema version this build writes. Kept explicit so a database from a
   # different generation is never mistaken for a current one. Must match
   # MIGRATIONS.len() in crates/gateway-storage/src/migrations.rs.
-  return 10
+  return 11
 }
 
 function Get-DatabaseSchemaVersion {
