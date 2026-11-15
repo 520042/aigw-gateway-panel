@@ -46,9 +46,18 @@ pub async fn messages(
     let call: AnthropicCall = serde_json::from_value(raw)
         .map_err(|_| ApiError::new(400, "UNSUPPORTED_PROTOCOL_FIELD"))?;
     let canonical = call.to_canonical()?;
-    let model = canonical.model.clone();
+    // The client-visible model name never carries the routing suffix.
+    let model = canonical
+        .model
+        .split('@')
+        .next()
+        .unwrap_or(&canonical.model)
+        .to_owned();
     let stream = canonical.stream;
     let answer = forward(state.clone(), canonical, key_id).await?;
+    // The response shape follows the CLIENT's request, not the upstream's: a
+    // streaming-only source answers SSE, and a client that asked for one
+    // message must still receive one JSON message.
     if stream {
         translate_stream(state, answer, &model).await
     } else {
@@ -336,6 +345,9 @@ fn push_assistant_blocks(
 // ---------------------------------------------------------------- upstream --
 struct UpstreamAnswer {
     response: reqwest::Response,
+    /// True when the upstream answered with SSE (either because the client
+    /// asked for a stream, or because the source is streaming-only).
+    upstream_streamed: bool,
     request_id: String,
     source_id: String,
     model: String,
@@ -357,6 +369,15 @@ async fn forward(
     request.model = model;
     sources::validate_chat(&state, &source, &request)?;
     let profile = sources::transport_profile(&state, &source)?;
+    // A streaming-only upstream cannot answer a single-shot request. Ask it for
+    // a stream and let the Anthropic translator aggregate the frames.
+    let streaming_only = sources::runnable_plugin(&state, &source.plugin_id, 503)
+        .map(|descriptor| descriptor.capabilities.streaming_only)
+        .unwrap_or(false);
+    let mut upstream_request = request.clone();
+    if streaming_only {
+        upstream_request.stream = true;
+    }
     let request_id = new_id("req_");
     let started = Instant::now();
     let mut retried_auth = false;
@@ -364,7 +385,7 @@ async fn forward(
         let secret = subscriptions::resolve_credential(&state, &record).await?;
         match state
             .relay
-            .send_with_profile(&source, &request, secret.as_deref(), &profile)
+            .send_with_profile(&source, &upstream_request, secret.as_deref(), &profile)
             .await
         {
             Ok(response) => break response,
@@ -410,6 +431,7 @@ async fn forward(
     };
     Ok(UpstreamAnswer {
         response,
+        upstream_streamed: upstream_request.stream,
         request_id,
         source_id: source.id,
         model: request.model,
@@ -557,6 +579,7 @@ async fn translate_blocking(
 ) -> Result<Response, ApiError> {
     let UpstreamAnswer {
         response,
+        upstream_streamed,
         request_id,
         source_id,
         model: upstream_model,
@@ -569,6 +592,24 @@ async fn translate_blocking(
         .and_then(|value| value.to_str().ok())
         .unwrap_or("")
         .to_string();
+    // A streaming-only source answers SSE even when the caller wants a single
+    // message; aggregate the frames instead of rejecting the content type.
+    if mime.starts_with("text/event-stream") {
+        return translate_streaming_as_blocking(
+            state,
+            UpstreamAnswer {
+                response,
+                upstream_streamed,
+                request_id,
+                source_id,
+                model: upstream_model,
+                key_id,
+                started,
+            },
+            model,
+        )
+        .await;
+    }
     if !mime.starts_with("application/json") {
         record_failure(
             &state,
@@ -710,6 +751,251 @@ async fn read_bounded(response: reqwest::Response, request_id: &str) -> Result<V
     }
 }
 
+/// Aggregate an SSE upstream answer into one Anthropic message.
+///
+/// Needed for streaming-only sources answering a caller that asked for a single
+/// message: text deltas are concatenated, tool calls merged by index, the last
+/// finish reason wins, and usage is taken from whichever frame reported it.
+async fn translate_streaming_as_blocking(
+    state: GatewayContext,
+    answer: UpstreamAnswer,
+    model: &str,
+) -> Result<Response, ApiError> {
+    let UpstreamAnswer {
+        response,
+        upstream_streamed: _,
+        request_id,
+        source_id,
+        model: upstream_model,
+        key_id,
+        started,
+    } = answer;
+    let mut stream = response.bytes_stream();
+    let mut decoder = SseDecoder::new();
+    let mut text = String::new();
+    let mut tool_calls: Vec<Value> = Vec::new();
+    let mut finish_reason: Option<String> = None;
+    let mut usage = Usage::default();
+    let mut saw_frame = false;
+    loop {
+        let next = tokio::time::timeout(
+            std::time::Duration::from_secs(READ_TIMEOUT_SECS),
+            stream.next(),
+        )
+        .await;
+        let frames = match next {
+            Ok(Some(Ok(chunk))) => match decoder.push(&chunk) {
+                Ok(frames) => frames,
+                Err(_) => {
+                    record_failure(
+                        &state,
+                        &request_id,
+                        &source_id,
+                        &upstream_model,
+                        false,
+                        key_id.as_deref(),
+                        502,
+                        "INVALID_SSE",
+                        &started,
+                    );
+                    return Err(ApiError::new(502, "INVALID_SSE").request(&request_id));
+                }
+            },
+            Ok(None) => break,
+            _ => {
+                record_failure(
+                    &state,
+                    &request_id,
+                    &source_id,
+                    &upstream_model,
+                    false,
+                    key_id.as_deref(),
+                    502,
+                    "UPSTREAM_READ_FAILED",
+                    &started,
+                );
+                return Err(ApiError::new(502, "UPSTREAM_READ_FAILED").request(&request_id));
+            }
+        };
+        for frame in frames {
+            if frame == "[DONE]" {
+                continue;
+            }
+            let Ok(value) = serde_json::from_str::<Value>(&frame) else {
+                record_failure(
+                    &state,
+                    &request_id,
+                    &source_id,
+                    &upstream_model,
+                    false,
+                    key_id.as_deref(),
+                    502,
+                    "INVALID_SSE",
+                    &started,
+                );
+                return Err(ApiError::new(502, "INVALID_SSE").request(&request_id));
+            };
+            if let Err(error) = inspect_chat_json(&value) {
+                record_failure(
+                    &state,
+                    &request_id,
+                    &source_id,
+                    &upstream_model,
+                    false,
+                    key_id.as_deref(),
+                    error.status,
+                    &error.code,
+                    &started,
+                );
+                return Err(ApiError::from(error).request(&request_id));
+            }
+            saw_frame = true;
+            if let Some(u) = value.get("usage") {
+                let input = u.get("prompt_tokens").and_then(Value::as_u64);
+                let output = u.get("completion_tokens").and_then(Value::as_u64);
+                if input.is_some() || output.is_some() {
+                    usage = Usage {
+                        input_tokens: input,
+                        output_tokens: output,
+                        total_tokens: u.get("total_tokens").and_then(Value::as_u64),
+                    };
+                }
+            }
+            let Some(choice) = value
+                .get("choices")
+                .and_then(Value::as_array)
+                .and_then(|c| c.first())
+            else {
+                continue;
+            };
+            if let Some(delta) = choice.get("delta") {
+                if let Some(part) = delta.get("content").and_then(Value::as_str) {
+                    text.push_str(part);
+                }
+                if let Some(calls) = delta.get("tool_calls").and_then(Value::as_array) {
+                    for call in calls {
+                        let index = call
+                            .get("index")
+                            .and_then(Value::as_u64)
+                            .unwrap_or(tool_calls.len() as u64)
+                            as usize;
+                        if tool_calls.len() <= index {
+                            tool_calls.resize(index + 1, Value::Null);
+                        }
+                        merge_tool_call(&mut tool_calls[index], call);
+                    }
+                }
+            }
+            if let Some(reason) = choice
+                .get("finish_reason")
+                .and_then(Value::as_str)
+                .filter(|r| !r.is_empty())
+            {
+                finish_reason = Some(reason.to_owned());
+            }
+        }
+    }
+    if !saw_frame {
+        record_failure(
+            &state,
+            &request_id,
+            &source_id,
+            &upstream_model,
+            false,
+            key_id.as_deref(),
+            502,
+            "STREAM_TRUNCATED",
+            &started,
+        );
+        return Err(ApiError::new(502, "STREAM_TRUNCATED").request(&request_id));
+    }
+    let mut blocks = Vec::new();
+    if !text.is_empty() {
+        blocks.push(json!({"type": "text", "text": text}));
+    }
+    for call in tool_calls.into_iter().filter(|call| !call.is_null()) {
+        let arguments = call
+            .pointer("/function/arguments")
+            .and_then(Value::as_str)
+            .unwrap_or("{}");
+        let input: Value = serde_json::from_str(arguments).unwrap_or(Value::Null);
+        blocks.push(json!({
+            "type": "tool_use",
+            "id": call.get("id").cloned().unwrap_or(Value::Null),
+            "name": call.pointer("/function/name").cloned().unwrap_or(Value::Null),
+            "input": input,
+        }));
+    }
+    if blocks.is_empty() {
+        blocks.push(json!({"type": "text", "text": ""}));
+    }
+    let stop_reason = stop_reason_from(finish_reason.as_deref());
+    record(
+        &state,
+        &request_id,
+        &source_id,
+        &upstream_model,
+        false,
+        key_id.as_deref(),
+        "success",
+        200,
+        None,
+        &started,
+        usage,
+        None,
+    );
+    let payload = json!({
+        "id": format!("msg_{}", request_id.trim_start_matches("req_")),
+        "type": "message",
+        "role": "assistant",
+        "model": model,
+        "content": blocks,
+        "stop_reason": stop_reason,
+        "stop_sequence": Value::Null,
+        "usage": {
+            "input_tokens": usage.input_tokens,
+            "output_tokens": usage.output_tokens,
+        },
+    });
+    let mut response = Body::from(
+        serde_json::to_vec(&payload)
+            .map_err(|_| ApiError::new(500, "PROTOCOL_ENCODE_FAILED").request(&request_id))?,
+    )
+    .into_response();
+    response
+        .headers_mut()
+        .insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
+    response
+        .headers_mut()
+        .insert("x-gateway-request-id", request_id.parse().unwrap());
+    Ok(response)
+}
+
+/// Merge one streaming tool-call delta into an accumulating call.
+fn merge_tool_call(slot: &mut Value, delta: &Value) {
+    if slot.is_null() {
+        *slot = json!({"type": "function", "function": {"name": "", "arguments": ""}});
+    }
+    if let Some(id) = delta.get("id").and_then(Value::as_str) {
+        if !id.is_empty() {
+            slot["id"] = json!(id);
+        }
+    }
+    if let Some(function) = delta.get("function") {
+        if let Some(name) = function.get("name").and_then(Value::as_str) {
+            if !name.is_empty() {
+                slot["function"]["name"] = json!(name);
+            }
+        }
+        if let Some(args) = function.get("arguments").and_then(Value::as_str) {
+            if !args.is_empty() {
+                let existing = slot["function"]["arguments"].as_str().unwrap_or("");
+                slot["function"]["arguments"] = json!(format!("{existing}{args}"));
+            }
+        }
+    }
+}
+
 async fn translate_stream(
     state: GatewayContext,
     answer: UpstreamAnswer,
@@ -717,6 +1003,7 @@ async fn translate_stream(
 ) -> Result<Response, ApiError> {
     let UpstreamAnswer {
         response,
+        upstream_streamed: _,
         request_id,
         source_id,
         model: upstream_model,

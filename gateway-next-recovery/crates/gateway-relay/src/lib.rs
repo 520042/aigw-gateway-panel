@@ -880,10 +880,13 @@ pub fn inspect_chat_json(value: &Value) -> Result<(), RelayError> {
         .and_then(Value::as_array)
         .ok_or_else(RelayError::invalid_response)?;
     for choice in choices {
+        // finish_reason is either absent, null, an empty string ("not finished
+        // yet" — some relays send it on every non-final frame) or a non-empty
+        // reason. Only non-string non-null values are malformed.
         if !choice.is_object()
             || choice
                 .get("finish_reason")
-                .is_some_and(|v| !v.is_null() && !v.as_str().is_some_and(|s| !s.is_empty()))
+                .is_some_and(|v| !v.is_null() && !v.is_string())
         {
             return Err(RelayError::invalid_response());
         }
@@ -957,9 +960,37 @@ fn inspect_message(message: &Value) -> Result<(), RelayError> {
     Ok(())
 }
 
+/// Whether a `function_call` value actually names a function, as opposed to
+/// being a placeholder (`null`, or `{}` / `{"name":"","arguments":""}`) that
+/// some relays emit on every frame.
+fn is_real_legacy_call(call: &Value) -> bool {
+    match call {
+        Value::Null => false,
+        Value::Object(map) => {
+            let name_empty = map
+                .get("name")
+                .and_then(Value::as_str)
+                .is_none_or(str::is_empty);
+            let args_empty = map
+                .get("arguments")
+                .and_then(Value::as_str)
+                .is_none_or(str::is_empty);
+            !(name_empty && args_empty)
+        }
+        // Any other shape is not the legacy object this gateway rejects; treat
+        // it as present so the frame fails closed.
+        _ => true,
+    }
+}
+
 fn inspect_delta(delta: &Value) -> Result<(), RelayError> {
+    // `function_call` is the deprecated field this gateway does not transport.
+    // Some OpenAI-compatible relays, however, emit it on every frame as a
+    // placeholder: `null`, or an object with an empty name and empty arguments.
+    // A placeholder carries no call, so only a value that actually names a
+    // function is refused.
     if !delta.is_object()
-        || delta.get("function_call").is_some()
+        || delta.get("function_call").is_some_and(is_real_legacy_call)
         || delta.get("role").is_some_and(|role| role != "assistant")
         || delta
             .get("content")
@@ -970,8 +1001,13 @@ fn inspect_delta(delta: &Value) -> Result<(), RelayError> {
     if let Some(calls) = delta.get("tool_calls") {
         let calls = calls
             .as_array()
-            .filter(|calls| !calls.is_empty() && calls.len() <= MAX_TOOL_CALLS)
+            .filter(|calls| calls.len() <= MAX_TOOL_CALLS)
             .ok_or_else(RelayError::invalid_response)?;
+        // An empty array means "no tool calls in this frame" — several relays
+        // emit it on every text frame. It carries no call to validate.
+        if calls.is_empty() {
+            return Ok(());
+        }
         let mut indices = std::collections::HashSet::new();
         for call in calls {
             if !call.is_object()

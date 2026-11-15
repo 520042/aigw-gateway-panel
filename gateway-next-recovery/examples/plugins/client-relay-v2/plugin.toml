@@ -1,0 +1,72 @@
+# 客户端反代（Agent 客户端中继）——WorkBuddy / CodeBuddy 设备授权上游
+#
+# 分类说明（重要）：这类是**客户端反代**，和"agent 客户端"是同一类东西——
+# 都是某个 agent 客户端/CLI 背后那条已被授权的同名中继接口。它不是订阅来源
+# （订阅来源指按账号订阅计费、需要 OAuth 续期的官方 API）。
+#
+# 实测契约（2026-11-15，主项目 aigw2/providers/wb-gateway.toml + 直接探测）：
+#   POST https://copilot.tencent.com/v2/chat/completions
+#     Authorization: Bearer <accessToken>（设备授权签发，JWT，约 27 天）
+#     accept: text/event-stream        只支持流式；非流式由调用方改写后聚合
+#   GET  /v1/models 不存在 → 模型清单用静态白名单（见 model_policy.models）
+#   头部说明：x-domain / x-ide-* 等客户端头族在上游不是硬门槛（实测裸
+#     Bearer+accept 即 200），因此本 manifest 不注入它们；需要时可在
+#     request_fields.fixed 里补，但那属于平台差异，应该由 manifest 承担。
+id = "client-relay-v2"
+version = "1.0.0"
+api_version = 1
+adapter_kind = "openai_compatible"
+
+name = { default = "Client relay (agent-client upstream)", translations = { "zh-CN" = "客户端反代（Agent 客户端中继）" } }
+description = { default = "Existing agent-client relay exposed at /v2 with a bearer token. Streaming only.", translations = { "zh-CN" = "已有 agent 客户端反代：/v2 路径 + Bearer 凭据，仅支持流式。" } }
+
+log_fields = ["request_id", "model", "status_code", "duration_ms"]
+
+[capabilities]
+chat = true
+streaming = true
+# 实测：上游对非流式请求回 400 "Non-stream chat request is currently not
+# supported"。声明后，宿主的探测与"客户端要单次响应"都会改用流式再聚合，
+# 而不是报一个假的失败。
+streaming_only = true
+tool_calling = true
+embeddings = false
+vision = false
+reranking = false
+logs_sensitive_data = false
+
+[[auth_schema.fields]]
+id = "api_key"
+label = { default = "Device authorization token", translations = { "zh-CN" = "设备授权令牌" } }
+kind = "secret"
+required = true
+sensitive = true
+description = { default = "JWT issued by the client's device-authorization flow (~27 days). Re-authorize when expired.", translations = { "zh-CN" = "客户端设备授权流程签发的 JWT（约 27 天）。过期需重新授权。" } }
+
+[[source_schema.fields]]
+id = "base_url"
+label = { default = "Relay origin", translations = { "zh-CN" = "反代根地址" } }
+kind = "url"
+required = true
+sensitive = false
+description = { default = "Origin only; the /v2 path below is appended to it.", translations = { "zh-CN" = "只填根地址，下方 /v2 路径会拼接在其后。" } }
+
+[[source_schema.fields]]
+id = "allow_private"
+label = { default = "Allow private network", translations = { "zh-CN" = "允许内网地址" } }
+kind = "boolean"
+required = false
+sensitive = false
+
+# 该反代没有模型清单接口：静态白名单，允许自定义。
+[model_policy]
+allow_custom = true
+models = ["auto", "hy4-preview", "hy3", "hy3-x", "deepseek-v4.1-flash", "deepseek-v4-pro", "glm-5.3", "glm-5.3-flash", "kimi-k3-1", "minimax-m3"]
+
+[protocol_profile]
+chat_path = "v2/chat/completions"
+# 探测与模型同步都需要一个"能证明端点+凭据可用"的路径。这里复用对话路径会
+# 消耗额度，所以指向一个鉴权探针路径；若该路径不存在，探测会如实报
+# path_error / missing，而不是假装可达。
+models_path = "v2/user_info"
+auth_placement = "bearer"

@@ -207,6 +207,12 @@ async fn run_job(
             return;
         }
     };
+    // A streaming-only upstream rejects non-streaming requests outright, so the
+    // probe must match what the source actually accepts; the adapter declares
+    // that difference rather than the host guessing.
+    let streaming_only = sources::runnable_plugin(state, &snapshot.record.source.plugin_id, 503)
+        .map(|descriptor| descriptor.capabilities.streaming_only)
+        .unwrap_or(false);
     let request = CanonicalRequest {
         model: job.model.clone(),
         messages: vec![ChatMessage {
@@ -214,7 +220,7 @@ async fn run_job(
             content: "Reply OK.".into(),
             ..Default::default()
         }],
-        stream: false,
+        stream: streaming_only,
         max_tokens: Some(8),
         temperature: None,
         ..Default::default()
@@ -389,11 +395,17 @@ async fn probe(
         .headers()
         .get(reqwest::header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
-        .unwrap_or("");
-    if !mime
+        .unwrap_or("")
+        .to_owned();
+    let is_sse = mime
         .split(';')
         .next()
-        .is_some_and(|v| v.trim().eq_ignore_ascii_case("application/json"))
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case("text/event-stream"));
+    if !is_sse
+        && !mime
+            .split(';')
+            .next()
+            .is_some_and(|v| v.trim().eq_ignore_ascii_case("application/json"))
     {
         return Outcome::error(502, "upstream_invalid_content_type");
     }
@@ -405,6 +417,11 @@ async fn probe(
     }
     let mut stream = response.bytes_stream();
     let mut body = Vec::new();
+    // For a streaming probe, stop as soon as one complete SSE event (terminated
+    // by a blank line) has arrived: that is enough to judge the model, and
+    // waiting for the whole generation would hold the worker slot. Breaking on
+    // "buffer is non-empty" would risk parsing a half-received frame.
+    let mut complete_event = false;
     while let Some(chunk) = stream.next().await {
         let chunk = match chunk {
             Ok(chunk) => chunk,
@@ -414,6 +431,69 @@ async fn probe(
             return Outcome::error(502, "upstream_response_too_large");
         }
         body.extend_from_slice(&chunk);
+        if is_sse && String::from_utf8_lossy(&body).contains("\n\n") {
+            complete_event = true;
+            break;
+        }
+    }
+    let _ = complete_event;
+    if is_sse {
+        // A streaming-only upstream: a frame with assistant content and a real
+        // finish_reason (or at least text) is the availability proof.
+        let text = String::from_utf8_lossy(&body);
+        let mut saw_text = false;
+        let mut saw_finish = false;
+        let mut first_error: Option<(u16, String)> = None;
+        for line in text.lines() {
+            let Some(frame) = line.strip_prefix("data:") else {
+                continue;
+            };
+            let frame = frame.trim();
+            if frame == "[DONE]" {
+                break;
+            }
+            let Ok(value) = serde_json::from_str::<Value>(frame) else {
+                return Outcome::error(502, "upstream_invalid_response");
+            };
+            if let Err(error) = inspect_chat_json(&value) {
+                first_error.get_or_insert((error.status, error.code.clone()));
+                continue;
+            }
+            if let Some(choices) = value.get("choices").and_then(Value::as_array) {
+                for choice in choices {
+                    if let Some(delta) = choice.get("delta") {
+                        if delta
+                            .get("content")
+                            .and_then(Value::as_str)
+                            .is_some_and(|t| {
+                                t.chars().any(|c| !c.is_whitespace() && !c.is_control())
+                            })
+                        {
+                            saw_text = true;
+                        }
+                    }
+                    if choice
+                        .get("finish_reason")
+                        .and_then(Value::as_str)
+                        .is_some_and(|r| !r.is_empty())
+                    {
+                        saw_finish = true;
+                    }
+                }
+            }
+        }
+        if let Some((status, code)) = first_error {
+            return Outcome::error(status, &code);
+        }
+        if !saw_text && !saw_finish {
+            return Outcome::error(502, "upstream_invalid_response");
+        }
+        return Outcome {
+            status: "available",
+            http: 200,
+            code: None,
+            usage: Usage::default(),
+        };
     }
     let value: Value = match serde_json::from_slice(&body) {
         Ok(value) => value,

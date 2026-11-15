@@ -118,6 +118,13 @@ pub struct PluginCapabilities {
     pub embeddings: bool,
     #[serde(default)]
     pub streaming: bool,
+    /// The upstream refuses non-streaming chat outright. Some agent-client
+    /// relays answer 400 "Non-stream chat request is currently not supported",
+    /// so this is a real, declarable platform difference: with it set, the host
+    /// sends `stream:true` for verification and aggregates when a caller asked
+    /// for a single response.
+    #[serde(default)]
+    pub streaming_only: bool,
     #[serde(default)]
     pub tool_calling: bool,
     #[serde(default)]
@@ -134,6 +141,13 @@ impl PluginCapabilities {
         if self.streaming && !self.chat {
             return Err(PluginError::CapabilityConflict(
                 "streaming requires chat".into(),
+            ));
+        }
+        // Streaming-only is a claim about the upstream, so it is meaningless
+        // (and misleading) without both chat and streaming support.
+        if self.streaming_only && !(self.chat && self.streaming) {
+            return Err(PluginError::CapabilityConflict(
+                "streaming_only requires chat and streaming".into(),
             ));
         }
         if self.tool_calling && !self.chat {
