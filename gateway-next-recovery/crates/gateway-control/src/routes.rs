@@ -36,9 +36,10 @@ pub async fn save(
     // The chain form exists so an alias can keep working when its first target
     // is rate limited. It is strictly opt-in: without `targets` the alias stays
     // pinned to exactly one destination.
-    if object.keys().any(|key| {
-        !matches!(key.as_str(), "alias" | "source_id" | "model" | "targets")
-    }) {
+    if object
+        .keys()
+        .any(|key| !matches!(key.as_str(), "alias" | "source_id" | "model" | "targets"))
+    {
         return Err(invalid());
     }
     let alias = object
@@ -251,7 +252,11 @@ fn resolve_route_target(
     };
     let mut last_error = None;
     for target in &chain {
-        match state.store.source(&target.source_id).map_err(ApiError::storage)? {
+        match state
+            .store
+            .source(&target.source_id)
+            .map_err(ApiError::storage)?
+        {
             Some(record)
                 if record.source.enabled
                     && record.source.models.iter().any(|m| m == &target.model) =>

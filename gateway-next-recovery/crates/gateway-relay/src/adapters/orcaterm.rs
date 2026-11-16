@@ -192,7 +192,10 @@ mod tests {
             .build(&request(), Some("tok"), Some(&prepared))
             .unwrap();
         assert_eq!(body["conversationId"], "conv-1");
-        assert_eq!(body["input"]["input"], "user: first\nassistant: reply\nuser: second");
+        assert_eq!(
+            body["input"]["input"],
+            "user: first\nassistant: reply\nuser: second"
+        );
         // The TokenHub prefix is a client alias, not the upstream model name.
         assert_eq!(body["user"]["setting"]["model"], "orcaterm-model");
         assert_eq!(body["stream"], true);

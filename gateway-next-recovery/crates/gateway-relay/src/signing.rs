@@ -309,7 +309,10 @@ impl SigningScheme {
                 Part::BodySha256Hex => {
                     let digest = Sha256::digest(input.body.as_bytes());
                     canonical.push_str(
-                        &digest.iter().map(|b| format!("{b:02x}")).collect::<String>(),
+                        &digest
+                            .iter()
+                            .map(|b| format!("{b:02x}"))
+                            .collect::<String>(),
                     );
                 }
             }
@@ -446,9 +449,7 @@ mod tests {
                 name: "sign".into(),
             },
             key_placement: None,
-            timestamp_placement: Some(Placement::Query {
-                name: "t".into(),
-            }),
+            timestamp_placement: Some(Placement::Query { name: "t".into() }),
             key_from: None,
             vars: std::collections::BTreeMap::new(),
         };
@@ -484,7 +485,10 @@ mod tests {
             .collect();
         assert_eq!(signed.canonical, expected);
         assert_eq!(signed.canonical.len(), 64, "a hex SHA-256 is 64 chars");
-        assert_ne!(signed.canonical, "{\"x\":1}", "the body itself is not signed");
+        assert_ne!(
+            signed.canonical, "{\"x\":1}",
+            "the body itself is not signed"
+        );
     }
 
     #[test]
@@ -523,9 +527,7 @@ mod tests {
         // A literal-only scheme is permitted (it is how a known-answer test is
         // written); what must be refused is a scheme with no parts at all.
         assert!(SigningScheme {
-            parts: vec![Part::Literal {
-                value: "x".into()
-            }],
+            parts: vec![Part::Literal { value: "x".into() }],
             ..base.clone()
         }
         .validate()
@@ -576,9 +578,7 @@ mod tests {
                 name: "sign".into(),
             },
             key_placement: None,
-            timestamp_placement: Some(Placement::Query {
-                name: "t".into(),
-            }),
+            timestamp_placement: Some(Placement::Query { name: "t".into() }),
             key_from: None,
             vars: std::collections::BTreeMap::new(),
         };
@@ -656,7 +656,8 @@ mod tests {
             "timestamp_placement": { "in": "query", "name": "t" },
             "key_from": "secret"
         });
-        let scheme: SigningScheme = serde_json::from_value(value).expect("manifest shape must parse");
+        let scheme: SigningScheme =
+            serde_json::from_value(value).expect("manifest shape must parse");
         assert!(scheme.validate().is_ok());
     }
 }

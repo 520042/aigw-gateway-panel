@@ -1,6 +1,4 @@
-use crate::aggregate::{
-    AggregateError, StreamAggregator, INVALID_SSE, STREAM_TRUNCATED,
-};
+use crate::aggregate::{AggregateError, StreamAggregator, INVALID_SSE, STREAM_TRUNCATED};
 use crate::{adjust, pool, sources, subscriptions, ApiError, GatewayContext};
 use axum::extract::FromRequest;
 use axum::{
@@ -181,9 +179,7 @@ async fn execute_attributed(
             .unwrap_or(false);
     // The adapter that owns this platform's protocol, if any. Read once: it
     // decides both the body shape (in the relay) and how a stream frame is read.
-    let adapter = profile
-        .adapter
-        .and_then(gateway_relay::adapters::builtin);
+    let adapter = profile.adapter.and_then(gateway_relay::adapters::builtin);
     let mut upstream_request = request.clone();
     if aggregate {
         upstream_request.stream = true;
@@ -212,6 +208,34 @@ async fn execute_attributed(
             created_at: now_ms(),
         },
     };
+    // Task platforms (an agent session that must be polled) have a different
+    // response lifecycle from a request/stream. Handle them before entering the
+    // normal upstream loop so neither path has to special-case the other.
+    if let Some(adapter) = adapter.filter(|adapter| adapter.is_task()) {
+        let bound = subscriptions::bound_credential(&state, &source.id, revision).await?;
+        match state
+            .relay
+            .run_task(
+                &source,
+                &request,
+                bound.secret.as_deref(),
+                &profile,
+                adapter,
+            )
+            .await
+        {
+            Ok(result) => {
+                let text = result.get("text").and_then(Value::as_str).unwrap_or("");
+                journal.record.usage = Usage::default();
+                journal.finish("success", 200, None);
+                return Ok(task_response(text, &request_id));
+            }
+            Err(error) => {
+                journal.finish("error", error.status, Some(&error.code));
+                return Err(ApiError::from(error).request(&request_id));
+            }
+        }
+    }
     // At most one authenticated retry, and only for sources backed by a
     // subscription account whose token expired mid-flight: a 401 proves the
     // upstream did not execute the request (no double billing), and nothing
@@ -238,8 +262,7 @@ async fn execute_attributed(
                 attempt_adjusted = adjust::apply(body, &adjustments);
             },
         );
-        match send.await
-        {
+        match send.await {
             Ok(response) => {
                 // One line per request that was actually modified. Silent
                 // rewriting would make a source's behaviour impossible to
@@ -274,10 +297,12 @@ async fn execute_attributed(
                 if let Some(account_id) = bound.account_id.as_deref() {
                     if !matches!(cause, pool::CooldownCause::Transient) {
                         let until = now_ms() + cause.duration_ms(cooled_accounts.len() as u32);
-                        let _ =
-                            state
-                                .store
-                                .set_account_cooldown(&source.id, account_id, until, cause.code());
+                        let _ = state.store.set_account_cooldown(
+                            &source.id,
+                            account_id,
+                            until,
+                            cause.code(),
+                        );
                     }
                     cooled_accounts.push(account_id.to_owned());
                 }
@@ -354,23 +379,13 @@ async fn execute_attributed(
             .any(|allowed| mime.starts_with(allowed))
     });
     if upstream_request.stream && !upstream_is_sse && !adapter_accepts
-        || !upstream_request.stream
-            && !mime.starts_with("application/json")
-            && !adapter_accepts
+        || !upstream_request.stream && !mime.starts_with("application/json") && !adapter_accepts
     {
         journal.finish("error", 502, Some("UNEXPECTED_CONTENT_TYPE"));
         return Err(ApiError::new(502, "UNEXPECTED_CONTENT_TYPE").request(&request_id));
     }
     if aggregate {
-        return aggregate_stream(
-            state,
-            journal,
-            upstream,
-            request_id,
-            &request,
-            adapter,
-        )
-        .await;
+        return aggregate_stream(state, journal, upstream, request_id, &request, adapter).await;
     }
     if !upstream_request.stream {
         let mut stream = upstream.bytes_stream();
@@ -499,19 +514,20 @@ async fn execute_attributed(
                     fail_stream(&tx, &mut journal, &error.code).await;
                     return;
                 }
-                saw_completion |= value
-                    .get("choices")
-                    .and_then(Value::as_array)
-                    .is_some_and(|choices| {
-                        choices.iter().any(|choice| {
-                            // An empty string means "not finished yet"; only a
-                            // non-empty reason ends the answer.
-                            choice
-                                .get("finish_reason")
-                                .and_then(Value::as_str)
-                                .is_some_and(|reason| !reason.is_empty())
-                        })
-                    });
+                saw_completion |=
+                    value
+                        .get("choices")
+                        .and_then(Value::as_array)
+                        .is_some_and(|choices| {
+                            choices.iter().any(|choice| {
+                                // An empty string means "not finished yet"; only a
+                                // non-empty reason ends the answer.
+                                choice
+                                    .get("finish_reason")
+                                    .and_then(Value::as_str)
+                                    .is_some_and(|reason| !reason.is_empty())
+                            })
+                        });
                 let usage = usage_from_openai(&value);
                 if usage.input_tokens.is_some() || usage.output_tokens.is_some() {
                     journal.record.usage = usage;
@@ -544,6 +560,30 @@ async fn execute_attributed(
         .headers_mut()
         .insert("x-gateway-request-id", request_id.parse().unwrap());
     Ok(response)
+}
+
+/// A task's final text in the shape the caller asked for.
+fn task_response(text: &str, request_id: &str) -> Response {
+    let payload = json!({
+        "id": format!("chatcmpl-{}", request_id.trim_start_matches("req_")),
+        "object": "chat.completion",
+        "created": now_ms() / 1000,
+        "model": "",
+        "choices": [{
+            "index": 0,
+            "message": {"role": "assistant", "content": text},
+            "finish_reason": "stop",
+        }],
+    });
+    let mut response =
+        Body::from(serde_json::to_vec(&payload).unwrap_or_else(|_| b"{}".to_vec())).into_response();
+    response
+        .headers_mut()
+        .insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
+    response
+        .headers_mut()
+        .insert("x-gateway-request-id", request_id.parse().unwrap());
+    response
 }
 
 async fn fail_stream(
@@ -748,7 +788,7 @@ fn push_frames(
                 }
             }
             None => {
-                if let Err(error) = aggregator.push(&frame) {
+                if let Err(error) = aggregator.push(frame) {
                     return Some(error);
                 }
             }
@@ -757,4 +797,3 @@ fn push_frames(
     }
     None
 }
-

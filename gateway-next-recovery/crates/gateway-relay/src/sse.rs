@@ -58,7 +58,10 @@ impl SseDecoder {
     ///
     /// Most upstreams put meaning in the JSON; some (Coze) put it in the event
     /// name instead. Existing callers use `push` and see unchanged payloads.
-    pub fn push_with_event(&mut self, chunk: &[u8]) -> Result<Vec<(String, Option<String>)>, RelayError> {
+    pub fn push_with_event(
+        &mut self,
+        chunk: &[u8],
+    ) -> Result<Vec<(String, Option<String>)>, RelayError> {
         if self.failed || self.finished {
             return Err(RelayError::new("upstream_sse_decoder_closed", 502, false));
         }
@@ -69,7 +72,10 @@ impl SseDecoder {
         result
     }
 
-    fn push_inner_with_event(&mut self, chunk: &[u8]) -> Result<Vec<(String, Option<String>)>, RelayError> {
+    fn push_inner_with_event(
+        &mut self,
+        chunk: &[u8],
+    ) -> Result<Vec<(String, Option<String>)>, RelayError> {
         let mut events = Vec::new();
         for &byte in chunk {
             if self.skip_lf {

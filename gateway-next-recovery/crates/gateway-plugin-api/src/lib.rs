@@ -466,11 +466,17 @@ impl ProtocolProfile {
             let object = signing
                 .as_object()
                 .ok_or_else(|| invalid("must be a table"))?;
-            let algorithm = object.get("algorithm").and_then(|v| v.as_str()).unwrap_or("");
+            let algorithm = object
+                .get("algorithm")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
             if !matches!(algorithm, "hmac_sha256" | "sha256") {
                 return Err(invalid("algorithm must be hmac_sha256 or sha256"));
             }
-            let encoding = object.get("encoding").and_then(|v| v.as_str()).unwrap_or("");
+            let encoding = object
+                .get("encoding")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
             if !matches!(encoding, "hex_lower" | "base64") {
                 return Err(invalid("encoding must be hex_lower or base64"));
             }
@@ -723,9 +729,7 @@ impl PluginDescriptor {
             {
                 return Some("PLUGIN_ADAPTER_UNKNOWN");
             }
-        } else if self.adapter_kind != AdapterKind::OpenAiCompatible {
-            return Some("PLUGIN_RUNTIME_UNSUPPORTED");
-        } else if !self.capabilities.chat {
+        } else if self.adapter_kind != AdapterKind::OpenAiCompatible || !self.capabilities.chat {
             return Some("PLUGIN_RUNTIME_UNSUPPORTED");
         }
         let (auth, source) = self.effective_schemas();
@@ -1501,6 +1505,9 @@ mod tests {
         // A non-builtin source with no header and a required secret has nowhere
         // to send it, so it must stay unrunnable.
         plain.adapter_kind = AdapterKind::OpenAiCompatible;
-        assert_eq!(plain.unavailable_reason(), Some("PLUGIN_SCHEMA_UNSUPPORTED"));
+        assert_eq!(
+            plain.unavailable_reason(),
+            Some("PLUGIN_SCHEMA_UNSUPPORTED")
+        );
     }
 }

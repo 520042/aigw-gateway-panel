@@ -684,6 +684,7 @@ async fn a_protocol_profile_changes_paths_and_credential_header_on_the_wire() {
         api_version_header: Some("x-api-version".into()),
         api_version: Some("2024-06-01".into()),
         request_fields: RequestFieldMap::default(),
+        ..Default::default()
     };
 
     // Both the model list and the chat request must follow the profile.
@@ -748,6 +749,7 @@ async fn a_profile_cannot_redirect_an_authenticated_request_off_host() {
         api_version_header: None,
         api_version: None,
         request_fields: RequestFieldMap::default(),
+        ..Default::default()
     };
     let error = relay
         .send_with_profile(

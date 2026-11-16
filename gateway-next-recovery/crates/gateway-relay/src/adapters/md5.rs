@@ -44,9 +44,9 @@ pub fn digest(input: &[u8]) -> [u8; 16] {
     }
     message.extend_from_slice(&bit_len.to_le_bytes());
 
-    for chunk in message.chunks_exact(64) {
+    for chunk in message.as_chunks::<64>().0 {
         let mut m = [0u32; 16];
-        for (index, word) in chunk.chunks_exact(4).enumerate() {
+        for (index, word) in chunk.as_chunks::<4>().0.iter().enumerate() {
             m[index] = u32::from_le_bytes([word[0], word[1], word[2], word[3]]);
         }
         let [mut a, mut b, mut c, mut d] = state;
@@ -60,10 +60,7 @@ pub fn digest(input: &[u8]) -> [u8; 16] {
             let tmp = d;
             d = c;
             c = b;
-            let sum = a
-                .wrapping_add(f)
-                .wrapping_add(K[i])
-                .wrapping_add(m[g]);
+            let sum = a.wrapping_add(f).wrapping_add(K[i]).wrapping_add(m[g]);
             b = b.wrapping_add(sum.rotate_left(S[i]));
             a = tmp;
         }
@@ -131,6 +128,6 @@ mod tests {
             // a value that changes with the input.
             assert_ne!(digest, "0".repeat(32), "length {length}");
         }
-        assert_ne!(hex(&vec![b'x'; 55]), hex(&vec![b'x'; 56]));
+        assert_ne!(hex(&[b'x'; 55]), hex(&[b'x'; 56]));
     }
 }

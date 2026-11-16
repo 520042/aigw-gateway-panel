@@ -635,7 +635,11 @@ pub async fn models(State(state): State<GatewayContext>) -> Result<Json<Value>, 
         if !advertises(source, &route.model) {
             continue;
         }
-        aliases.push((route.alias.clone(), source.updated_at / 1000, route.source_id.clone()));
+        aliases.push((
+            route.alias.clone(),
+            source.updated_at / 1000,
+            route.source_id.clone(),
+        ));
     }
     // Per-source entries are always `model@source`, so they can never collide
     // with an alias (aliases may not contain `@`). No de-duplication is needed

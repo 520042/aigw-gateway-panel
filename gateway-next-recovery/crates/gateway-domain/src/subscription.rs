@@ -73,7 +73,8 @@ impl ClineConnector {
     /// Where a device authorization starts.
     pub const DEVICE_URL: &'static str = "https://api.workos.com/user_management/authorize/device";
     /// Where the device code is redeemed for a WorkOS token.
-    pub const AUTHENTICATE_URL: &'static str = "https://api.workos.com/user_management/authenticate";
+    pub const AUTHENTICATE_URL: &'static str =
+        "https://api.workos.com/user_management/authenticate";
     /// Cline's own API base, which is what requests are actually sent to.
     pub const API_BASE: &'static str = "https://api.cline.bot/api/v1";
     /// Exchanges a WorkOS token pair for Cline's own token pair.

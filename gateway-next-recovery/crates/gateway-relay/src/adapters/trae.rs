@@ -35,7 +35,11 @@ impl PlatformAdapter for Trae {
         let Some(secret) = secret.filter(|value| !value.is_empty()) else {
             return Vec::new();
         };
-        let token = if secret.trim_start().to_ascii_lowercase().starts_with("cloud-ide-jwt ") {
+        let token = if secret
+            .trim_start()
+            .to_ascii_lowercase()
+            .starts_with("cloud-ide-jwt ")
+        {
             // Tolerate the value already carrying its scheme, so a token copied
             // from a request dump still works.
             secret.trim().to_owned()
@@ -100,7 +104,7 @@ impl PlatformAdapter for Trae {
             if !wire_tools.is_empty() {
                 body["tools"] = json!(wire_tools);
             }
-            return Ok(body);
+            Ok(body)
         }
     }
 

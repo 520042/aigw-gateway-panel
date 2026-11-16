@@ -118,12 +118,7 @@ pub const MAX_RULES: usize = 16;
 /// stop serving because its adjustment blob is malformed — the alternative is a
 /// gateway that cannot answer at all because of one bad row.
 pub fn rules_for(state: &crate::GatewayContext, source_id: &str) -> Vec<Rule> {
-    let Some(value) = state
-        .store
-        .source_adjustments(source_id)
-        .ok()
-        .flatten()
-    else {
+    let Some(value) = state.store.source_adjustments(source_id).ok().flatten() else {
         return Vec::new();
     };
     match serde_json::from_value::<Vec<Rule>>(value) {
@@ -231,7 +226,10 @@ mod tests {
                 to: None,
             }],
         );
-        assert!(applied.is_empty(), "nothing was changed, so nothing is recorded");
+        assert!(
+            applied.is_empty(),
+            "nothing was changed, so nothing is recorded"
+        );
     }
 
     #[test]
@@ -312,7 +310,7 @@ mod tests {
             value: None,
             to: None,
         };
-        assert!(validate(&[good.clone()]).is_ok());
+        assert!(validate(std::slice::from_ref(&good)).is_ok());
         // A nested path would silently do nothing.
         assert!(validate(&[Rule {
             field: "a.b".into(),

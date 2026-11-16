@@ -67,8 +67,15 @@ impl PlatformAdapter for Accio {
         "accio"
     }
 
-    fn build(&self, request: &CanonicalRequest, secret: Option<&str>, _prepared: Option<&Value>) -> Result<Value, String> {
-        let token = secret.filter(|value| !value.is_empty()).ok_or("MISSING_CREDENTIAL")?;
+    fn build(
+        &self,
+        request: &CanonicalRequest,
+        secret: Option<&str>,
+        _prepared: Option<&Value>,
+    ) -> Result<Value, String> {
+        let token = secret
+            .filter(|value| !value.is_empty())
+            .ok_or("MISSING_CREDENTIAL")?;
         Ok(json!({
             "model": request.model,
             "tenant": TENANT,
@@ -160,7 +167,9 @@ mod tests {
         // Without a credential the request cannot be built at all; sending it
         // without a token would produce an error unrelated to the real cause.
         assert_eq!(
-            Accio.build(&request(vec![("user", "hi")]), None, None).unwrap_err(),
+            Accio
+                .build(&request(vec![("user", "hi")]), None, None)
+                .unwrap_err(),
             "MISSING_CREDENTIAL"
         );
     }
@@ -201,7 +210,8 @@ mod tests {
         assert!(read.finish_reason.is_none());
 
         // A reasoning part is not answer text.
-        let thought = json!({"content":{"parts":[{"thought":true,"text":"thinking…"}]},"partial":true});
+        let thought =
+            json!({"content":{"parts":[{"thought":true,"text":"thinking…"}]},"partial":true});
         assert!(Accio.read(&thought).unwrap().is_none());
 
         // The last frame has no `partial`, which marks the end.

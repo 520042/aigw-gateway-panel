@@ -896,10 +896,7 @@ mod tests {
         // though every other manifest field stays the same.
         let base = valid_manifest("streaming-only");
         let base_identity = identity_of(&base);
-        let flipped = base.replace(
-            "[capabilities]",
-            "[capabilities]\nstreaming_only = true",
-        );
+        let flipped = base.replace("[capabilities]", "[capabilities]\nstreaming_only = true");
         assert_ne!(identity_of(&flipped), base_identity);
         // It is stable when unchanged, including when stated explicitly.
         assert_eq!(identity_of(&base), base_identity);

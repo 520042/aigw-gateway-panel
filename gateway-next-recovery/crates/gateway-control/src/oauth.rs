@@ -862,7 +862,6 @@ mod tests {
         /// `(content_type, body)` of each request, to prove the encoding used.
         bodies: std::sync::Arc<std::sync::Mutex<Vec<(String, String)>>>,
         refreshes: std::sync::Arc<std::sync::atomic::AtomicUsize>,
-        seed: String,
     }
 
     type TokenState = (
@@ -888,7 +887,6 @@ mod tests {
                 base: format!("http://127.0.0.1:{port}"),
                 bodies: state.0,
                 refreshes: state.1,
-                seed,
             }
         }
     }
@@ -1057,9 +1055,7 @@ mod tests {
             serde_json::from_str(&state.vault.decrypt(&encrypted, &accounts[0].id).unwrap())
                 .unwrap();
         assert!(
-            credential
-                .access_token
-                .ends_with("-a2"),
+            credential.access_token.ends_with("-a2"),
             "rotated access token must be stored"
         );
 

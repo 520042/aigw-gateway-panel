@@ -57,7 +57,12 @@ impl PlatformAdapter for Coze {
         Vec::new()
     }
 
-    fn build(&self, request: &CanonicalRequest, secret: Option<&str>, _prepared: Option<&Value>) -> Result<Value, String> {
+    fn build(
+        &self,
+        request: &CanonicalRequest,
+        secret: Option<&str>,
+        _prepared: Option<&Value>,
+    ) -> Result<Value, String> {
         let (token, user_id) = credential(secret);
         // Without a token the request would be refused upstream with a 4xxx
         // business error delivered as HTTP 200, which is much harder to spot.
@@ -117,11 +122,17 @@ impl PlatformAdapter for Coze {
         let mut result = Frame::default();
         match event {
             "conversation.message.delta" if is_answer => {
-                result.text = frame.get("content").and_then(Value::as_str).map(str::to_owned);
+                result.text = frame
+                    .get("content")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
                 result.cumulative = false;
             }
             "conversation.message.completed" if is_answer => {
-                result.text = frame.get("content").and_then(Value::as_str).map(str::to_owned);
+                result.text = frame
+                    .get("content")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
                 // The full answer so far, not a delta.
                 result.cumulative = true;
             }
@@ -133,7 +144,7 @@ impl PlatformAdapter for Coze {
                     // Coze reports a single total too; prefer the parts, but a
                     // total alone is still better than claiming nothing.
                     let total = usage.get("token_count").and_then(Value::as_u64);
-                    (input.is_some() || output.is_some()).then(|| Usage {
+                    (input.is_some() || output.is_some()).then_some(Usage {
                         input_tokens: input,
                         output_tokens: output,
                         total_tokens: total,
@@ -180,7 +191,9 @@ mod tests {
         assert_eq!(body["additional_messages"][0]["content_type"], "text");
         assert!(body.get("messages").is_none());
         // A bare PAT still builds a request with a placeholder user id.
-        let body = Coze.build(&request("12345", "hi"), Some("pat-1"), None).unwrap();
+        let body = Coze
+            .build(&request("12345", "hi"), Some("pat-1"), None)
+            .unwrap();
         assert_eq!(body["user_id"], "default");
         // Without a credential the request cannot be built.
         assert!(Coze.build(&request("1", "hi"), None, None).is_err());

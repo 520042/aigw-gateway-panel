@@ -77,7 +77,6 @@ impl Harness {
             subscription_refresh: Arc::default(),
             auth_flows: Arc::default(),
             login_flows: Arc::default(),
-        login_flows: Arc::default(),
         };
         state
             .store
@@ -211,11 +210,31 @@ async fn tool_deltas_finish_usage_and_only_actual_done_are_forwarded() {
 }
 
 #[tokio::test]
-async fn missing_done_missing_finish_malformed_and_error_sse_are_errors_without_synthetic_done() {
+async fn done_or_finish_alone_completes_the_stream() {
+    // Both terminal signals are valid on their own: an upstream may omit
+    // finish_reason, or may stop the body after a non-empty finish_reason.
+    // Both paths must agree or the same upstream is judged complete in one
+    // mode and truncated in the other.
     let start = tool_stream()[0].clone();
     for frames in [
-        tool_stream(),                        // finish is not a substitute for actual DONE
-        vec![start.clone(), "[DONE]".into()], // DONE is not a substitute for finish
+        tool_stream(),                // non-empty finish_reason, no sentinel
+        vec![start, "[DONE]".into()], // sentinel, no finish_reason
+    ] {
+        let h = Harness::new("text/event-stream", wire(&frames)).await;
+        let (status, body) = h.send(request(true)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(!body.contains("\"error\""), "{}", body);
+        assert!(body.contains("[DONE]"), "{}", body);
+        assert_eq!(h.state.store.requests().unwrap()[0].status, "success");
+        assert_eq!(h.fixture.requests.lock().unwrap().len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn truncation_malformed_and_error_sse_are_errors_without_synthetic_done() {
+    let start = tool_stream()[0].clone();
+    for frames in [
+        vec![start.clone()], // clean body end with neither sentinel nor finish
         vec![start.clone(), "{broken".into()],
         vec![
             start.clone(),

@@ -14,7 +14,7 @@
 //!    `usage` carries token counts. Reasoning is stripped by the platform's own
 //!    `<think>` convention, so answer text is taken verbatim from `content`.
 
-use super::{Frame, PlatformAdapter, PrepareRequest, CredentialField, QueryCredential};
+use super::{CredentialField, Frame, PlatformAdapter, PrepareRequest, QueryCredential};
 use gateway_domain::{CanonicalRequest, MessageContent, Usage};
 use serde_json::{json, Value};
 
@@ -134,7 +134,7 @@ impl PlatformAdapter for Mimo {
                     .get("completionTokens")
                     .or_else(|| usage.get("completion_tokens"))
                     .and_then(Value::as_u64);
-                (input.is_some() || output.is_some()).then(|| Usage {
+                (input.is_some() || output.is_some()).then_some(Usage {
                     input_tokens: input,
                     output_tokens: output,
                     total_tokens: None,
@@ -213,12 +213,11 @@ mod tests {
         let read = Mimo.read(&delta).unwrap().unwrap();
         assert_eq!(read.text.as_deref(), Some("hi"));
         assert!(!read.cumulative);
-        let usage = json!({"__event": "usage", "usage": {"promptTokens": 4, "completionTokens": 2}});
+        let usage =
+            json!({"__event": "usage", "usage": {"promptTokens": 4, "completionTokens": 2}});
         let read = Mimo.read(&usage).unwrap().unwrap();
         assert_eq!(read.usage.unwrap().input_tokens, Some(4));
-        assert!(Mimo
-            .read(&Value::String("[ERROR]: quota".into()))
-            .is_err());
+        assert!(Mimo.read(&Value::String("[ERROR]: quota".into())).is_err());
         assert!(Mimo.read(&json!({"code": 1})).is_err());
     }
 }

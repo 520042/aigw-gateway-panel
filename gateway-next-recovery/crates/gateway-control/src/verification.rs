@@ -594,7 +594,8 @@ enum ProbeFrame {
 /// This is the probe's only reading of a frame, and it starts from the same
 /// decoder and the same `inspect_chat_json` rule the relay uses, so a verdict
 /// cannot depend on how the transport happened to split the bytes.
-fn inspect_probe_frame(frame: &str) -> ProbeFrame {    // `[DONE]` says the upstream finished but not that it ever answered, and an
+fn inspect_probe_frame(frame: &str) -> ProbeFrame {
+    // `[DONE]` says the upstream finished but not that it ever answered, and an
     // empty answer is not the availability proof this probe is looking for.
     if frame == "[DONE]" {
         return ProbeFrame::Nothing;
@@ -764,8 +765,9 @@ data: [DONE]\r\n\r\n";
     fn an_empty_or_role_only_stream_is_not_an_availability_proof() {
         let framed = |body: &str| format!("{body}\n\n");
         // Only a role frame, then the sentinel: the upstream answered nothing.
-        let role_only = framed("data: {\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\"}}]}")
-            + &framed("data: [DONE]");
+        let role_only =
+            framed("data: {\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\"}}]}")
+                + &framed("data: [DONE]");
         assert_eq!(probe_stream(&role_only, None), None);
 
         // Whitespace-only content is not proof either.

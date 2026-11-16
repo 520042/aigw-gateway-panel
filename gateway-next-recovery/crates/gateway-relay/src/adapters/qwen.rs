@@ -272,14 +272,24 @@ mod tests {
     fn the_envelope_is_private_and_the_model_suffix_is_stripped() {
         let prepared = json!({"X-Chat-Id": "chat-1"});
         let body = Qwen
-            .build(&request(), Some(r#"{"token":"t","cookies":"a=1"}"#), Some(&prepared))
+            .build(
+                &request(),
+                Some(r#"{"token":"t","cookies":"a=1"}"#),
+                Some(&prepared),
+            )
             .unwrap();
         assert_eq!(body["chat_id"], "chat-1");
         assert_eq!(body["model"], "qwen3");
         assert_eq!(body["messages"][0]["content"], "be terse\n\nUser: hello");
-        assert_eq!(body["messages"][0]["feature_config"]["thinking_enabled"], true);
+        assert_eq!(
+            body["messages"][0]["feature_config"]["thinking_enabled"],
+            true
+        );
         assert_eq!(body["cookies"], "a=1");
-        assert_eq!(Qwen.build(&request(), Some("t"), None).unwrap_err(), "MISSING_CHAT_ID");
+        assert_eq!(
+            Qwen.build(&request(), Some("t"), None).unwrap_err(),
+            "MISSING_CHAT_ID"
+        );
     }
 
     #[test]
@@ -292,8 +302,6 @@ mod tests {
         let read = Qwen.read(&answer).unwrap().unwrap();
         assert_eq!(read.text.as_deref(), Some("hello"));
         assert!(!read.cumulative);
-        assert!(Qwen
-            .read(&Value::String("[ERROR]: busy".into()))
-            .is_err());
+        assert!(Qwen.read(&Value::String("[ERROR]: busy".into())).is_err());
     }
 }

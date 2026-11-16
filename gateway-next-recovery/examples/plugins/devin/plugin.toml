@@ -1,0 +1,62 @@
+# Devin（Cognition）—— 会话型 Agent 上游
+#
+# 来源：主项目 `aigw2/providers/sub-devin.toml` + `crates/aigw-relay/src/devin.rs`。
+#
+# 这不是聊天端点：一次调用 = 新建一个云端 Agent 会话（消耗额度），
+# 宿主轮询到 finished 后取最后一条 devin_message 作为回答。
+# 因此模型白名单只有一个名字，且路由要求显式 `devin@<source>`，
+# 避免裸名调用意外开会话。
+id = "devin"
+version = "1.0.0"
+api_version = 1
+adapter_kind = "builtin"
+
+name = { default = "Devin (Cognition)", translations = { "zh-CN" = "Devin（Cognition）" } }
+description = { default = "Session-based agent: one call creates a billable Devin session and polls for its reply.", translations = { "zh-CN" = "会话型 Agent：一次调用会新建计费的 Devin 会话并轮询取回复。" } }
+
+log_fields = ["request_id", "model", "status_code", "duration_ms"]
+
+[capabilities]
+chat = true
+streaming = true
+# Devin itself never streams; the host polls and presents one answer.
+streaming_only = false
+tool_calling = false
+embeddings = false
+vision = false
+reranking = false
+logs_sensitive_data = false
+
+[[auth_schema.fields]]
+id = "api_key"
+label = { default = "API token", translations = { "zh-CN" = "API 令牌" } }
+kind = "secret"
+required = true
+sensitive = true
+description = { default = "Devin API token (app.devin.ai → Settings → API Keys).", translations = { "zh-CN" = "Devin API 令牌（app.devin.ai → Settings → API Keys）。" } }
+
+[[source_schema.fields]]
+id = "base_url"
+label = { default = "Devin API base", translations = { "zh-CN" = "Devin API 根地址" } }
+kind = "url"
+required = true
+sensitive = false
+description = { default = "https://api.devin.ai/v1", translations = { "zh-CN" = "https://api.devin.ai/v1" } }
+
+[[source_schema.fields]]
+id = "allow_private"
+label = { default = "Allow private network", translations = { "zh-CN" = "允许内网地址" } }
+kind = "boolean"
+required = false
+sensitive = false
+
+[model_policy]
+allow_custom = false
+models = ["devin"]
+
+[protocol_profile]
+builtin_id = "devin"
+# Paths are relative to base_url and owned by the built-in adapter.
+chat_path = "sessions"
+models_path = "models"
+auth_placement = "bearer"

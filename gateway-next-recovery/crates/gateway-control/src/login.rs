@@ -20,7 +20,7 @@ use axum::{
     extract::{Path, State},
     Json,
 };
-use gateway_domain::{new_id, now_ms, PLATFORM_CLINE, PLATFORM_WORKBUDDY, WorkBuddyConnector};
+use gateway_domain::{new_id, now_ms, WorkBuddyConnector, PLATFORM_CLINE, PLATFORM_WORKBUDDY};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
@@ -37,7 +37,8 @@ use tokio::sync::Mutex;
 /// rather than used, so a stray variable cannot redirect a real login.
 fn platform_base() -> String {
     if let Ok(overridden) = std::env::var("GATEWAY_LOGIN_PLATFORM_BASE") {
-        if overridden.starts_with("http://127.0.0.1:") || overridden.starts_with("http://localhost:")
+        if overridden.starts_with("http://127.0.0.1:")
+            || overridden.starts_with("http://localhost:")
         {
             return overridden;
         }
@@ -266,7 +267,8 @@ struct ClineStart {
 /// the WorkBuddy connector.
 fn cline_base() -> String {
     if let Ok(overridden) = std::env::var("GATEWAY_LOGIN_PLATFORM_BASE") {
-        if overridden.starts_with("http://127.0.0.1:") || overridden.starts_with("http://localhost:")
+        if overridden.starts_with("http://127.0.0.1:")
+            || overridden.starts_with("http://localhost:")
         {
             return overridden;
         }
@@ -391,7 +393,10 @@ async fn fetch_cline_token(
         .device_login_request(
             &register_url,
             reqwest::Method::POST,
-            &[("Accept", "application/json"), ("Content-Type", "application/json")],
+            &[
+                ("Accept", "application/json"),
+                ("Content-Type", "application/json"),
+            ],
             Some(&payload),
         )
         .await

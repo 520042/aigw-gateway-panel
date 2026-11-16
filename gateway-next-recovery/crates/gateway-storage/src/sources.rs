@@ -205,7 +205,8 @@ fn source_settings(
     connection: &rusqlite::Connection,
     source: &Source,
     explicit: Option<&gateway_domain::VerificationSettings>,
-) -> Result<gateway_domain::VerificationSettings> {    let settings = if let Some(settings) = explicit {
+) -> Result<gateway_domain::VerificationSettings> {
+    let settings = if let Some(settings) = explicit {
         settings.clone()
     } else {
         let mut settings = crate::verification::read_settings(connection, &source.id)?;
@@ -335,11 +336,7 @@ impl Store {
     }
 
     /// Replace the adjustments of one source. An empty list removes the row.
-    pub fn set_source_adjustments(
-        &self,
-        source_id: &str,
-        rules: &serde_json::Value,
-    ) -> Result<()> {
+    pub fn set_source_adjustments(&self, source_id: &str, rules: &serde_json::Value) -> Result<()> {
         let empty = rules.as_array().is_some_and(|list| list.is_empty());
         let connection = self.connection()?;
         if empty {

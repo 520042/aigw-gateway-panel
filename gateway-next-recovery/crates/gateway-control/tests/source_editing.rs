@@ -70,7 +70,10 @@ async fn put_source(state: &GatewayContext, body: Value) -> (StatusCode, Value) 
         .unwrap();
     let status = response.status();
     let bytes = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
-    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
 }
 
 fn body(name: &str, base_url: &str, models: &[&str]) -> Value {
@@ -92,7 +95,11 @@ async fn renaming_a_source_preserves_its_health_status() {
     seed_source(&state, "verified");
     // Only the display name changes: connectivity cannot have changed, so the
     // verified result must survive.
-    let (status, saved) = put_source(&state, body("Alpha renamed", "https://alpha.example/v1", &["model-a"])).await;
+    let (status, saved) = put_source(
+        &state,
+        body("Alpha renamed", "https://alpha.example/v1", &["model-a"]),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "{saved}");
     assert_eq!(saved["name"], "Alpha renamed");
     assert_eq!(
@@ -107,7 +114,11 @@ async fn changing_connectivity_invalidates_the_health_status() {
     let state = context(dir.path());
     seed_source(&state, "verified");
     // A different host can fail in ways the old result says nothing about.
-    let (status, saved) = put_source(&state, body("Alpha", "https://beta.example/v1", &["model-a"])).await;
+    let (status, saved) = put_source(
+        &state,
+        body("Alpha", "https://beta.example/v1", &["model-a"]),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "{saved}");
     assert_eq!(
         saved["status"], "untested",
@@ -115,7 +126,11 @@ async fn changing_connectivity_invalidates_the_health_status() {
     );
 
     // Same for the model list: a newly added model has never been proven.
-    let (status, saved) = put_source(&state, body("Alpha", "https://beta.example/v1", &["model-a", "model-b"])).await;
+    let (status, saved) = put_source(
+        &state,
+        body("Alpha", "https://beta.example/v1", &["model-a", "model-b"]),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "{saved}");
     assert_eq!(saved["status"], "untested");
 
@@ -135,7 +150,11 @@ async fn an_error_status_survives_a_rename_too() {
     let mut source = seed_source(&state, "error");
     source.last_error = Some("upstream_rate_limited".into());
     state.store.save_source(source, None).unwrap();
-    let (status, saved) = put_source(&state, body("Alpha renamed", "https://alpha.example/v1", &["model-a"])).await;
+    let (status, saved) = put_source(
+        &state,
+        body("Alpha renamed", "https://alpha.example/v1", &["model-a"]),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "{saved}");
     // Both halves of the evidence: what went wrong, and that it went wrong.
     assert_eq!(saved["status"], "error");
@@ -169,8 +188,15 @@ async fn request_history_is_trimmed_so_the_table_cannot_grow_forever() {
             .unwrap();
     }
     let rows = state.store.requests().unwrap();
-    assert_eq!(rows.len(), 200, "the console still sees its 200 most recent");
+    assert_eq!(
+        rows.len(),
+        200,
+        "the console still sees its 200 most recent"
+    );
     // The newest row must be present and the oldest must be gone.
-    assert_eq!(rows.first().unwrap().id, format!("req_{:06}", retained + 24));
+    assert_eq!(
+        rows.first().unwrap().id,
+        format!("req_{:06}", retained + 24)
+    );
     assert!(state.store.count_requests().unwrap() <= retained);
 }

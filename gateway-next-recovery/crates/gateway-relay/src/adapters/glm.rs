@@ -129,7 +129,12 @@ impl PlatformAdapter for Glm {
         ]
     }
 
-    fn build(&self, request: &CanonicalRequest, _secret: Option<&str>, _prepared: Option<&Value>) -> Result<Value, String> {
+    fn build(
+        &self,
+        request: &CanonicalRequest,
+        _secret: Option<&str>,
+        _prepared: Option<&Value>,
+    ) -> Result<Value, String> {
         let (thinking, search, model) = model_variants(&request.model);
         // Image models are a different endpoint entirely. Saying so is better than
         // sending a request the platform answers with an unrelated error.
@@ -190,7 +195,7 @@ impl PlatformAdapter for Glm {
         let usage = frame.get("usage").and_then(|usage| {
             let input = usage.get("input_tokens").and_then(Value::as_u64);
             let output = usage.get("output_tokens").and_then(Value::as_u64);
-            (input.is_some() || output.is_some()).then(|| gateway_domain::Usage {
+            (input.is_some() || output.is_some()).then_some(gateway_domain::Usage {
                 input_tokens: input,
                 output_tokens: output,
                 total_tokens: None,
@@ -235,10 +240,7 @@ mod tests {
 
     #[test]
     fn model_suffixes_become_body_flags() {
-        assert_eq!(
-            model_variants("glm-4"),
-            (false, false, "glm-4".to_owned())
-        );
+        assert_eq!(model_variants("glm-4"), (false, false, "glm-4".to_owned()));
         assert_eq!(
             model_variants("glm-4-think"),
             (true, false, "glm-4".to_owned())
@@ -261,14 +263,18 @@ mod tests {
     #[test]
     fn the_body_is_the_platform_shape_not_a_chat_request() {
         let body = Glm
-            .build(&request(
-                "glm-4-think",
-                vec![
-                    ("system", "be terse"),
-                    ("user", "hello"),
-                    ("assistant", "hi"),
-                ],
-            ), None, None)
+            .build(
+                &request(
+                    "glm-4-think",
+                    vec![
+                        ("system", "be terse"),
+                        ("user", "hello"),
+                        ("assistant", "hi"),
+                    ],
+                ),
+                None,
+                None,
+            )
             .unwrap();
         // The platform's own fields.
         assert_eq!(body["assistant_id"], ASSISTANT_ID);

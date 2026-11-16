@@ -13,7 +13,9 @@ pub(crate) const SUBSCRIPTION_ENCRYPTED_INDEX: usize = 9;
 impl Store {
     fn linked_ids(&self, connection: &rusqlite::Connection, id: &str) -> Result<Vec<String>> {
         let mut statement = connection
-            .prepare("SELECT source_id FROM source_account WHERE account_id = ?1 ORDER BY source_id")
+            .prepare(
+                "SELECT source_id FROM source_account WHERE account_id = ?1 ORDER BY source_id",
+            )
             .map_err(|_| anyhow!("subscription query failed"))?;
         let rows = statement
             .query_map([id], |row| row.get::<_, String>(0))
@@ -129,10 +131,7 @@ impl Store {
             .transaction()
             .map_err(|_| anyhow!("subscription transaction failed"))?;
         transaction
-            .execute(
-                "DELETE FROM source_account WHERE account_id = ?1",
-                [id],
-            )
+            .execute("DELETE FROM source_account WHERE account_id = ?1", [id])
             .map_err(|_| anyhow!("subscription unlink failed"))?;
         let deleted = transaction
             .execute("DELETE FROM subscription_accounts WHERE id = ?1", [id])

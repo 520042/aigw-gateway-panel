@@ -36,7 +36,10 @@ fn token_prefix() -> &'static str {
         use rand::RngCore;
         let mut bytes = [0u8; 4];
         rand::rngs::OsRng.fill_bytes(&mut bytes);
-        format!("t{}", bytes.iter().map(|b| format!("{b:02x}")).collect::<String>())
+        format!(
+            "t{}",
+            bytes.iter().map(|b| format!("{b:02x}")).collect::<String>()
+        )
     })
 }
 
@@ -159,9 +162,12 @@ async fn mock_upstream(
 "
             )
         };
-        let body = format!("{}data: [DONE]
+        let body = format!(
+            "{}data: [DONE]
 
-", frame("null", "ok"));
+",
+            frame("null", "ok")
+        );
         return (
             StatusCode::OK,
             [(axum::http::header::CONTENT_TYPE, "text/event-stream")],
@@ -240,11 +246,17 @@ async fn a_stream_request_rotates_when_the_failure_is_before_any_byte() {
     assert!(!key.is_empty());
     let (status, body) = chat_stream(&state, &key).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert!(body.contains("data: [DONE]"), "the client must get a complete stream: {body}");
+    assert!(
+        body.contains("data: [DONE]"),
+        "the client must get a complete stream: {body}"
+    );
     let seen = mock.seen.lock().unwrap().clone();
     assert_eq!(
         seen,
-        vec![format!("{}-0", token_prefix()), format!("{}-1", token_prefix())],
+        vec![
+            format!("{}-0", token_prefix()),
+            format!("{}-1", token_prefix())
+        ],
         "a pre-body failure must rotate"
     );
 }
@@ -271,7 +283,10 @@ async fn chat(state: &GatewayContext, token: &str) -> (StatusCode, Value) {
         .unwrap();
     let status = response.status();
     let bytes = to_bytes(response.into_body(), 256 * 1024).await.unwrap();
-    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
 }
 
 fn issue_key(state: &GatewayContext) -> String {
@@ -295,7 +310,10 @@ async fn a_rate_limited_account_rotates_to_the_next_one() {
     let seen = mock.seen.lock().unwrap().clone();
     assert_eq!(
         seen,
-        vec![format!("{}-0", token_prefix()), format!("{}-1", token_prefix())],
+        vec![
+            format!("{}-0", token_prefix()),
+            format!("{}-1", token_prefix())
+        ],
         "the retry must use a different account"
     );
 }
@@ -408,7 +426,10 @@ async fn the_pool_order_decides_the_first_attempt() {
     // Re-link in a different order: the operator's order, not the account ids'
     // order, decides who is tried first.
     let reversed: Vec<&str> = accounts.iter().rev().map(String::as_str).collect();
-    state.store.set_source_accounts("src_pool", reversed).unwrap();
+    state
+        .store
+        .set_source_accounts("src_pool", reversed)
+        .unwrap();
     assert_eq!(chat(&state, &key).await.0, StatusCode::OK);
     assert_eq!(
         mock.seen.lock().unwrap().clone(),
@@ -422,7 +443,12 @@ async fn a_pool_change_invalidates_verification_results() {
     let dir = tempfile::tempdir().unwrap();
     let state = context(dir.path());
     let accounts = seed(&state, 1);
-    let before = state.store.probe_source("src_pool").unwrap().unwrap().revision;
+    let before = state
+        .store
+        .probe_source("src_pool")
+        .unwrap()
+        .unwrap()
+        .revision;
     // Adding an account changes which credential a request may present, so old
     // verification results must not stay labelled fresh.
     let mut updated = accounts.clone();
@@ -435,7 +461,12 @@ async fn a_pool_change_invalidates_verification_results() {
         .store
         .set_source_accounts("src_pool", vec![accounts[0].as_str()])
         .unwrap();
-    let after = state.store.probe_source("src_pool").unwrap().unwrap().revision;
+    let after = state
+        .store
+        .probe_source("src_pool")
+        .unwrap()
+        .unwrap()
+        .revision;
     assert!(
         after > before,
         "rewriting the pool must bump the revision ({before} -> {after})"
@@ -495,11 +526,16 @@ async fn cooling_is_per_source_and_expires() {
         .set_account_cooldown("src_pool", account, until, "rate_limited")
         .unwrap();
     let cooling = state.store.account_cooling("src_pool", account).unwrap();
-    assert_eq!(cooling.map(|(at, reason)| (at, reason)), Some((until, Some("rate_limited".into()))));
+    assert_eq!(cooling, Some((until, Some("rate_limited".into()))));
     // ...and a past one reads as eligible without erasing the reason.
     state
         .store
-        .set_account_cooldown("src_pool", account, gateway_domain::now_ms() - 1, "rate_limited")
+        .set_account_cooldown(
+            "src_pool",
+            account,
+            gateway_domain::now_ms() - 1,
+            "rate_limited",
+        )
         .unwrap();
     assert!(state
         .store

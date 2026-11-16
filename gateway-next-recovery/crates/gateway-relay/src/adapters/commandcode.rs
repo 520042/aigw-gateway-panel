@@ -77,7 +77,10 @@ impl PlatformAdapter for CommandCode {
             params.insert("temperature".into(), json!(temperature));
         }
         if let Some(tools) = &request.tools {
-            params.insert("tools".into(), serde_json::to_value(tools).unwrap_or(Value::Null));
+            params.insert(
+                "tools".into(),
+                serde_json::to_value(tools).unwrap_or(Value::Null),
+            );
         }
         Ok(json!({"config": {}, "params": Value::Object(params)}))
     }
@@ -96,29 +99,27 @@ impl PlatformAdapter for CommandCode {
                     .and_then(Value::as_str)
                     .unwrap_or("");
                 if text.is_empty() {
-                    return Ok(None);
+                    Ok(None)
+                } else {
+                    Ok(Some(Frame {
+                        text: Some(text.to_owned()),
+                        cumulative: false,
+                        ..Frame::default()
+                    }))
                 }
-                return Ok(Some(Frame {
-                    text: Some(text.to_owned()),
-                    cumulative: false,
-                    ..Frame::default()
-                }));
             }
             "reasoning-delta" => {
                 // Reasoning is not the answer.
-                return Ok(None);
+                Ok(None)
             }
             "tool-call" => {
                 // The platform gives the whole call at once. Pass it through;
                 // the gateway transports tool calls but never executes them.
                 let call = frame.get("toolCall").or_else(|| frame.get("tool_call"));
-                if let Some(call) = call.cloned() {
-                    return Ok(Some(Frame {
-                        tool_calls: vec![call],
-                        ..Frame::default()
-                    }));
-                }
-                return Ok(None);
+                Ok(call.cloned().map(|call| Frame {
+                    tool_calls: vec![call],
+                    ..Frame::default()
+                }))
             }
             "finish" | "finish-step" => {
                 let reason = frame
@@ -149,9 +150,9 @@ impl PlatformAdapter for CommandCode {
                         });
                     }
                 }
-                return Ok(Some(result));
+                Ok(Some(result))
             }
-            _ => return Ok(None),
+            _ => Ok(None),
         }
     }
 }
@@ -193,9 +194,9 @@ mod tests {
         assert_eq!(body["params"]["model"], "command-a");
         assert_eq!(body["params"]["system"][0]["text"], "be terse");
         assert_eq!(body["params"]["messages"][0]["role"], "user");
-        assert!(body["params"]["system"].as_array().is_some_and(|all| {
-            all.iter().all(|message| message.get("role").is_none())
-        }));
+        assert!(body["params"]["system"]
+            .as_array()
+            .is_some_and(|all| { all.iter().all(|message| message.get("role").is_none()) }));
         assert_eq!(body["params"]["stream"], true);
     }
 
@@ -210,10 +211,18 @@ mod tests {
             .unwrap()
             .is_none());
         let tool = json!({"type": "tool-call", "toolCall": {"id": "c1"}});
-        assert_eq!(CommandCode.read(&tool).unwrap().unwrap().tool_calls.len(), 1);
+        assert_eq!(
+            CommandCode.read(&tool).unwrap().unwrap().tool_calls.len(),
+            1
+        );
         let finish = json!({"type": "finish", "finishReason": "stop"});
         assert_eq!(
-            CommandCode.read(&finish).unwrap().unwrap().finish_reason.as_deref(),
+            CommandCode
+                .read(&finish)
+                .unwrap()
+                .unwrap()
+                .finish_reason
+                .as_deref(),
             Some("stop")
         );
         // A 200 response can still be an error event.

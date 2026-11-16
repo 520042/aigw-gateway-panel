@@ -34,13 +34,14 @@ use gateway_domain::{CanonicalRequest, Usage};
 
 pub mod accio;
 pub mod commandcode;
-pub mod qwen;
-pub mod mimo;
-pub mod orcaterm;
 pub mod coze;
-pub mod trae;
+pub mod devin;
 pub mod glm;
 pub mod md5;
+pub mod mimo;
+pub mod orcaterm;
+pub mod qwen;
+pub mod trae;
 
 /// `count` hex characters of fresh randomness.
 ///
@@ -148,6 +149,71 @@ pub trait PlatformAdapter: Send + Sync {
         false
     }
 
+    /// Whether this platform is a task: one request starts work, and the result
+    /// must be polled. Task adapters do not use stream framing at all.
+    fn is_task(&self) -> bool {
+        false
+    }
+
+    /// Where to POST the task. Only used when `is_task()`.
+    fn task_start_path(&self) -> &'static str {
+        ""
+    }
+
+    /// Where to GET the task status, with `{id}` replaced by the session id.
+    fn task_poll_path(&self) -> &'static str {
+        ""
+    }
+
+    /// Extract the task id from the POST reply.
+    fn task_id(&self, reply: &Value) -> Option<String> {
+        reply
+            .get("session_id")
+            .or_else(|| reply.get("sessionId"))
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned)
+    }
+
+    /// Whether polling should stop. `true` for both success and terminal
+    /// failure; `reply` is used to tell them apart.
+    fn task_finished(&self, reply: &Value) -> bool {
+        let status = reply
+            .get("status_enum")
+            .or_else(|| reply.get("status"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        matches!(
+            status,
+            "finished" | "blocked" | "expired" | "stopped" | "error" | "failed"
+        )
+    }
+
+    /// The assistant reply from a finished task. Empty means the task failed.
+    fn task_reply(&self, reply: &Value) -> Option<String> {
+        let messages = reply.get("messages")?.as_array()?;
+        for message in messages.iter().rev() {
+            if message.get("type").and_then(Value::as_str) == Some("devin_message") {
+                if let Some(text) = message.get("message").and_then(Value::as_str) {
+                    if !text.trim().is_empty() {
+                        return Some(text.to_owned());
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// How long to wait between polls, in seconds.
+    fn task_poll_secs(&self) -> u64 {
+        3
+    }
+
+    /// How long to poll before giving up, in seconds.
+    fn task_timeout_secs(&self) -> u64 {
+        300
+    }
+
     /// Build the upstream request body from a canonical request.
     ///
     /// The adapter may restructure freely — that is the point — but it must not
@@ -233,11 +299,9 @@ pub fn builtin(id: &str) -> Option<&'static dyn PlatformAdapter> {
         &crate::adapters::glm::Glm,
         &crate::adapters::trae::Trae,
         &crate::adapters::commandcode::CommandCode,
+        &crate::adapters::devin::Devin,
     ];
-    adapters
-        .iter()
-        .find(|adapter| adapter.id() == id)
-        .copied()
+    adapters.iter().find(|adapter| adapter.id() == id).copied()
 }
 
 /// Ids this build implements, for diagnostics and for the console to show which
@@ -252,6 +316,7 @@ pub fn builtin_ids() -> Vec<&'static str> {
         crate::adapters::glm::Glm.id(),
         crate::adapters::trae::Trae.id(),
         crate::adapters::commandcode::CommandCode.id(),
+        crate::adapters::devin::Devin.id(),
     ]
 }
 
@@ -271,7 +336,8 @@ mod tests {
     #[test]
     fn the_registered_adapters_are_findable_by_their_own_ids() {
         for id in builtin_ids() {
-            let adapter = builtin(id).unwrap_or_else(|| panic!("{id} is listed but not registered"));
+            let adapter =
+                builtin(id).unwrap_or_else(|| panic!("{id} is listed but not registered"));
             assert_eq!(adapter.id(), id);
         }
     }

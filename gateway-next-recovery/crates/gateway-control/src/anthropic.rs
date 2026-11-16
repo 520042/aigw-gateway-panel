@@ -50,15 +50,36 @@ pub async fn messages(
         .map_err(|_| {
             // A rejected body still happened: record it, so the console's request
             // list accounts for every call this entry point received.
-            emit_entry_rejection(&state, &request_id, &started, key_id.as_deref(), 400, "INVALID_CHAT_REQUEST");
+            emit_entry_rejection(
+                &state,
+                &request_id,
+                &started,
+                key_id.as_deref(),
+                400,
+                "INVALID_CHAT_REQUEST",
+            );
             ApiError::new(400, "INVALID_CHAT_REQUEST").request(&request_id)
         })?;
     let call: AnthropicCall = serde_json::from_value(raw).map_err(|_| {
-        emit_entry_rejection(&state, &request_id, &started, key_id.as_deref(), 400, "UNSUPPORTED_PROTOCOL_FIELD");
+        emit_entry_rejection(
+            &state,
+            &request_id,
+            &started,
+            key_id.as_deref(),
+            400,
+            "UNSUPPORTED_PROTOCOL_FIELD",
+        );
         ApiError::new(400, "UNSUPPORTED_PROTOCOL_FIELD").request(&request_id)
     })?;
     let canonical = call.to_canonical().map_err(|error| {
-        emit_entry_rejection(&state, &request_id, &started, key_id.as_deref(), error.status, &error.body.error.code);
+        emit_entry_rejection(
+            &state,
+            &request_id,
+            &started,
+            key_id.as_deref(),
+            error.status,
+            &error.body.error.code,
+        );
         error.request(&request_id)
     })?;
     // The client-visible model name never carries the routing suffix.

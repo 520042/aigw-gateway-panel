@@ -336,7 +336,9 @@ impl OpenAiRelay {
         // handling are identical to the chat call, then hands the reply back.
         let adapter = profile.adapter.and_then(adapters::builtin);
         let prepared = match adapter.and_then(|adapter| adapter.prepare(request)) {
-            Some(prepare) => Some(run_prepare(self.client(source), source, secret, profile, &prepare).await?),
+            Some(prepare) => {
+                Some(run_prepare(self.client(source), source, secret, profile, &prepare).await?)
+            }
             None => None,
         };
         // An adapter owns the body shape entirely: the platform does not accept an
@@ -358,7 +360,8 @@ impl OpenAiRelay {
         // platform rejects, which is orthogonal to the protocol translation.
         adjust(&mut object);
         let body = serde_json::Value::Object(object);
-        let (url, signed) = self.sign_url(source, profile, url, "POST", body.to_string(), secret)?;
+        let (url, signed) =
+            self.sign_url(source, profile, url, "POST", body.to_string(), secret)?;
         let outbound = authenticate_with(
             self.client(source).post(url),
             source.auth_kind,
@@ -386,15 +389,14 @@ impl OpenAiRelay {
             },
             None => outbound,
         };
-        let outbound = apply_fixed_headers(outbound, profile, secret, Some(&body))?
-            .header(
-                header::ACCEPT,
-                if request.stream {
-                    "text/event-stream"
-                } else {
-                    "application/json"
-                },
-            );
+        let outbound = apply_fixed_headers(outbound, profile, secret, Some(&body))?.header(
+            header::ACCEPT,
+            if request.stream {
+                "text/event-stream"
+            } else {
+                "application/json"
+            },
+        );
         let outbound = apply_signature(outbound, signed)?;
         let outbound = outbound.json(&body);
         check_status(outbound.send().await.map_err(RelayError::from_transport)?).await
@@ -482,6 +484,84 @@ impl OpenAiRelay {
         }
     }
 
+    /// Run a task-style platform adapter: POST once to start work, then GET the
+    /// session until it reaches a terminal state. Polling lives in the host so
+    /// credential placement, network policy and timeouts apply to every hop.
+    /// A session id is checked as an identifier, never interpolated as a URL.
+    pub async fn run_task(
+        &self,
+        source: &Source,
+        request: &CanonicalRequest,
+        secret: Option<&str>,
+        profile: &TransportProfile,
+        adapter: &'static dyn adapters::PlatformAdapter,
+    ) -> Result<Value, RelayError> {
+        let start_url = security::endpoint_with_path(source, adapter.task_start_path())?;
+        let body = adapter
+            .build(request, secret, None)
+            .map_err(|_| RelayError::new("upstream_protocol_unsupported", 400, false))?;
+        let mut outbound = authenticate_with(
+            self.client(source).post(start_url),
+            source.auth_kind,
+            secret,
+            profile,
+        )?
+        .header(header::ACCEPT, "application/json")
+        .json(&body)
+        .timeout(MODELS_TIMEOUT);
+        for (name, value) in adapter.headers(request, secret) {
+            outbound = set_sensitive_header(outbound, &name, &value)?;
+        }
+        let response =
+            check_status(outbound.send().await.map_err(RelayError::from_transport)?).await?;
+        let bytes = read_bounded(response, MAX_MODELS_BYTES).await?;
+        let started: Value =
+            serde_json::from_slice(&bytes).map_err(|_| RelayError::invalid_response())?;
+        let id = adapter
+            .task_id(&started)
+            .filter(|id| {
+                !id.is_empty()
+                    && id.len() <= 512
+                    && !id.contains('/')
+                    && !id.contains('\\')
+                    && !id.contains('?')
+                    && !id.contains('#')
+            })
+            .ok_or_else(|| RelayError::new("upstream_invalid_response", 502, false))?;
+        let poll_path = adapter.task_poll_path().replace("{id}", &id);
+        let poll_url = security::endpoint_with_path(source, &poll_path)?;
+        let deadline =
+            std::time::Instant::now() + std::time::Duration::from_secs(adapter.task_timeout_secs());
+        loop {
+            if std::time::Instant::now() >= deadline {
+                return Err(RelayError::new("upstream_response_timeout", 504, true));
+            }
+            let mut poll = authenticate_with(
+                self.client(source).get(poll_url.clone()),
+                source.auth_kind,
+                secret,
+                profile,
+            )?
+            .header(header::ACCEPT, "application/json")
+            .timeout(MODELS_TIMEOUT);
+            for (name, value) in adapter.headers(request, secret) {
+                poll = set_sensitive_header(poll, &name, &value)?;
+            }
+            let response =
+                check_status(poll.send().await.map_err(RelayError::from_transport)?).await?;
+            let bytes = read_bounded(response, MAX_MODELS_BYTES).await?;
+            let value: Value =
+                serde_json::from_slice(&bytes).map_err(|_| RelayError::invalid_response())?;
+            if adapter.task_finished(&value) {
+                return adapter
+                    .task_reply(&value)
+                    .map(|text| serde_json::json!({"text": text}))
+                    .ok_or_else(|| RelayError::new("upstream_invalid_response", 502, false));
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(adapter.task_poll_secs())).await;
+        }
+    }
+
     /// A JSON endpoint the gateway calls as part of a *login* exchange, not as
     /// chat traffic.
     ///
@@ -510,7 +590,10 @@ impl OpenAiRelay {
         if !loopback_test {
             security::base_url(url, false)?;
         }
-        let mut request = self.public_client.request(method, url).timeout(MODELS_TIMEOUT);
+        let mut request = self
+            .public_client
+            .request(method, url)
+            .timeout(MODELS_TIMEOUT);
         for (name, value) in headers {
             request = request.header(*name, *value);
         }
@@ -870,18 +953,13 @@ fn build_client(allow_private: bool) -> Result<Client, RelayError> {
         .map_err(|_| RelayError::new("relay_initialization_failed", 500, false))
 }
 
-
-
 /// Look up one named field in a compound login credential.
 ///
 /// Only the two shapes the platforms issue are accepted: a JSON object and a
 /// `key=value;` cookie transcript. A field name comes from an adapter constant,
 /// never from a request, so this cannot be used to read arbitrary credential
 /// bytes into a URL.
-fn credential_field(
-    raw: &str,
-    field: adapters::CredentialField,
-) -> Result<String, RelayError> {
+fn credential_field(raw: &str, field: adapters::CredentialField) -> Result<String, RelayError> {
     let invalid = || RelayError::new("source_secret_invalid", 400, false);
     match field {
         adapters::CredentialField::Raw => Ok(raw.to_owned()),
@@ -912,7 +990,7 @@ fn credential_field(
                 "user_id" => "userId=",
                 other => other,
             };
-            let alternate = format!("{alternate}");
+            let alternate = alternate.to_string();
             raw.split(';')
                 .map(str::trim)
                 .find_map(|part| {
@@ -974,7 +1052,8 @@ async fn run_prepare(
         .timeout(MODELS_TIMEOUT);
     let response = check_status(request.send().await.map_err(RelayError::from_transport)?).await?;
     let bytes = read_bounded(response, MAX_MODELS_BYTES).await?;
-    let value: Value = serde_json::from_slice(&bytes).map_err(|_| RelayError::invalid_response())?;
+    let value: Value =
+        serde_json::from_slice(&bytes).map_err(|_| RelayError::invalid_response())?;
     // A dotted path is enough for the real platforms: `data.id`, `id`,
     // `data.data.id`. Rejecting anything more complex is deliberate — a path
     // expression would make this a general transformation language again.
@@ -1001,7 +1080,10 @@ async fn run_prepare(
 /// manifest rather than stored as a credential. Anything else is a manifest bug
 /// and fails closed — signing with the wrong key would look like an expired
 /// account.
-fn signing_key(scheme: &signing::SigningScheme, secret: Option<&str>) -> Result<String, RelayError> {
+fn signing_key(
+    scheme: &signing::SigningScheme,
+    secret: Option<&str>,
+) -> Result<String, RelayError> {
     let invalid = || RelayError::new("invalid_plugin_profile", 500, false);
     match scheme.key_from.as_deref() {
         // The default is the account credential: that is what a real signature is
@@ -1066,7 +1148,7 @@ fn resolve_placeholder(
     // more credits. Derived from the conversation's own opening rather than from
     // the credential: two different conversations must not share a bucket.
     if value == "${conversation_id}" {
-        return Ok(conversation_id(body)?);
+        return conversation_id(body);
     }
     if value == "${traceparent}" {
         return Ok(fresh_traceparent());
@@ -2242,7 +2324,12 @@ mod tests {
                 .len(),
             36
         );
-        assert_eq!(resolve_placeholder("${random:32}", None, None).unwrap().len(), 32);
+        assert_eq!(
+            resolve_placeholder("${random:32}", None, None)
+                .unwrap()
+                .len(),
+            32
+        );
         assert!(resolve_placeholder("${random:32}", None, None)
             .unwrap()
             .chars()
@@ -2272,10 +2359,16 @@ mod tests {
         // The snake_case spelling also works in a JSON credential.
         let json_cred = r#"{"service_token":"st","user_id":"uid","ph_token":"ph-9"}"#;
         assert_eq!(
-            credential_field(json_cred, crate::adapters::CredentialField::Named("ph_token")).unwrap(),
+            credential_field(
+                json_cred,
+                crate::adapters::CredentialField::Named("ph_token")
+            )
+            .unwrap(),
             "ph-9"
         );
         // A missing field is an error, not an empty parameter.
-        assert!(credential_field("a=1", crate::adapters::CredentialField::Named("ph_token")).is_err());
+        assert!(
+            credential_field("a=1", crate::adapters::CredentialField::Named("ph_token")).is_err()
+        );
     }
 }

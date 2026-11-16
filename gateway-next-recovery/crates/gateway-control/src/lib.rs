@@ -82,7 +82,10 @@ pub fn router(state: GatewayContext) -> Router {
         // Standard authorization flows against endpoints the operator names.
         // Device authorization for upstreams that only serve their own client.
         .route("/api/v1/subscriptions/login", post(login::start))
-        .route("/api/v1/subscriptions/login/:id", get(login::poll).delete(login::cancel))
+        .route(
+            "/api/v1/subscriptions/login/:id",
+            get(login::poll).delete(login::cancel),
+        )
         .route("/api/v1/subscriptions/oauth/pkce", post(oauth::pkce_start))
         .route(
             "/api/v1/subscriptions/oauth/callback",
