@@ -33,6 +33,7 @@
 use gateway_domain::{CanonicalRequest, Usage};
 
 pub mod accio;
+pub mod commandcode;
 pub mod qwen;
 pub mod mimo;
 pub mod orcaterm;
@@ -132,6 +133,21 @@ pub trait PlatformAdapter: Send + Sync {
     /// Stable id a manifest refers to.
     fn id(&self) -> &'static str;
 
+    /// Response media types this adapter can read, in addition to SSE.
+    /// Most adapters answer `text/event-stream`. A platform using NDJSON
+    /// declares `application/x-ndjson` here; the host then allows that content
+    /// type. This lives on the adapter, not in the manifest, so a source cannot
+    /// silently change how its responses are decoded.
+    fn extra_content_types(&self) -> &'static [&'static str] {
+        &[]
+    }
+
+    /// Whether the response is newline-delimited JSON instead of SSE.
+    /// Each non-empty line is one JSON value handed straight to the adapter.
+    fn is_ndjson(&self) -> bool {
+        false
+    }
+
     /// Build the upstream request body from a canonical request.
     ///
     /// The adapter may restructure freely — that is the point — but it must not
@@ -216,6 +232,7 @@ pub fn builtin(id: &str) -> Option<&'static dyn PlatformAdapter> {
         &crate::adapters::orcaterm::Orcaterm,
         &crate::adapters::glm::Glm,
         &crate::adapters::trae::Trae,
+        &crate::adapters::commandcode::CommandCode,
     ];
     adapters
         .iter()
@@ -234,6 +251,7 @@ pub fn builtin_ids() -> Vec<&'static str> {
         crate::adapters::orcaterm::Orcaterm.id(),
         crate::adapters::glm::Glm.id(),
         crate::adapters::trae::Trae.id(),
+        crate::adapters::commandcode::CommandCode.id(),
     ]
 }
 

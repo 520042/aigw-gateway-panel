@@ -343,9 +343,20 @@ async fn execute_attributed(
         .to_string();
     // Judge the actual exchange, not the client's original wish: an aggregating
     // source answered with SSE even though the client asked for one response.
+    // A platform adapter may declare additional wire formats (NDJSON, for
+    // instance); those are the adapter's contract, not a free-form manifest
+    // choice, so accepting them here cannot change a normal source's decoder.
     let upstream_is_sse = mime.starts_with("text/event-stream");
-    if upstream_request.stream && !upstream_is_sse
-        || !upstream_request.stream && !mime.starts_with("application/json")
+    let adapter_accepts = adapter.is_some_and(|adapter| {
+        adapter
+            .extra_content_types()
+            .iter()
+            .any(|allowed| mime.starts_with(allowed))
+    });
+    if upstream_request.stream && !upstream_is_sse && !adapter_accepts
+        || !upstream_request.stream
+            && !mime.starts_with("application/json")
+            && !adapter_accepts
     {
         journal.finish("error", 502, Some("UNEXPECTED_CONTENT_TYPE"));
         return Err(ApiError::new(502, "UNEXPECTED_CONTENT_TYPE").request(&request_id));
@@ -563,6 +574,10 @@ async fn aggregate_stream(
     let mut stream = upstream.bytes_stream();
     let mut decoder = SseDecoder::new();
     let mut aggregator = StreamAggregator::new();
+    // NDJSON has no blank-line framing: each non-empty line is one complete JSON
+    // value. Buffer partial lines so a line split across HTTP chunks is read once.
+    let ndjson = adapter.is_some_and(|adapter| adapter.is_ndjson());
+    let mut ndjson_buffer = Vec::new();
     // Returns the error that ended the read, or None when the body ended and the
     // aggregator gets to judge completeness.
     let read_error: Option<AggregateError> = loop {
@@ -573,14 +588,52 @@ async fn aggregate_stream(
                     .record
                     .ttfb_ms
                     .get_or_insert(journal.start.elapsed().as_millis() as u64);
-                match decoder.push_with_event(&chunk) {
-                    Ok(frames) => frames,
-                    Err(_) => break Some(INVALID_SSE),
+                if ndjson {
+                    ndjson_buffer.extend_from_slice(&chunk);
+                    let mut lines = Vec::new();
+                    while let Some(position) = ndjson_buffer.iter().position(|byte| *byte == 10) {
+                        let mut line = ndjson_buffer.drain(..=position).collect::<Vec<_>>();
+                        line.pop(); // drop the newline
+                        let text = match String::from_utf8(line) {
+                            Ok(text) => text,
+                            // A non-UTF-8 line cannot be a Command Code event;
+                            // skipping it keeps the loop framing intact.
+                            Err(_) => continue,
+                        };
+                        let trimmed = text.trim();
+                        if !trimmed.is_empty() {
+                            lines.push((trimmed.to_owned(), None));
+                        }
+                    }
+                    lines
+                } else {
+                    match decoder.push_with_event(&chunk) {
+                        Ok(frames) => frames,
+                        Err(_) => break Some(INVALID_SSE),
+                    }
                 }
             }
             // A body that ends cleanly is still not a finished answer: flush any
             // buffered frame and let the aggregator decide.
             Ok(None) => {
+                if ndjson {
+                    let text = match String::from_utf8(std::mem::take(&mut ndjson_buffer)) {
+                        Ok(text) => text,
+                        Err(_) => break Some(INVALID_SSE),
+                    };
+                    let trimmed = text.trim();
+                    if !trimmed.is_empty() {
+                        if let Some(error) = push_frames(
+                            &mut aggregator,
+                            &[(trimmed.to_owned(), None)],
+                            adapter,
+                            canonical,
+                        ) {
+                            break Some(error);
+                        }
+                    }
+                    break None;
+                }
                 match decoder.finish() {
                     Ok(_) => {
                         // `finish` only flushes a final frame; no event name is
