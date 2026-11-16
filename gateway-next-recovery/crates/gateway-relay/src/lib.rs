@@ -399,9 +399,26 @@ impl OpenAiRelay {
         match &signed.placement {
             signing::Placement::Query { name } => {
                 let mut url = url;
+                // The constants the signature was computed over must also be
+                // sent: a platform verifies by rebuilding the material from the
+                // request it received, so omitting them from the query would make
+                // the signature unverifiable even though it was computed right.
+                {
+                    let mut pairs = url.query_pairs_mut();
+                    for (key, value) in &scheme.vars {
+                        pairs.append_pair(key, value);
+                    }
+                }
                 url.query_pairs_mut().append_pair(name, &signed.signature);
                 if let Some(timestamp) = &signed.timestamp {
-                    url.query_pairs_mut().append_pair("t", timestamp);
+                    // Named by the scheme, not hard-coded: platforms use `t`,
+                    // `_t` and `timestamp` for the same thing.
+                    let timestamp_name = match &signed.timestamp_placement {
+                        Some(signing::Placement::Query { name }) => name.clone(),
+                        _ => "t".to_owned(),
+                    };
+                    url.query_pairs_mut()
+                        .append_pair(&timestamp_name, timestamp);
                 }
                 Ok((url, None))
             }

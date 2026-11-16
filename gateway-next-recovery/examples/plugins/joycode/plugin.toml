@@ -1,0 +1,85 @@
+# JoyCode（京东云）—— 带签名的查询串网关
+#
+# 来源：主项目 `aigw2/providers/joycode.toml` + `crates/aigw-relay/src/joycode.rs`
+# （对齐 `_refs/` 里的 magpie-community joycode 插件）。
+#
+# 它**不是**标准 OpenAI 兼容：对话走一个带签名查询串的网关
+#   POST https://api-ai.jd.com/api?appid=…&functionId=…&t=…&sign=…
+# 响应体才是 OpenAI 形状，所以只需签名 + 路径差异，不需要私有协议 adapter。
+#
+# 签名算法（与参考实现逐字一致）：
+#   material = 按 key 字典序取 appid / functionId / t 的值，过滤空值，用 & 连接
+#   sign     = hex(HMAC-SHA256(material, SIGN_KEY))
+# 时间戳 t 是签名材料的一部分，每次请求都必须重算 —— 不能缓存。
+id = "joycode"
+version = "1.0.0"
+api_version = 1
+adapter_kind = "openai_compatible"
+
+name = { default = "JoyCode (JD Cloud)", translations = { "zh-CN" = "JoyCode（京东云）" } }
+description = { default = "JD Cloud JoyCode: signed query-string gateway. The credential is a ptKey; the signature is derived per request.", translations = { "zh-CN" = "京东云 JoyCode：带签名查询串的网关。凭据是 ptKey，签名每次请求重算。" } }
+
+log_fields = ["request_id", "model", "status_code", "duration_ms"]
+
+[capabilities]
+chat = true
+streaming = true
+tool_calling = false
+embeddings = false
+vision = false
+reranking = false
+logs_sensitive_data = false
+
+[[auth_schema.fields]]
+id = "api_key"
+label = { default = "ptKey", translations = { "zh-CN" = "ptKey" } }
+kind = "secret"
+required = true
+sensitive = true
+description = { default = "The account's ptKey from the JoyCode IDE. Optionally JSON {\"ptKey\":\"…\",\"tenant\":\"…\"} when a tenant is required.", translations = { "zh-CN" = "JoyCode IDE 里账号的 ptKey。需要租户时可填 JSON {\"ptKey\":\"…\",\"tenant\":\"…\"}。" } }
+
+[[source_schema.fields]]
+id = "base_url"
+label = { default = "Upstream base URL", translations = { "zh-CN" = "上游根地址" } }
+kind = "url"
+required = true
+sensitive = false
+description = { default = "The JoyCode API origin. The /api path and the signed query are appended to it.", translations = { "zh-CN" = "JoyCode API 根地址；/api 路径与签名查询串会拼接在其后。" } }
+
+[[source_schema.fields]]
+id = "allow_private"
+label = { default = "Allow private network", translations = { "zh-CN" = "允许内网地址" } }
+kind = "boolean"
+required = false
+sensitive = false
+
+[model_policy]
+allow_custom = true
+models = []
+
+[protocol_profile]
+# The gateway path is /api; the signature query makes the rest of the URL.
+chat_path = "api"
+# No model list endpoint: the source keeps a static whitelist.
+models_path = "api"
+# The credential travels as its own header, not as a bearer token.
+auth_placement = "header"
+auth_header = "ptKey"
+
+[protocol_profile.signing]
+algorithm = "hmac_sha256"
+encoding = "hex_lower"
+separator = "&"
+# Sorted by key: appid, functionId, t. `t` resolves to the timestamp, the other
+# two come from `vars` below.
+parts = [{ kind = "sorted_vars", names = ["appid", "functionId", "t"] }]
+placement = { in = "query", name = "sign" }
+timestamp_placement = { in = "query", name = "t" }
+# The signing key is a published protocol constant that ships inside the JoyCode
+# IDE: it identifies the client and authorises nothing on its own. The real
+# credential is the ptKey header above.
+key_from = "fixed:0691a3f0b37b4a85aeb63ad0fc7db3ed"
+
+[protocol_profile.signing.vars]
+appid = "joycode_ide"
+functionId = "chat_completions"
