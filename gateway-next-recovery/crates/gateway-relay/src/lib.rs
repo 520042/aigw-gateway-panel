@@ -337,7 +337,7 @@ impl OpenAiRelay {
         let body = match profile.adapter {
             Some(id) => adapters::builtin(id)
                 .ok_or_else(|| RelayError::new("PLUGIN_RUNTIME_UNSUPPORTED", 503, false))?
-                .build(request)
+                .build(request, secret)
                 .map_err(|_| RelayError::new("upstream_protocol_unsupported", 400, false))?,
             None => request_body(request, &profile.request_fields)?,
         };

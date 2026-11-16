@@ -729,6 +729,14 @@ impl PluginDescriptor {
             return Some("PLUGIN_RUNTIME_UNSUPPORTED");
         }
         let (auth, source) = self.effective_schemas();
+        // A builtin adapter may place a required credential somewhere other than a
+        // header — Accio puts its token in the request body. In that case
+        // `auth_placement = none` does not mean "no credential", it means "the host
+        // must not add a header"; the adapter still needs the secret. Without this
+        // exception a real adapter source would be declared unrunnable.
+        let adapter_owns_credential = self.adapter_kind == AdapterKind::Builtin
+            && self.protocol_profile.auth_placement == AuthPlacement::None
+            && self.protocol_profile.builtin_id.is_some();
         let mut bindings = BTreeSet::new();
         let mut ids = BTreeSet::new();
         for field in auth.fields.iter().chain(&source.fields) {
@@ -741,7 +749,8 @@ impl PluginDescriptor {
                     field.kind == FieldKind::Secret
                         && field.sensitive
                         && !(field.required
-                            && self.protocol_profile.auth_placement == AuthPlacement::None)
+                            && self.protocol_profile.auth_placement == AuthPlacement::None
+                            && !adapter_owns_credential)
                 }
                 FieldBinding::AllowPrivate => field.kind == FieldKind::Boolean && !field.sensitive,
             };
@@ -1114,6 +1123,26 @@ mod tests {
         }
     }
 
+    fn builtin_descriptor(id: &str, builtin_id: &str) -> PluginDescriptor {
+        let mut descriptor = descriptor();
+        descriptor.id = PluginId::new(id).unwrap();
+        descriptor.adapter_kind = AdapterKind::Builtin;
+        descriptor.protocol_profile.builtin_id = Some(builtin_id.into());
+        descriptor.protocol_profile.auth_placement = AuthPlacement::None;
+        descriptor.auth_schema = AuthSchema {
+            fields: vec![FieldSchema {
+                id: "api_key".into(),
+                binding: Some(FieldBinding::Secret),
+                label: LocalizedText::new("Key"),
+                kind: FieldKind::Secret,
+                required: true,
+                sensitive: true,
+                description: None,
+            }],
+        };
+        descriptor
+    }
+
     #[test]
     fn valid_descriptor() {
         descriptor().validate().unwrap();
@@ -1453,5 +1482,25 @@ mod tests {
         assert_eq!(serde_json::from_str::<PluginDescriptor>(&json).unwrap(), d);
         let toml_text = toml::to_string(&d).unwrap();
         assert_eq!(toml::from_str::<PluginDescriptor>(&toml_text).unwrap(), d);
+    }
+
+    #[test]
+    fn a_builtin_adapter_can_own_a_required_credential_without_a_header() {
+        // Accio puts its token in the body: auth_placement is none, but the
+        // credential field is required. That combination must be runnable —
+        // treating it as a schema contradiction would hide a real platform.
+        let desc = builtin_descriptor("accio", "accio");
+        assert_eq!(
+            desc.unavailable_reason(),
+            None,
+            "a builtin adapter may place its credential in the body"
+        );
+        // The same combination on a passthrough source is still contradictory:
+        // with no header and no adapter, a required secret is never sent.
+        let mut plain = builtin_descriptor("plain", "plain");
+        // A non-builtin source with no header and a required secret has nowhere
+        // to send it, so it must stay unrunnable.
+        plain.adapter_kind = AdapterKind::OpenAiCompatible;
+        assert_eq!(plain.unavailable_reason(), Some("PLUGIN_SCHEMA_UNSUPPORTED"));
     }
 }

@@ -129,7 +129,7 @@ impl PlatformAdapter for Glm {
         ]
     }
 
-    fn build(&self, request: &CanonicalRequest) -> Result<Value, String> {
+    fn build(&self, request: &CanonicalRequest, _secret: Option<&str>) -> Result<Value, String> {
         let (thinking, search, model) = model_variants(&request.model);
         // Image models are a different endpoint entirely. Saying so is better than
         // sending a request the platform answers with an unrelated error.
@@ -268,7 +268,7 @@ mod tests {
                     ("user", "hello"),
                     ("assistant", "hi"),
                 ],
-            ))
+            ), None)
             .unwrap();
         // The platform's own fields.
         assert_eq!(body["assistant_id"], ASSISTANT_ID);
@@ -330,7 +330,7 @@ mod tests {
         // The platform serves images on another endpoint; sending a chat request
         // there produces an error that says nothing useful.
         assert!(Glm
-            .build(&request("cogview-4", vec![("user", "draw")]))
+            .build(&request("cogview-4", vec![("user", "draw")]), None)
             .unwrap_err()
             .contains("IMAGE_MODEL"));
     }

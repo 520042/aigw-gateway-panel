@@ -32,6 +32,7 @@
 
 use gateway_domain::{CanonicalRequest, Usage};
 
+pub mod accio;
 pub mod glm;
 pub mod md5;
 
@@ -83,7 +84,17 @@ pub trait PlatformAdapter: Send + Sync {
     ///
     /// The adapter may restructure freely — that is the point — but it must not
     /// invent message content: only the caller decides what the user said.
-    fn build(&self, request: &CanonicalRequest) -> Result<Value, String>;
+    ///
+    /// The `secret` argument is passed in rather than read by the adapter:
+    /// some platforms put the credential *inside the body* instead of a header.
+    /// The host resolves it from the vault, so the same checks apply either way;
+    /// an adapter that fetched it itself would bypass them.
+    /// adapter that fetched it itself would bypass them.
+    fn build(
+        &self,
+        request: &CanonicalRequest,
+        secret: Option<&str>,
+    ) -> Result<Value, String>;
 
     /// Read one decoded SSE data frame.
     ///
@@ -137,7 +148,10 @@ pub trait PlatformAdapter: Send + Sync {
 /// unavailable. Discovery would make the set of runnable protocols depend on
 /// build-time scanning, which is harder to reason about than a list.
 pub fn builtin(id: &str) -> Option<&'static dyn PlatformAdapter> {
-    let adapters: &[&'static dyn PlatformAdapter] = &[&crate::adapters::glm::Glm];
+    let adapters: &[&'static dyn PlatformAdapter] = &[
+        &crate::adapters::accio::Accio,
+        &crate::adapters::glm::Glm,
+    ];
     adapters
         .iter()
         .find(|adapter| adapter.id() == id)
@@ -147,7 +161,10 @@ pub fn builtin(id: &str) -> Option<&'static dyn PlatformAdapter> {
 /// Ids this build implements, for diagnostics and for the console to show which
 /// values a manifest may use.
 pub fn builtin_ids() -> Vec<&'static str> {
-    vec![crate::adapters::glm::Glm.id()]
+    vec![
+        crate::adapters::accio::Accio.id(),
+        crate::adapters::glm::Glm.id(),
+    ]
 }
 
 #[cfg(test)]
