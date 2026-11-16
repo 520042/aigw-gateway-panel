@@ -27,11 +27,16 @@
 
 | 类型 | 数量 | 需要的代码量 | 说明 |
 |---|---|---|---|
-| **A · 纯路径/签名差异** | 6 | 小 | `codearts`(HMAC)、`joycode`(HMAC+时间戳)、`officeace`(签名)、`loomy`(签名)、`wb-gateway`×2(头族) |
-| **B · Cookie 登录态** | 7 | 中 | `web-glm`、`apk-yuanbao`、`apk-metaso`、`mimo`、`apk-nano`、`apk-wps`、`sub-kiro`、`web-monkeycode`×2 |
+| **A · 纯路径/签名差异** | 2 | 小 | `joycode`（✅ 已接入）、`codearts`（需 adapter） |
+| **B · Cookie / 额外头** | 9 | 中 | `web-glm`、`apk-yuanbao`、`apk-metaso`、`mimo`、`apk-nano`、`apk-wps`、`sub-kiro`、`web-monkeycode`×2；`officeace`(Basic)、`loomy`(额外头)、`wb-gateway`×2 归此类 |
 | **C · 设备码/扫码登录** | 4 | 中 | `cline`(WorkOS)、`apk-doubao`(扫码)、`apk-kuku`(扫码)、`apk-raccoon`(扫码) |
 | **D · 完整私有协议** | 18 | 大 | accio×2、autoclaw×2、cloudcode×2、qoder×2、trae×2、coze、commandcode、devin、deepseek-web、chatglm、qwen-web、monkeycode×2、opencode、orcaterm |
 | **E · 上游已失效** | 1 | 不做 | `anon-zen` 实测 403 车道级封锁 |
+
+> **2026-11-15 更正（重要）**：此前把 6 个来源归为「签名类」是错的。逐个核实后：
+> `officeace` 是 **Basic Auth**、`loomy` 是**额外请求头**（token 双写 + 随机 traceparent）、
+> `wb-gateway`×2 是**整族客户端头**、`web-glm` 是**私有协议**。
+> 真正需要签名计算的只有 `joycode` 与 `codearts`，其余四个被错分了。
 
 > 注：`web-monkeycode` 在两个类别里都出现，因为它既是 Cookie 登录又是私有协议，
 > 归到 D。分类表按「最难的那一项」定级。
@@ -45,7 +50,7 @@
 | # | 内容 | 为什么先做 |
 |---|---|---|
 | 0.1 | **Cookie 凭据录入与保管** | 7 个平台只需要它。当前 `auth_schema` 只能存单个 secret，Cookie 是一整段头 |
-| 0.2 | **请求签名框架** | `codearts`/`joycode`/`officeace`/`loomy` 都是「算一个签名塞进头或查询串」。一个框架 + 4 个签名函数，比写 4 套转发代码省得多 |
+| 0.2 | **请求签名框架** | ✅ **已完成**。`joycode` 已用它真实验证通过；`codearts` 的算法（签规范化头列表 + 二次哈希 + 特定 Authorization 格式）超出通用部件拼接，走 adapter 更诚实 |
 | 0.3 | **扫码登录框架** | doubao/kuku/raccoon 都是「出二维码→轮询→换 token」，差异只在端点和字段名 |
 | 0.4 | **私有协议 adapter 骨架** | D 类 18 个需要共同的骨架：请求构造、响应转换、错误分类 |
 
@@ -53,9 +58,10 @@
 
 ### 第 1 批 · 签名类（6 个，不需要账号也能测签名算法）
 
-`codearts` → `joycode` → `officeace` → `loomy` → `wb-gateway` → `wb-gateway-intl`
+`joycode` ✅ 已完成（模拟平台独立验算签名通过）→ `codearts`（需 adapter）
 
-**验收条件**：签名算法对得上参考实现（可用固定输入比对输出，不需要真实账号）。
+**验收条件**：签名算法对得上参考实现。`joycode` 已达成：测试里的平台按参考实现
+重建签名材料并独立验算，不一致即 401。
 
 ### 第 2 批 · Cookie 类（7 个，需要你给 Cookie）
 
