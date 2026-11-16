@@ -116,7 +116,7 @@ impl PlatformAdapter for Glm {
         "glm"
     }
 
-    fn headers(&self, _request: &CanonicalRequest) -> Vec<(String, String)> {
+    fn headers(&self, _request: &CanonicalRequest, _secret: Option<&str>) -> Vec<(String, String)> {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|elapsed| elapsed.as_millis())

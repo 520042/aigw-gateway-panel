@@ -36,7 +36,7 @@ impl PlatformAdapter for Orcaterm {
         })
     }
 
-    fn headers(&self, _request: &CanonicalRequest) -> Vec<(String, String)> {
+    fn headers(&self, _request: &CanonicalRequest, _secret: Option<&str>) -> Vec<(String, String)> {
         // The relay's bearer placement already sends the account token. The
         // platform's extra header family is client metadata, not auth.
         vec![

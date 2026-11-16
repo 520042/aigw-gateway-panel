@@ -50,7 +50,7 @@ impl PlatformAdapter for Coze {
         "coze"
     }
 
-    fn headers(&self, _request: &CanonicalRequest) -> Vec<(String, String)> {
+    fn headers(&self, _request: &CanonicalRequest, _secret: Option<&str>) -> Vec<(String, String)> {
         // The token is added by the relay's bearer placement, so no extra header
         // is needed here. This override exists only to make that explicit: a
         // future change must not silently add a second Authorization.

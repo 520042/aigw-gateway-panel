@@ -41,7 +41,7 @@ impl PlatformAdapter for Mimo {
         })
     }
 
-    fn headers(&self, _request: &CanonicalRequest) -> Vec<(String, String)> {
+    fn headers(&self, _request: &CanonicalRequest, _secret: Option<&str>) -> Vec<(String, String)> {
         // Three login cookies are supplied as one credential string. The vault
         // owns it; the profile's cookie placement sends it verbatim.
         Vec::new()

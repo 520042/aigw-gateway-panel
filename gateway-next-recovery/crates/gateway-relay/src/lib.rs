@@ -372,7 +372,7 @@ impl OpenAiRelay {
             Some(id) => match adapters::builtin(id) {
                 Some(adapter) => {
                     let mut with_headers = outbound;
-                    for (name, value) in adapter.headers(request) {
+                    for (name, value) in adapter.headers(request, secret) {
                         let header_name = header::HeaderName::from_bytes(name.as_bytes())
                             .map_err(|_| RelayError::new("invalid_plugin_profile", 500, false))?;
                         let mut header_value = header::HeaderValue::from_str(&value)

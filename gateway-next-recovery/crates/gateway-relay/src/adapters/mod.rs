@@ -33,6 +33,7 @@
 use gateway_domain::{CanonicalRequest, Usage};
 
 pub mod accio;
+pub mod qwen;
 pub mod mimo;
 pub mod orcaterm;
 pub mod coze;
@@ -171,8 +172,8 @@ pub trait PlatformAdapter: Send + Sync {
     ///
     /// Values must not be the account credential: that is the profile's job, and
     /// an adapter that read the secret directly would bypass the vault path.
-    fn headers(&self, request: &CanonicalRequest) -> Vec<(String, String)> {
-        let _ = request;
+    fn headers(&self, request: &CanonicalRequest, secret: Option<&str>) -> Vec<(String, String)> {
+        let _ = (request, secret);
         Vec::new()
     }
 
@@ -210,6 +211,7 @@ pub fn builtin(id: &str) -> Option<&'static dyn PlatformAdapter> {
         &crate::adapters::accio::Accio,
         &crate::adapters::coze::Coze,
         &crate::adapters::mimo::Mimo,
+        &crate::adapters::qwen::Qwen,
         &crate::adapters::orcaterm::Orcaterm,
         &crate::adapters::glm::Glm,
     ];
@@ -226,6 +228,7 @@ pub fn builtin_ids() -> Vec<&'static str> {
         crate::adapters::accio::Accio.id(),
         crate::adapters::coze::Coze.id(),
         crate::adapters::mimo::Mimo.id(),
+        crate::adapters::qwen::Qwen.id(),
         crate::adapters::orcaterm::Orcaterm.id(),
         crate::adapters::glm::Glm.id(),
     ]

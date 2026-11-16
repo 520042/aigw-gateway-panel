@@ -1,0 +1,66 @@
+# Qwen AI 国际版（chat.qwen.ai）—— 两步建会话 + phase 事件流
+#
+# 来源：主项目 `aigw2/providers/web-qwen.toml` + `crates/aigw-relay/src/qwen.rs`
+# （逆向自 qwen3-reverse / Chat2API）。
+#
+# 三步关键点：
+#   1. 先建会话：`PrepareRequest` 调 `/api/v2/chats/new`，取 `data.data.id`；
+#   2. 请求体是 Qwen 自己的 envelope，`-thinking`/`-fast` 是开关不是模型名；
+#   3. SSE 帧的 `delta.phase` 区分 `think`/`thinking_summary`（思考）
+#      与 `answer`（正文）——思考不能混进给用户的回答。
+#
+# 凭据是一整段 JSON：`{"token":"…","cookies":"…"}`。上游要 Bearer token 和一
+# 组 Cookie，两者由 adapter 从同一个 Vault 值中拆出，operator 只录一项。
+id = "web-qwen"
+version = "1.0.0"
+api_version = 1
+adapter_kind = "builtin"
+
+name = { default = "Qwen AI (web)", translations = { "zh-CN" = "Qwen AI（网页版）" } }
+description = { default = "Two-step Qwen web protocol: chat creation, own envelope, phase-separated stream.", translations = { "zh-CN" = "两步 Qwen 网页协议：建会话、私有信封、按 phase 分流思考与正文。" } }
+
+log_fields = ["request_id", "model", "status_code", "duration_ms"]
+
+[capabilities]
+chat = true
+streaming = true
+# The platform only answers as a stream; aggregate for non-streaming callers.
+streaming_only = true
+tool_calling = false
+embeddings = false
+vision = false
+reranking = false
+logs_sensitive_data = false
+
+[[auth_schema.fields]]
+id = "api_key"
+label = { default = "token + cookies JSON", translations = { "zh-CN" = "token + cookies JSON" } }
+kind = "secret"
+required = true
+sensitive = true
+description = { default = '{"token":"…","cookies":"…"} from a logged-in chat.qwen.ai session (Local Storage token + browser Cookie).', translations = { "zh-CN" = '登录 chat.qwen.ai 后的 {"token":"…","cookies":"…"}（Local Storage token + 浏览器 Cookie）。' } }
+
+[[source_schema.fields]]
+id = "base_url"
+label = { default = "Qwen AI base URL", translations = { "zh-CN" = "Qwen AI 根地址" } }
+kind = "url"
+required = true
+sensitive = false
+description = { default = "https://chat.qwen.ai", translations = { "zh-CN" = "https://chat.qwen.ai" } }
+
+[[source_schema.fields]]
+id = "allow_private"
+label = { default = "Allow private network", translations = { "zh-CN" = "允许内网地址" } }
+kind = "boolean"
+required = false
+sensitive = false
+
+[model_policy]
+allow_custom = true
+models = ["qwen3", "qwen3-thinking", "qwen3.6", "qwen3-coder", "qwen3-fast"]
+
+[protocol_profile]
+builtin_id = "qwen"
+chat_path = "api/v2/chat/completions"
+models_path = "api/v2/chat/completions"
+auth_placement = "none"
