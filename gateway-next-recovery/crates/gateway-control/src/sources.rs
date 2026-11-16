@@ -510,8 +510,10 @@ pub fn transport_profile(
                 gateway_relay::AuthPlacement::Header(name)
             }
             gateway_plugin_registry::RelayAuth::Cookie => gateway_relay::AuthPlacement::Cookie,
+            gateway_plugin_registry::RelayAuth::Basic => gateway_relay::AuthPlacement::Basic,
             gateway_plugin_registry::RelayAuth::None => gateway_relay::AuthPlacement::None,
         },
+        fixed_headers: profile.fixed_headers,
         api_version_header: profile.api_version_header,
         api_version: profile.api_version,
         signing,

@@ -329,6 +329,7 @@ fn execution_identity(descriptor: &PluginDescriptor) -> String {
         AuthPlacement::Bearer => "bearer",
         AuthPlacement::Header => "header",
         AuthPlacement::Cookie => "cookie",
+        AuthPlacement::Basic => "basic",
         AuthPlacement::None => "none",
     };
     let header = |value: &Option<String>| {
@@ -408,6 +409,8 @@ pub struct RelayProfile {
     pub api_version_header: Option<String>,
     pub api_version: Option<String>,
     pub request_fields: RelayRequestFields,
+    /// Headers the upstream requires on every request.
+    pub fixed_headers: std::collections::BTreeMap<String, String>,
     /// The signing recipe, as declared. Kept as JSON because this crate must not
     /// depend on the transport crate (that would be a cycle); the structural
     /// checks that decide whether a scheme is usable have already run in the
@@ -434,6 +437,8 @@ pub enum RelayAuth {
     Header(String),
     /// A pasted browser cookie transcript, sent as the `Cookie` header.
     Cookie,
+    /// `Authorization: Basic base64(key:secret)`.
+    Basic,
     None,
 }
 
@@ -450,8 +455,10 @@ impl From<&gateway_plugin_api::ProtocolProfile> for RelayProfile {
                     RelayAuth::Header(profile.auth_header.clone().unwrap_or_default())
                 }
                 AuthPlacement::Cookie => RelayAuth::Cookie,
+                AuthPlacement::Basic => RelayAuth::Basic,
                 AuthPlacement::None => RelayAuth::None,
             },
+            fixed_headers: profile.fixed_headers.clone(),
             api_version_header: profile.api_version_header.clone(),
             api_version: profile.api_version.clone(),
             // Passed through as declared; see the field's comment for why this

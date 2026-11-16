@@ -58,6 +58,8 @@ pub struct TransportProfile {
     pub api_version: Option<String>,
     /// Renames/relocations applied to the outbound request body only.
     pub request_fields: RequestFieldMap,
+    /// Headers the upstream requires on every request, from the manifest.
+    pub fixed_headers: std::collections::BTreeMap<String, String>,
     /// How the request is signed, when the upstream wants a computed signature.
     pub signing: Option<signing::SigningScheme>,
 }
@@ -85,6 +87,8 @@ pub enum AuthPlacement {
     Header(String),
     /// A pasted browser cookie transcript, sent as the `Cookie` header.
     Cookie,
+    /// `Authorization: Basic base64(key:secret)`.
+    Basic,
     None,
 }
 
@@ -97,6 +101,7 @@ impl Default for TransportProfile {
             api_version_header: None,
             api_version: None,
             request_fields: RequestFieldMap::default(),
+            fixed_headers: std::collections::BTreeMap::new(),
             signing: None,
         }
     }
@@ -242,6 +247,7 @@ impl OpenAiRelay {
         )?
         .header(header::ACCEPT, "application/json")
         .timeout(MODELS_TIMEOUT);
+        let request = apply_fixed_headers(request, profile)?;
         let request = apply_signature(request, signed)?;
         let response =
             check_status(request.send().await.map_err(RelayError::from_transport)?).await?;
@@ -331,15 +337,16 @@ impl OpenAiRelay {
             source.auth_kind,
             secret,
             profile,
-        )?
-        .header(
-            header::ACCEPT,
-            if request.stream {
-                "text/event-stream"
-            } else {
-                "application/json"
-            },
-        );
+        )?;
+        let outbound = apply_fixed_headers(outbound, profile)?
+            .header(
+                header::ACCEPT,
+                if request.stream {
+                    "text/event-stream"
+                } else {
+                    "application/json"
+                },
+            );
         let outbound = apply_signature(outbound, signed)?;
         let outbound = outbound.json(&body);
         check_status(outbound.send().await.map_err(RelayError::from_transport)?).await
@@ -840,6 +847,51 @@ fn signing_key(scheme: &signing::SigningScheme, secret: Option<&str>) -> Result<
     }
 }
 
+/// Apply the manifest's fixed headers.
+///
+/// One placeholder is recognised: a value of exactly `${traceparent}` is replaced
+/// by a fresh W3C trace context for this request. That exists because one upstream
+/// hangs until timeout when the header is absent *or* reused, so a fixed value
+/// would make the source appear to work once and then stall.
+///
+/// Names and values were validated when the manifest loaded, so a failure here
+/// means the profile was built by something other than the loader; it still fails
+/// closed rather than sending a request with a half-built header set.
+fn apply_fixed_headers(
+    mut request: RequestBuilder,
+    profile: &TransportProfile,
+) -> Result<RequestBuilder, RelayError> {
+    for (name, value) in &profile.fixed_headers {
+        let header_name = header::HeaderName::from_bytes(name.as_bytes())
+            .map_err(|_| RelayError::new("invalid_plugin_profile", 500, false))?;
+        let value = if value == "${traceparent}" {
+            fresh_traceparent()
+        } else {
+            value.clone()
+        };
+        let header_value = header::HeaderValue::from_str(&value)
+            .map_err(|_| RelayError::new("invalid_plugin_profile", 500, false))?;
+        request = request.header(header_name, header_value);
+    }
+    Ok(request)
+}
+
+/// A W3C `traceparent` value: `00-<32 hex>-<16 hex>-01`.
+///
+/// Random per request. Non-cryptographic randomness is enough — the value only
+/// correlates logs — but it must not repeat, because one upstream treats a
+/// repeated trace as a replayed request and stalls.
+fn fresh_traceparent() -> String {
+    use rand::RngCore;
+    let mut trace = [0u8; 16];
+    let mut span = [0u8; 8];
+    let mut rng = rand::rngs::OsRng;
+    rng.fill_bytes(&mut trace);
+    rng.fill_bytes(&mut span);
+    let hex = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    format!("00-{}-{}-01", hex(&trace), hex(&span))
+}
+
 /// Attach a header-placed signature to an outbound request.
 fn apply_signature(
     mut request: RequestBuilder,
@@ -952,6 +1004,25 @@ fn authenticate_with(
                         .map_err(|_| RelayError::new("source_secret_invalid", 400, false))?;
                     value.set_sensitive(true);
                     Ok(request.header(header::COOKIE, value))
+                }
+                // Basic auth: the credential is a `key:secret` pair, base64'd.
+                // A value without a colon is accepted as a bare key with an
+                // empty secret, which is what the Basic scheme allows and what
+                // one deployment shape issues.
+                AuthPlacement::Basic => {
+                    if secret.len() > MAX_COOKIE_BYTES
+                        || secret.bytes().any(|b| b == 13 || b == 10 || b == 0)
+                    {
+                        return Err(RelayError::new("source_secret_invalid", 400, false));
+                    }
+                    let encoded = {
+                        use base64::{engine::general_purpose::STANDARD, Engine};
+                        STANDARD.encode(secret.as_bytes())
+                    };
+                    let mut value = header::HeaderValue::from_str(&format!("Basic {encoded}"))
+                        .map_err(|_| RelayError::new("source_secret_invalid", 400, false))?;
+                    value.set_sensitive(true);
+                    Ok(request.header(header::AUTHORIZATION, value))
                 }
                 // The profile may suppress a credential, but it can never add one
                 // to a source that declares none, and it can never downgrade to

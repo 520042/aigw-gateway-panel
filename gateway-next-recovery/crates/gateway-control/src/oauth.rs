@@ -983,6 +983,7 @@ mod tests {
             metrics: Arc::default(),
             subscription_refresh: Arc::default(),
             auth_flows: Arc::default(),
+            login_flows: Arc::default(),
         }
     }
 

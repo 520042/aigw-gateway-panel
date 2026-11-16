@@ -303,6 +303,13 @@ pub enum AuthPlacement {
     /// operator obtained by logging into their own account; the gateway never
     /// creates such a session itself.
     Cookie,
+    /// HTTP Basic: `Authorization: Basic base64(key:secret)`.
+    ///
+    /// A distinct placement because the credential is a *pair*, not one value,
+    /// and Basic auth is a defined scheme rather than a vendor header: encoding
+    /// it as `header` with name `Authorization` would let a manifest produce a
+    /// malformed value the upstream rejects as 401.
+    Basic,
     /// No credential is sent at all.
     None,
 }
@@ -335,6 +342,16 @@ pub struct ProtocolProfile {
     /// this is request preparation only, never response decoding.
     #[serde(default)]
     pub request_fields: RequestFieldMap,
+    /// Fixed headers the upstream requires on every request.
+    ///
+    /// Some platforms gate on client metadata rather than a credential: a
+    /// version string, a client name, a tracing header. They are not secrets and
+    /// do not vary per request, so they belong in the manifest rather than in the
+    /// credential. Header names are validated and a few privileged ones are
+    /// refused — a manifest must not be able to override the credential or the
+    /// framing headers the gateway owns.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub fixed_headers: std::collections::BTreeMap<String, String>,
     /// How the request is signed, for upstreams that want a computed signature
     /// instead of (or in addition to) a bearer token.
     ///
@@ -384,6 +401,7 @@ impl Default for ProtocolProfile {
             api_version_header: None,
             api_version: None,
             request_fields: RequestFieldMap::default(),
+            fixed_headers: std::collections::BTreeMap::new(),
             signing: None,
         }
     }
@@ -407,6 +425,31 @@ impl ProtocolProfile {
         }
         if let Some(header) = &self.auth_header {
             validate_header_name("protocol_profile.auth_header", header)?;
+        }
+        // Fixed headers must be safe to send and must not let a manifest take
+        // over framing or credential headers the gateway owns. Overriding
+        // `host`, `content-length` or `authorization` from a manifest would let
+        // one plugin break every request or bypass the credential logic.
+        for (name, value) in &self.fixed_headers {
+            validate_header_name("protocol_profile.fixed_headers", name)?;
+            validate_header_value("protocol_profile.fixed_headers", value)?;
+            let lowered = name.to_ascii_lowercase();
+            const RESERVED: [&str; 8] = [
+                "host",
+                "content-length",
+                "content-type",
+                "transfer-encoding",
+                "connection",
+                "authorization",
+                "cookie",
+                "accept",
+            ];
+            if RESERVED.contains(&lowered.as_str()) {
+                return Err(PluginError::InvalidField {
+                    field: "protocol_profile.fixed_headers".into(),
+                    reason: format!("{name} is set by the gateway, not by a manifest"),
+                });
+            }
         }
         // A signing scheme must be structurally sound. The full recipe lives in
         // the transport crate (this contract must not depend on it), so what is

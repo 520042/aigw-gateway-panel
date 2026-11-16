@@ -1,0 +1,72 @@
+# Loomy（讯飞星火）—— Bearer + 固定客户端头
+#
+# 来源：主项目 `aigw2/providers/apk-loomy.toml` + `crates/aigw-relay/src/lib.rs`
+# 里 `signer == "loomy"` 的分支。
+#
+# 它**不是**签名平台（我之前分类错了）。实际要求是：除了 Bearer 之外，
+# 每个请求还要带三个固定头：
+#   token            —— 凭据再写一遍，上游按这个头认账号
+#   traceparent      —— W3C 追踪头；**缺失时上游会挂起到超时**，不是简单拒绝
+#   loomy-version    —— 客户端版本
+# 这三个都是客户端元数据，不是秘密，所以放 manifest 的 fixed_headers。
+#
+# traceparent 必须**每请求随机**（16 字节 trace id + 8 字节 span id）。参考项目
+# 明确记载「不带上游挂起到超时」，而重复的 trace 会被当成重放：所以这里写
+# `${traceparent}`，由网关每次请求生成。
+id = "loomy"
+version = "1.0.0"
+api_version = 1
+adapter_kind = "openai_compatible"
+
+name = { default = "Loomy (iFlytek Spark)", translations = { "zh-CN" = "Loomy（讯飞星火）" } }
+description = { default = "Loomy desktop app upstream: bearer credential plus fixed client headers.", translations = { "zh-CN" = "Loomy 桌面端上游：Bearer 凭据加固定客户端头。" } }
+
+log_fields = ["request_id", "model", "status_code", "duration_ms"]
+
+[capabilities]
+chat = true
+streaming = true
+tool_calling = false
+embeddings = false
+vision = false
+reranking = false
+logs_sensitive_data = false
+
+[[auth_schema.fields]]
+id = "api_key"
+label = { default = "Loomy token", translations = { "zh-CN" = "Loomy 令牌" } }
+kind = "secret"
+required = true
+sensitive = true
+description = { default = "The session token from the Loomy desktop app. Sent as a bearer token and repeated in the `token` header.", translations = { "zh-CN" = "Loomy 桌面端的会话令牌。以 bearer 发送，并在 token 头中重复一次。" } }
+
+[[source_schema.fields]]
+id = "base_url"
+label = { default = "Upstream base URL", translations = { "zh-CN" = "上游根地址" } }
+kind = "url"
+required = true
+sensitive = false
+description = { default = "The Loomy API origin; /api/v1 paths are appended to it.", translations = { "zh-CN" = "Loomy API 根地址；/api/v1 路径会拼接在其后。" } }
+
+[[source_schema.fields]]
+id = "allow_private"
+label = { default = "Allow private network", translations = { "zh-CN" = "允许内网地址" } }
+kind = "boolean"
+required = false
+sensitive = false
+
+[model_policy]
+allow_custom = true
+models = []
+
+[protocol_profile]
+chat_path = "chat/completions"
+models_path = "models"
+auth_placement = "bearer"
+
+# Client metadata the upstream requires. `authorization` is deliberately absent:
+# the credential placement above owns that header, and the manifest is not allowed
+# to override it.
+[protocol_profile.fixed_headers]
+"loomy-version" = "0.9.38"
+"traceparent" = "${traceparent}"
