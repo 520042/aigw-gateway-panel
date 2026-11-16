@@ -18,14 +18,13 @@
 #    每请求都变的身份值本身就是网关指纹，反而更像异常。
 # 3. **固定协议常量**：UA、版本号、产品名、Accept-Language。
 #
-# ## 已知限制
+# ## X-Conversation-ID 必须按对话恒定
 #
-# `X-Conversation-ID` 在上游用于**提示词缓存分桶**：每请求换 id 会让长对话的前缀
-# 缓存命中率归零，积分多花约 3 倍。这个值需要「按对话前缀恒定派生」（对请求体做
-# 哈希），**manifest 无法表达**——它需要读取请求体并计算。
+# 上游用这个值给**提示词缓存分桶**。每请求换 id 会让长对话的前缀缓存命中率归零，
+# 积分多花约 3 倍（主项目引用了对 CodeBuddy 的实测）。
 #
-# 现在用 `${random:32}` 代替：能接入、能调用，但长对话会多花积分。要修这一点
-# 需要给宿主加「按请求体派生头」的能力（见 ONBOARDING-PLAN）。
+# 因此它是 `${conversation_id}`：由 system 指令 + **第一条** user 消息派生，
+# 后续轮次不参与——参与的话 id 会每轮变，正是要避免的失败。
 id = "wb-gateway"
 version = "1.0.0"
 api_version = 1
@@ -104,7 +103,7 @@ auth_placement = "bearer"
 "X-User-Id" = "${secret_hash:16}"
 "X-Machine-ID" = "${secret_hash:36}"
 # Per-request values.
-"X-Conversation-ID" = "${random:32}"
+"X-Conversation-ID" = "${conversation_id}"
 "X-Conversation-Request-ID" = "${random:32}"
 "X-Root-Request-ID" = "${random:32}"
 "X-Conversation-Message-ID" = "${random:32}"

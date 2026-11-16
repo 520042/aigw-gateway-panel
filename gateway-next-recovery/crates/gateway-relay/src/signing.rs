@@ -416,6 +416,7 @@ mod tests {
             key_placement: None,
             timestamp_placement: None,
             key_from: None,
+            vars: std::collections::BTreeMap::new(),
         };
         assert!(scheme.validate().is_ok());
         let signed = scheme.sign(&input(0), "key").unwrap();
@@ -449,6 +450,7 @@ mod tests {
                 name: "t".into(),
             }),
             key_from: None,
+            vars: std::collections::BTreeMap::new(),
         };
         scheme.validate().unwrap();
         let signed = scheme.sign(&input(1_700_000_000_000), "k").unwrap();
@@ -469,6 +471,7 @@ mod tests {
             key_placement: None,
             timestamp_placement: None,
             key_from: None,
+            vars: std::collections::BTreeMap::new(),
         };
         scheme.validate().unwrap();
         let signed = scheme.sign(&input(0), "k").unwrap();
@@ -507,6 +510,7 @@ mod tests {
             key_placement: None,
             timestamp_placement: None,
             key_from: None,
+            vars: std::collections::BTreeMap::new(),
         };
         assert!(base.validate().is_ok());
         // No parts at all.
@@ -576,6 +580,7 @@ mod tests {
                 name: "t".into(),
             }),
             key_from: None,
+            vars: std::collections::BTreeMap::new(),
         };
         scheme.validate().unwrap();
         let timestamp = 1_700_000_000_000u64;
@@ -633,6 +638,7 @@ mod tests {
             key_placement: None,
             timestamp_placement: None,
             key_from: None,
+            vars: std::collections::BTreeMap::new(),
         };
         assert!(scheme.validate().is_err());
     }

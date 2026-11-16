@@ -94,6 +94,14 @@ try {
   assert.equal(key.status, 201);
   // Every source serves `m1`, so the target is named explicitly: the point here
   // is the auth shape, not model routing.
+  const chatWith = async (model, messages) => {
+    const response = await fetch(base + '/v1/chat/completions', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${key.value.token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ model, messages }),
+    });
+    return { status: response.status, body: await response.text() };
+  };
   const chat = async model => {
     const response = await fetch(base + '/v1/chat/completions', {
       method: 'POST',
@@ -171,7 +179,25 @@ try {
   const firstIdentity = { userId: seen.userId, machineId: seen.machineId, convId: seen.conversationId };
   assert.equal((await chat(`auto@${wb.value.id}`)).status, 200);
   assert.equal(seen.userId, firstIdentity.userId, 'identity must be stable across requests');
-  assert.notEqual(seen.conversationId, firstIdentity.convId, 'per-request ids must change');
+  // The conversation id is the exception: it must survive further turns, because
+  // the upstream buckets its prompt cache by it. A value that changed here would
+  // quietly cost several times the credits on long conversations.
+  const opening = [
+    { role: 'system', content: 'be terse' },
+    { role: 'user', content: 'first question' },
+  ];
+  assert.equal((await chatWith(`auto@${wb.value.id}`, opening)).status, 200);
+  const convFirst = seen.conversationId;
+  const followUp = [...opening, { role: 'assistant', content: 'ok' }, { role: 'user', content: 'again' }];
+  assert.equal((await chatWith(`auto@${wb.value.id}`, followUp)).status, 200);
+  assert.equal(seen.conversationId, convFirst, 'the conversation id must survive turns');
+  // A different conversation must not share that bucket.
+  assert.equal((await chatWith(`auto@${wb.value.id}`, [{ role: 'user', content: 'other' }])).status, 200);
+  assert.notEqual(seen.conversationId, convFirst, 'a different conversation needs its own id');
+  pass('the conversation id is stable per conversation and unique per chat');
+
+  // Per-request ids still change every call — that is a separate requirement.
+  assert.notEqual(seen.conversationId, firstIdentity.convId);
   pass('identity stays stable while per-request ids change');
 
   console.log(`RESULT ${checks} auth checks passed`);

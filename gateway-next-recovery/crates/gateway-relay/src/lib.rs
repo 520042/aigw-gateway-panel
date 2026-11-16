@@ -247,7 +247,7 @@ impl OpenAiRelay {
         )?
         .header(header::ACCEPT, "application/json")
         .timeout(MODELS_TIMEOUT);
-        let request = apply_fixed_headers(request, profile, secret)?;
+        let request = apply_fixed_headers(request, profile, secret, None)?;
         let request = apply_signature(request, signed)?;
         let response =
             check_status(request.send().await.map_err(RelayError::from_transport)?).await?;
@@ -338,7 +338,7 @@ impl OpenAiRelay {
             secret,
             profile,
         )?;
-        let outbound = apply_fixed_headers(outbound, profile, secret)?
+        let outbound = apply_fixed_headers(outbound, profile, secret, Some(&body))?
             .header(
                 header::ACCEPT,
                 if request.stream {
@@ -869,11 +869,12 @@ fn apply_fixed_headers(
     mut request: RequestBuilder,
     profile: &TransportProfile,
     secret: Option<&str>,
+    body: Option<&Value>,
 ) -> Result<RequestBuilder, RelayError> {
     for (name, value) in &profile.fixed_headers {
         let header_name = header::HeaderName::from_bytes(name.as_bytes())
             .map_err(|_| RelayError::new("invalid_plugin_profile", 500, false))?;
-        let value = resolve_placeholder(value, secret)?;
+        let value = resolve_placeholder(value, secret, body)?;
         let header_value = header::HeaderValue::from_str(&value)
             .map_err(|_| RelayError::new("invalid_plugin_profile", 500, false))?;
         request = request.header(header_name, header_value);
@@ -883,7 +884,19 @@ fn apply_fixed_headers(
 
 /// Resolve a fixed-header value, substituting a placeholder when the whole value
 /// is one.
-fn resolve_placeholder(value: &str, secret: Option<&str>) -> Result<String, RelayError> {
+fn resolve_placeholder(
+    value: &str,
+    secret: Option<&str>,
+    body: Option<&Value>,
+) -> Result<String, RelayError> {
+    // A conversation id that stays the same for the whole conversation. One
+    // upstream buckets its prompt cache by this header, so a fresh value per
+    // request makes every long conversation miss the cache and cost several times
+    // more credits. Derived from the conversation's own opening rather than from
+    // the credential: two different conversations must not share a bucket.
+    if value == "${conversation_id}" {
+        return Ok(conversation_id(body)?);
+    }
     if value == "${traceparent}" {
         return Ok(fresh_traceparent());
     }
@@ -923,6 +936,75 @@ fn random_hex(count: usize) -> String {
     let mut out: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
     out.truncate(count);
     out
+}
+
+/// A stable id for one conversation, in UUID shape.
+///
+/// Derived from what identifies a conversation and never changes during it: the
+/// system/developer instructions plus the **first** user message. Later turns are
+/// deliberately excluded — including them would make the id change on every
+/// request, which is exactly the failure this exists to avoid, because one
+/// upstream buckets its prompt cache by this value.
+///
+/// The output is formatted as a UUID because that is the shape the upstream
+/// expects; it is not a random identifier and carries no information beyond
+/// "these requests belong together".
+fn conversation_id(body: Option<&Value>) -> Result<String, RelayError> {
+    // A fallback is required rather than an error: without a body (a model-list
+    // probe) there is still a request to make, and refusing it would break
+    // probing on a source that otherwise works.
+    const FALLBACK: &str = "00000000-0000-0000-0000-000000000000";
+    let Some(messages) = body
+        .and_then(|value| value.get("messages"))
+        .and_then(Value::as_array)
+    else {
+        return Ok(FALLBACK.to_owned());
+    };
+    let text_of = |message: &Value| -> String {
+        match message.get("content") {
+            Some(Value::String(text)) => text.clone(),
+            Some(Value::Array(parts)) => parts
+                .iter()
+                .filter_map(|part| part.get("text").and_then(Value::as_str))
+                .collect::<Vec<_>>()
+                .join(""),
+            _ => String::new(),
+        }
+    };
+    let mut seed = String::new();
+    let mut first_user: Option<String> = None;
+    for message in messages {
+        let role = message.get("role").and_then(Value::as_str).unwrap_or("");
+        if role == "system" || role == "developer" {
+            seed.push_str(role);
+            seed.push(':');
+            seed.push_str(&text_of(message));
+            seed.push('\n');
+        } else if role == "user" && first_user.is_none() {
+            first_user = Some(text_of(message));
+        }
+    }
+    if let Some(user) = first_user {
+        seed.push_str("user:");
+        seed.push_str(&user);
+        seed.push('\n');
+    }
+    if seed.is_empty() {
+        return Ok(FALLBACK.to_owned());
+    }
+    use sha2::{Digest, Sha256};
+    let digest: String = Sha256::digest(seed.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    Ok(format!(
+        "{}-{}-{}-{}-{}",
+        &digest[0..8],
+        &digest[8..12],
+        &digest[12..16],
+        &digest[16..20],
+        &digest[20..32]
+    ))
 }
 
 /// A W3C `traceparent` value: `00-<32 hex>-<16 hex>-01`.
@@ -1920,5 +2002,90 @@ mod tests {
         request.temperature = None;
         request.messages[0].role = "tool".into();
         assert!(validate_request(&request).is_err());
+    }
+
+    #[test]
+    fn a_conversation_id_is_stable_across_turns_and_differs_between_conversations() {
+        // The whole point: the id must not change as a conversation grows, or the
+        // upstream's prompt cache misses on every turn and costs several times
+        // more. It must also not be shared between conversations, or two
+        // different chats would collide in the same cache bucket.
+        let opening = json!([
+            {"role": "system", "content": "you are terse"},
+            {"role": "user", "content": "first question"}
+        ]);
+        let second_turn = json!([
+            {"role": "system", "content": "you are terse"},
+            {"role": "user", "content": "first question"},
+            {"role": "assistant", "content": "an answer"},
+            {"role": "user", "content": "a follow-up"}
+        ]);
+        let wrap = |messages: &Value| json!({"messages": messages});
+        let first = conversation_id(Some(&wrap(&opening))).unwrap();
+        let later = conversation_id(Some(&wrap(&second_turn))).unwrap();
+        assert_eq!(first, later, "the id must survive further turns");
+
+        // A different opening is a different conversation.
+        let other = json!([
+            {"role": "system", "content": "you are terse"},
+            {"role": "user", "content": "something else"}
+        ]);
+        assert_ne!(conversation_id(Some(&wrap(&other))).unwrap(), first);
+
+        // A different system prompt is also a different conversation, because the
+        // cacheable prefix differs.
+        let other_system = json!([
+            {"role": "system", "content": "you are verbose"},
+            {"role": "user", "content": "first question"}
+        ]);
+        assert_ne!(conversation_id(Some(&wrap(&other_system))).unwrap(), first);
+
+        // The shape is what the upstream expects.
+        assert_eq!(first.len(), 36);
+        assert_eq!(first.chars().filter(|c| *c == '-').count(), 4);
+    }
+
+    #[test]
+    fn a_conversation_id_falls_back_instead_of_failing() {
+        // A model-list probe has no body. Refusing it would break probing on a
+        // source that otherwise works, so the placeholder resolves to the all-zero
+        // id the reference implementation also uses.
+        assert_eq!(
+            conversation_id(None).unwrap(),
+            "00000000-0000-0000-0000-000000000000"
+        );
+        assert_eq!(
+            conversation_id(Some(&json!({"model": "m"}))).unwrap(),
+            "00000000-0000-0000-0000-000000000000"
+        );
+    }
+
+    #[test]
+    fn placeholders_resolve_to_their_documented_shapes() {
+        // Each placeholder has one job; mixing them up would produce a plausible
+        // but wrong header, which the upstream answers with a client-check error.
+        let body = json!([{"role": "user", "content": "hi"}]);
+        assert_eq!(
+            resolve_placeholder("${conversation_id}", None, Some(&json!({"messages": body})))
+                .unwrap()
+                .len(),
+            36
+        );
+        assert_eq!(resolve_placeholder("${random:32}", None, None).unwrap().len(), 32);
+        assert!(resolve_placeholder("${random:32}", None, None)
+            .unwrap()
+            .chars()
+            .all(|c| c.is_ascii_hexdigit()));
+        // From the credential, so it is stable and not the credential itself.
+        let hashed = resolve_placeholder("${secret_hash:16}", Some("secret"), None).unwrap();
+        assert_eq!(hashed.len(), 16);
+        assert!(!hashed.contains("secret"));
+        // A missing credential is an error, not an empty header.
+        assert!(resolve_placeholder("${secret_hash:16}", None, None).is_err());
+        // A literal passes through unchanged.
+        assert_eq!(
+            resolve_placeholder("WorkBuddy", None, None).unwrap(),
+            "WorkBuddy"
+        );
     }
 }
