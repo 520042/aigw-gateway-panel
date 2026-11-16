@@ -71,6 +71,11 @@ impl StreamAggregator {
     ///
     /// The `[DONE]` sentinel is itself a completion signal, so it is accepted
     /// here as well as a non-empty `finish_reason`.
+    /// Record the `[DONE]` sentinel, which is a terminal signal on its own.
+    pub fn mark_done(&mut self) {
+        self.saw_done = true;
+    }
+
     pub fn push(&mut self, frame: &str) -> Result<(), AggregateError> {
         if frame == "[DONE]" {
             self.saw_done = true;
@@ -78,6 +83,38 @@ impl StreamAggregator {
         }
         let value: Value = serde_json::from_str(frame).map_err(|_| INVALID_SSE)?;
         self.push_value(&value)
+    }
+
+    /// Fold one frame a platform adapter has already interpreted.
+    ///
+    /// A platform with its own protocol reports what a frame means instead of
+    /// exposing an OpenAI-shaped delta, so the frame-shape rules here do not apply
+    /// — applying them would reject every frame of a working adapter source.
+    ///
+    /// `cumulative` decides whether `text` replaces the answer so far or extends
+    /// it. Treating a snapshot as a delta duplicates text; treating a delta as a
+    /// snapshot loses it.
+    pub fn push_frame(&mut self, frame: gateway_relay::adapters::Frame) {
+        self.saw_frame = true;
+        if let Some(text) = frame.text {
+            self.charge(text.len()).ok();
+            if frame.cumulative {
+                self.text = text;
+            } else {
+                self.text.push_str(&text);
+            }
+        }
+        for call in frame.tool_calls {
+            let index = self.tool_calls.len();
+            self.tool_calls.push(call);
+            let _ = index;
+        }
+        if frame.finish_reason.is_some() {
+            self.finish_reason = frame.finish_reason;
+        }
+        if let Some(usage) = frame.usage {
+            self.usage = usage;
+        }
     }
 
     /// Fold one parsed frame. Frame-shape rules are the relay's: anything the

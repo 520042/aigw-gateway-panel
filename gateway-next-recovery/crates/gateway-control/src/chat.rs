@@ -179,6 +179,11 @@ async fn execute_attributed(
         && sources::runnable_plugin(&state, &source.plugin_id, 503)
             .map(|descriptor| descriptor.capabilities.streaming_only)
             .unwrap_or(false);
+    // The adapter that owns this platform's protocol, if any. Read once: it
+    // decides both the body shape (in the relay) and how a stream frame is read.
+    let adapter = profile
+        .adapter
+        .and_then(gateway_relay::adapters::builtin);
     let mut upstream_request = request.clone();
     if aggregate {
         upstream_request.stream = true;
@@ -346,7 +351,15 @@ async fn execute_attributed(
         return Err(ApiError::new(502, "UNEXPECTED_CONTENT_TYPE").request(&request_id));
     }
     if aggregate {
-        return aggregate_stream(state, journal, upstream, request_id).await;
+        return aggregate_stream(
+            state,
+            journal,
+            upstream,
+            request_id,
+            &request,
+            adapter,
+        )
+        .await;
     }
     if !upstream_request.stream {
         let mut stream = upstream.bytes_stream();
@@ -544,6 +557,8 @@ async fn aggregate_stream(
     mut journal: Journal,
     upstream: reqwest::Response,
     request_id: String,
+    canonical: &CanonicalRequest,
+    adapter: Option<&'static dyn gateway_relay::adapters::PlatformAdapter>,
 ) -> Result<Response, ApiError> {
     let mut stream = upstream.bytes_stream();
     let mut decoder = SseDecoder::new();
@@ -568,7 +583,7 @@ async fn aggregate_stream(
             Ok(None) => {
                 match decoder.finish() {
                     Ok(frames) => {
-                        if let Some(error) = push_frames(&mut aggregator, &frames) {
+                        if let Some(error) = push_frames(&mut aggregator, &frames, adapter, canonical) {
                             break Some(error);
                         }
                     }
@@ -583,7 +598,7 @@ async fn aggregate_stream(
                 return Err(ApiError::new(502, "UPSTREAM_READ_FAILED").request(&request_id));
             }
         };
-        if let Some(error) = push_frames(&mut aggregator, &frames) {
+        if let Some(error) = push_frames(&mut aggregator, &frames, adapter, canonical) {
             break Some(error);
         }
     };
@@ -652,11 +667,32 @@ async fn aggregate_stream(
 fn push_frames(
     aggregator: &mut StreamAggregator,
     frames: &[String],
+    adapter: Option<&'static dyn gateway_relay::adapters::PlatformAdapter>,
+    canonical: &CanonicalRequest,
 ) -> Option<AggregateError> {
     for frame in frames {
-        if let Err(error) = aggregator.push(frame) {
-            return Some(error);
+        match adapter {
+            // A platform adapter reports what a frame means; the OpenAI frame
+            // rules below would reject every frame of a working adapter source.
+            Some(adapter) => {
+                if frame == "[DONE]" {
+                    aggregator.mark_done();
+                    continue;
+                }
+                let value: Value = serde_json::from_str(frame).unwrap_or(Value::Null);
+                match adapter.read(&value) {
+                    Ok(Some(read)) => aggregator.push_frame(read),
+                    Ok(None) => continue,
+                    Err(_) => return Some(INVALID_SSE),
+                }
+            }
+            None => {
+                if let Err(error) = aggregator.push(frame) {
+                    return Some(error);
+                }
+            }
         }
+        let _ = canonical;
     }
     None
 }

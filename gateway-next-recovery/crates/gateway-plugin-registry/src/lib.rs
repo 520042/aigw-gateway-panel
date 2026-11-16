@@ -409,6 +409,8 @@ pub struct RelayProfile {
     pub api_version_header: Option<String>,
     pub api_version: Option<String>,
     pub request_fields: RelayRequestFields,
+    /// Id of the built-in adapter, when this platform needs one.
+    pub adapter: Option<&'static str>,
     /// Headers the upstream requires on every request.
     pub fixed_headers: std::collections::BTreeMap<String, String>,
     /// The signing recipe, as declared. Kept as JSON because this crate must not
@@ -458,6 +460,12 @@ impl From<&gateway_plugin_api::ProtocolProfile> for RelayProfile {
                 AuthPlacement::Basic => RelayAuth::Basic,
                 AuthPlacement::None => RelayAuth::None,
             },
+            adapter: profile.builtin_id.as_deref().map(|id| {
+                // Leak a small, fixed set of ids so the profile can carry a
+                // `&'static str` without owning a String per request. The set is
+                // bounded by the compiled adapter list.
+                Box::leak(id.to_owned().into_boxed_str()) as &'static str
+            }),
             fixed_headers: profile.fixed_headers.clone(),
             api_version_header: profile.api_version_header.clone(),
             api_version: profile.api_version.clone(),
@@ -494,6 +502,7 @@ fn plugin_summary(registration: &PluginRegistration) -> PluginSummary {
             .map(|text| text.default.clone()),
         adapter_kind: match descriptor.adapter_kind {
             gateway_plugin_api::AdapterKind::OpenAiCompatible => "openai_compatible".into(),
+            gateway_plugin_api::AdapterKind::Builtin => "builtin".into(),
             gateway_plugin_api::AdapterKind::Trusted => "trusted".into(),
             gateway_plugin_api::AdapterKind::Sidecar => "sidecar".into(),
         },

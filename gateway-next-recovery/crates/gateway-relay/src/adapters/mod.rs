@@ -1,0 +1,173 @@
+//! Built-in platform adapters.
+//!
+//! Some upstreams are not OpenAI-compatible in any useful sense: they take a
+//! different request body, return a different stream shape, or need a token
+//! exchange first. A manifest can describe *where* and *how to authenticate*, but
+//! not how to translate a protocol — expressing that declaratively would produce a
+//! configuration language as complex as the protocols it describes.
+//!
+//! So the translation lives in code, compiled into this binary, and a manifest
+//! selects it by id. The split is deliberate:
+//!
+//! * the **manifest** owns the operator-facing parts: fields, capabilities, model
+//!   list policy, and the endpoint paths;
+//! * the **adapter** owns the protocol: how to build the upstream request, how to
+//!   read one streamed frame, and how to turn the result into a chat completion.
+//!
+//! An adapter is not a scripting host. `AdapterKind::Builtin` with an id that has
+//! no implementation is reported as unavailable rather than falling back to
+//! passthrough, because a silent fallback would send OpenAI-shaped JSON to a
+//! platform expecting something else and surface as an opaque upstream error.
+//!
+//! ## The three things an adapter must answer
+//!
+//! 1. **Build** — turn a canonical request into the upstream's body.
+//! 2. **Read** — extract the assistant text (and tool calls, and a finish reason)
+//!    from one streamed frame. Many platforms send *cumulative* snapshots rather
+//!    than deltas, so "read a frame" is not the same as "parse a delta".
+//! 3. **Pack** — assemble what was read into a chat completion.
+//!
+//! Kept as one trait rather than three so an implementation cannot accidentally
+//! mix conventions between them.
+
+use gateway_domain::{CanonicalRequest, Usage};
+
+pub mod glm;
+pub mod md5;
+
+/// `count` hex characters of fresh randomness.
+///
+/// Shared by adapters that need a nonce. Not derived from the credential: a nonce
+/// that repeats is a replay signature.
+pub(crate) fn random_hex(count: usize) -> String {
+    use rand::RngCore;
+    let mut bytes = vec![0u8; count.div_ceil(2)];
+    rand::rngs::OsRng.fill_bytes(&mut bytes);
+    let mut out: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    out.truncate(count);
+    out
+}
+use serde_json::Value;
+
+/// What one streamed frame contributed.
+///
+/// Deliberately *not* an incremental delta. A platform that sends cumulative
+/// snapshots would have to be converted to deltas by the adapter, and doing that
+/// inside the trait would force every adapter to keep state for it. Instead the
+/// adapter reports the text it saw and whether that text was the whole answer so
+/// far; the caller decides how to present it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Frame {
+    /// Assistant text visible in this frame, as the platform expressed it.
+    pub text: Option<String>,
+    /// True when `text` is the full answer so far rather than the newest piece.
+    ///
+    /// The caller keeps only the latest value in that case. This is the single
+    /// most common incompatibility among the platforms this gateway covers, so it
+    /// is explicit rather than inferred.
+    pub cumulative: bool,
+    /// A tool call the platform announced, already in canonical shape.
+    pub tool_calls: Vec<Value>,
+    /// A non-empty finish reason, when this frame is terminal.
+    pub finish_reason: Option<String>,
+    /// Usage, when the platform reports it.
+    pub usage: Option<Usage>,
+}
+
+/// One built-in adapter implementation.
+pub trait PlatformAdapter: Send + Sync {
+    /// Stable id a manifest refers to.
+    fn id(&self) -> &'static str;
+
+    /// Build the upstream request body from a canonical request.
+    ///
+    /// The adapter may restructure freely — that is the point — but it must not
+    /// invent message content: only the caller decides what the user said.
+    fn build(&self, request: &CanonicalRequest) -> Result<Value, String>;
+
+    /// Read one decoded SSE data frame.
+    ///
+    /// Returning `None` means the frame carried no assistant output (a heartbeat,
+    /// a status update, an empty snapshot). An `Err` means the frame contradicts
+    /// the protocol and the stream must not be presented as complete.
+    fn read(&self, frame: &Value) -> Result<Option<Frame>, String>;
+
+    /// Headers this adapter must add to the outbound request.
+    ///
+    /// Exists because some platforms sign with a header *group* rather than a
+    /// query parameter (a signature plus its nonce and timestamp), which the
+    /// declarative signing scheme cannot express — it places one value. Returning
+    /// them here keeps the whole protocol, including how it authenticates, inside
+    /// the adapter that knows the platform.
+    ///
+    /// Values must not be the account credential: that is the profile's job, and
+    /// an adapter that read the secret directly would bypass the vault path.
+    fn headers(&self, request: &CanonicalRequest) -> Vec<(String, String)> {
+        let _ = request;
+        Vec::new()
+    }
+
+    /// Assemble the final completion content once the stream ends.
+    ///
+    /// `text` is the accumulated assistant text (already resolved from snapshots
+    /// or deltas by the caller), `tool_calls` the merged calls, and
+    /// `finish_reason` the last non-empty reason seen. Defaults to a plain text
+    /// answer, which is right for most adapters.
+    fn pack(&self, text: &str, tool_calls: Vec<Value>, finish_reason: Option<String>) -> Value {
+        let message = if tool_calls.is_empty() {
+            serde_json::json!({"role": "assistant", "content": text})
+        } else {
+            serde_json::json!({
+                "role": "assistant",
+                "content": if text.is_empty() { Value::Null } else { Value::String(text.to_owned()) },
+                "tool_calls": tool_calls,
+            })
+        };
+        serde_json::json!({
+            "message": message,
+            "finish_reason": finish_reason.unwrap_or_else(|| "stop".into()),
+        })
+    }
+}
+
+/// Built-in adapters, by id.
+///
+/// Registration is explicit rather than discovered: this binary ships exactly the
+/// adapters listed here, and a manifest naming anything else is reported as
+/// unavailable. Discovery would make the set of runnable protocols depend on
+/// build-time scanning, which is harder to reason about than a list.
+pub fn builtin(id: &str) -> Option<&'static dyn PlatformAdapter> {
+    let adapters: &[&'static dyn PlatformAdapter] = &[&crate::adapters::glm::Glm];
+    adapters
+        .iter()
+        .find(|adapter| adapter.id() == id)
+        .copied()
+}
+
+/// Ids this build implements, for diagnostics and for the console to show which
+/// values a manifest may use.
+pub fn builtin_ids() -> Vec<&'static str> {
+    vec![crate::adapters::glm::Glm.id()]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_unknown_id_is_not_resolved() {
+        // A manifest naming an adapter this build does not ship must be reported,
+        // not silently treated as passthrough: the request would otherwise go out
+        // in the wrong protocol and fail with an opaque upstream error.
+        assert!(builtin("no-such-adapter").is_none());
+        assert!(builtin("").is_none());
+    }
+
+    #[test]
+    fn the_registered_adapters_are_findable_by_their_own_ids() {
+        for id in builtin_ids() {
+            let adapter = builtin(id).unwrap_or_else(|| panic!("{id} is listed but not registered"));
+            assert_eq!(adapter.id(), id);
+        }
+    }
+}

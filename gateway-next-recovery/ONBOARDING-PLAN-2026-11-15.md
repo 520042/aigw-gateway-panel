@@ -28,10 +28,23 @@
 | 类型 | 数量 | 需要的代码量 | 说明 |
 |---|---|---|---|
 | **A · 纯路径/签名差异** | 2 | 小 | `joycode`（✅ 已接入）、`codearts`（需 adapter） |
-| **B · Cookie / 额外头** | 9 | 中 | `web-glm`、`apk-yuanbao`、`apk-metaso`、`mimo`、`apk-nano`、`apk-wps`、`sub-kiro`、`web-monkeycode`×2；`officeace`(Basic)、`loomy`(额外头)、`wb-gateway`×2 归此类 |
+| **B · 仅认证方式不同** | 3 | 小 | `officeace`(Basic，✅ 已接入)、`loomy`(固定头，✅ 已接入)、`wb-gateway`×2(客户端头族) |
+| **B2 · Cookie 但协议也私有** | 6 | 大 | `web-glm`、`apk-yuanbao`、`sub-kiro`、`web-monkeycode`×2、`apk-metaso`、`mimo` |
 | **C · 设备码/扫码登录** | 4 | 中 | `cline`(WorkOS)、`apk-doubao`(扫码)、`apk-kuku`(扫码)、`apk-raccoon`(扫码) |
 | **D · 完整私有协议** | 18 | 大 | accio×2、autoclaw×2、cloudcode×2、qoder×2、trae×2、coze、commandcode、devin、deepseek-web、chatglm、qwen-web、monkeycode×2、opencode、orcaterm |
-| **E · 上游已失效** | 1 | 不做 | `anon-zen` 实测 403 车道级封锁 |
+| **E · 上游已失效** | 3 | 不做 | `anon-zen`(403 车道级封锁)、`apk-nano`、`apk-wps`（后两者**根本没有对话接口**，主项目自己也只保留登录/验活） |
+
+> **2026-11-15 第二次更正**：此前说「4 个纯 Cookie 来源只差写 manifest」也是错的。
+> `mimo` 与 `apk-metaso` 虽然认证方式是 Cookie，但**协议本身是私有的**：
+> - `mimo`：两步调用（先 `POST /open-apis/chat/conversation/save` 建会话拿
+>   `conversationId`，再 `POST /open-apis/bot/chat`），请求体字段是
+>   `{msgId, conversationId, query, modelConfig, multiMedias}`，与 OpenAI 完全不同。
+> - `apk-metaso`：打的是搜索接口 `/api/search/chat`，消息对象有 12 个字段
+>   （`key`/`conversationId`/`engineType`/`markdownContent`…）外加 3 个随机 UUID。
+>
+> `request_fields` 只能**重命名**已有字段，不能凭空构造 `conversationId`，也不能
+> 把 `messages` 数组压成一个 `query` 字符串。**这两个必须写 adapter**（主项目分别
+> 700+ 与 1100+ 行）。
 
 > **2026-11-15 更正（重要）**：此前把 6 个来源归为「签名类」是错的。逐个核实后：
 > `officeace` 是 **Basic Auth**、`loomy` 是**额外请求头**（token 双写 + 随机 traceparent）、

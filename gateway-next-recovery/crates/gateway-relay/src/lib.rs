@@ -7,6 +7,7 @@
 //! for SSE completion. Function tools are transported, never executed; vision and
 //! Responses are unsupported.
 
+pub mod adapters;
 mod security;
 pub mod signing;
 mod sse;
@@ -62,6 +63,13 @@ pub struct TransportProfile {
     pub fixed_headers: std::collections::BTreeMap<String, String>,
     /// How the request is signed, when the upstream wants a computed signature.
     pub signing: Option<signing::SigningScheme>,
+    /// Id of the built-in adapter translating this platform's protocol.
+    ///
+    /// Stored as an id rather than a trait object so the profile stays `Debug`,
+    /// `Clone` and comparable — it is read on every request and appears in logs.
+    /// Resolution happens at the point of use, and an unresolvable id is an error
+    /// there rather than a silent passthrough.
+    pub adapter: Option<&'static str>,
 }
 
 /// Upstream names for canonical request fields, plus constant additions.
@@ -103,6 +111,7 @@ impl Default for TransportProfile {
             request_fields: RequestFieldMap::default(),
             fixed_headers: std::collections::BTreeMap::new(),
             signing: None,
+            adapter: None,
         }
     }
 }
@@ -322,13 +331,24 @@ impl OpenAiRelay {
         validate_request(request)?;
         validate_profile(profile)?;
         let url = security::endpoint_with_path(source, &profile.chat_path)?;
-        let body = request_body(request, &profile.request_fields)?;
+        // An adapter owns the body shape entirely: the platform does not accept an
+        // OpenAI request, so applying the field map first and then translating
+        // would mean translating something that was already wrong.
+        let body = match profile.adapter {
+            Some(id) => adapters::builtin(id)
+                .ok_or_else(|| RelayError::new("PLUGIN_RUNTIME_UNSUPPORTED", 503, false))?
+                .build(request)
+                .map_err(|_| RelayError::new("upstream_protocol_unsupported", 400, false))?,
+            None => request_body(request, &profile.request_fields)?,
+        };
         // `request_body` always builds an object; anything else is a bug in the
         // mapper rather than a caller error.
         let mut object = match body {
             serde_json::Value::Object(object) => object,
             _ => return Err(RelayError::invalid_response()),
         };
+        // Per-source adjustments still apply: they exist to remove a field a
+        // platform rejects, which is orthogonal to the protocol translation.
         adjust(&mut object);
         let body = serde_json::Value::Object(object);
         let (url, signed) = self.sign_url(source, profile, url, "POST", body.to_string(), secret)?;
@@ -338,6 +358,27 @@ impl OpenAiRelay {
             secret,
             profile,
         )?;
+        // Adapter-declared headers (a signature group, for instance) go after the
+        // credential so they cannot displace it, and before the manifest's fixed
+        // headers so an operator can still override a value.
+        let outbound = match profile.adapter {
+            Some(id) => match adapters::builtin(id) {
+                Some(adapter) => {
+                    let mut with_headers = outbound;
+                    for (name, value) in adapter.headers(request) {
+                        let header_name = header::HeaderName::from_bytes(name.as_bytes())
+                            .map_err(|_| RelayError::new("invalid_plugin_profile", 500, false))?;
+                        let mut header_value = header::HeaderValue::from_str(&value)
+                            .map_err(|_| RelayError::new("invalid_plugin_profile", 500, false))?;
+                        header_value.set_sensitive(true);
+                        with_headers = with_headers.header(header_name, header_value);
+                    }
+                    with_headers
+                }
+                None => return Err(RelayError::new("PLUGIN_RUNTIME_UNSUPPORTED", 503, false)),
+            },
+            None => outbound,
+        };
         let outbound = apply_fixed_headers(outbound, profile, secret, Some(&body))?
             .header(
                 header::ACCEPT,

@@ -513,6 +513,7 @@ pub fn transport_profile(
             gateway_plugin_registry::RelayAuth::Basic => gateway_relay::AuthPlacement::Basic,
             gateway_plugin_registry::RelayAuth::None => gateway_relay::AuthPlacement::None,
         },
+        adapter: profile.adapter,
         fixed_headers: profile.fixed_headers,
         api_version_header: profile.api_version_header,
         api_version: profile.api_version,

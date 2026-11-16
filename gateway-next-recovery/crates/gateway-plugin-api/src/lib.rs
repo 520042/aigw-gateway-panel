@@ -174,6 +174,16 @@ pub enum AdapterKind {
     /// manifest should type the name it actually says out loud.
     #[serde(rename = "openai_compatible")]
     OpenAiCompatible,
+    /// A platform whose protocol is not OpenAI-compatible, handled by an adapter
+    /// compiled into this binary.
+    ///
+    /// The manifest still declares the fields, capabilities and model policy; the
+    /// adapter id selects which built-in implementation does the translation. An
+    /// id with no implementation is reported as unavailable rather than silently
+    /// falling back to passthrough — a source that quietly sent OpenAI-shaped JSON
+    /// to a platform expecting something else would fail with an unhelpful error
+    /// from the upstream.
+    Builtin,
     Trusted,
     /// Reserved for a future out-of-process adapter.
     Sidecar,
@@ -352,6 +362,11 @@ pub struct ProtocolProfile {
     /// framing headers the gateway owns.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub fixed_headers: std::collections::BTreeMap<String, String>,
+    /// Which built-in adapter implements this platform's protocol, when
+    /// `adapter_kind = "builtin"`. The manifest still declares the paths, auth and
+    /// capabilities; the adapter owns the request body and the stream shape.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub builtin_id: Option<String>,
     /// How the request is signed, for upstreams that want a computed signature
     /// instead of (or in addition to) a bearer token.
     ///
@@ -402,6 +417,7 @@ impl Default for ProtocolProfile {
             api_version: None,
             request_fields: RequestFieldMap::default(),
             fixed_headers: std::collections::BTreeMap::new(),
+            builtin_id: None,
             signing: None,
         }
     }
@@ -691,7 +707,25 @@ impl PluginDescriptor {
     /// Stable reason this host cannot execute a valid descriptor. Discovery and
     /// transport support are separate: metadata alone must not enable execution.
     pub fn unavailable_reason(&self) -> Option<&'static str> {
-        if self.adapter_kind != AdapterKind::OpenAiCompatible || !self.capabilities.chat {
+        // A builtin adapter selects an implementation compiled into this binary.
+        // Whether that id actually exists is the registry's judgement (it owns the
+        // compiled list); here only the declaration is checked, so a manifest that
+        // forgot its id is rejected rather than silently becoming passthrough.
+        if self.adapter_kind == AdapterKind::Builtin {
+            if !self.capabilities.chat {
+                return Some("PLUGIN_RUNTIME_UNSUPPORTED");
+            }
+            if self
+                .protocol_profile
+                .builtin_id
+                .as_deref()
+                .is_none_or(|id| id.trim().is_empty())
+            {
+                return Some("PLUGIN_ADAPTER_UNKNOWN");
+            }
+        } else if self.adapter_kind != AdapterKind::OpenAiCompatible {
+            return Some("PLUGIN_RUNTIME_UNSUPPORTED");
+        } else if !self.capabilities.chat {
             return Some("PLUGIN_RUNTIME_UNSUPPORTED");
         }
         let (auth, source) = self.effective_schemas();
