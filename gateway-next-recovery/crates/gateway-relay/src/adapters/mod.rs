@@ -37,6 +37,7 @@ pub mod qwen;
 pub mod mimo;
 pub mod orcaterm;
 pub mod coze;
+pub mod trae;
 pub mod glm;
 pub mod md5;
 
@@ -214,6 +215,7 @@ pub fn builtin(id: &str) -> Option<&'static dyn PlatformAdapter> {
         &crate::adapters::qwen::Qwen,
         &crate::adapters::orcaterm::Orcaterm,
         &crate::adapters::glm::Glm,
+        &crate::adapters::trae::Trae,
     ];
     adapters
         .iter()
@@ -231,6 +233,7 @@ pub fn builtin_ids() -> Vec<&'static str> {
         crate::adapters::qwen::Qwen.id(),
         crate::adapters::orcaterm::Orcaterm.id(),
         crate::adapters::glm::Glm.id(),
+        crate::adapters::trae::Trae.id(),
     ]
 }
 
