@@ -884,7 +884,21 @@ async fn run_prepare(
     secret: Option<&str>,
     prepare: &adapters::PrepareRequest,
 ) -> Result<Value, RelayError> {
-    let url = security::endpoint_with_path(source, &prepare.path)?;
+    let mut url = security::endpoint_with_path(source, &prepare.path)?;
+    // A fixed query is accepted only from the adapter declaration. Every pair is
+    // appended through `Url`, so a value containing `&` or `#` cannot introduce
+    // extra parameters or a fragment.
+    if let Some(query) = &prepare.query {
+        let pairs: Vec<(String, String)> = query
+            .split('&')
+            .filter(|pair| !pair.is_empty())
+            .map(|pair| {
+                let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+                (key.to_owned(), value.to_owned())
+            })
+            .collect();
+        url.query_pairs_mut().extend_pairs(pairs);
+    }
     let request = authenticate_with(client.post(url), source.auth_kind, secret, &TransportProfile::default())?
         .header(header::ACCEPT, "application/json")
         .header(header::CONTENT_TYPE, "application/json")

@@ -33,6 +33,7 @@
 use gateway_domain::{CanonicalRequest, Usage};
 
 pub mod accio;
+pub mod orcaterm;
 pub mod coze;
 pub mod glm;
 pub mod md5;
@@ -88,6 +89,10 @@ pub struct Frame {
 pub struct PrepareRequest {
     /// Path appended to the source's base URL.
     pub path: String,
+    /// Fixed query string, without the leading `?`. Only used when the platform
+    /// requires literal protocol parameters; values are declared by the adapter,
+    /// never taken from a request, so this cannot redirect a credential.
+    pub query: Option<String>,
     /// Request body. Fixed values come from the manifest; no message content.
     pub body: Value,
     /// Header name carrying the newly created id in the *next* request.
@@ -179,6 +184,7 @@ pub fn builtin(id: &str) -> Option<&'static dyn PlatformAdapter> {
     let adapters: &[&'static dyn PlatformAdapter] = &[
         &crate::adapters::accio::Accio,
         &crate::adapters::coze::Coze,
+        &crate::adapters::orcaterm::Orcaterm,
         &crate::adapters::glm::Glm,
     ];
     adapters
@@ -193,6 +199,7 @@ pub fn builtin_ids() -> Vec<&'static str> {
     vec![
         crate::adapters::accio::Accio.id(),
         crate::adapters::coze::Coze.id(),
+        crate::adapters::orcaterm::Orcaterm.id(),
         crate::adapters::glm::Glm.id(),
     ]
 }

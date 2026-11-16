@@ -1,0 +1,66 @@
+# OrcaTerm（腾讯云遨驰）—— 两步建会话 + SSE
+#
+# 来源：主项目 `aigw2/providers/apk-orcaterm.toml` + `crates/aigw-relay/src/orcaterm.rs`。
+#
+# 上游没有一步到位的对话接口：必须先建会话拿 `conversationId`，再发消息。
+# `PrepareRequest` 由 adapter 声明，宿主执行（同样的网络策略/凭据/长度限制），
+# 然后把 id 交给 adapter 构造真正的请求体。
+#
+# 两个帧陷阱（由 adapter 处理）：
+#   - `[ERROR]: ...` 是纯文本，不是 JSON；按 JSON 解析会把失败变成空回答；
+#   - `reasoningContent` 是思考，不进客户端可见正文。
+#
+# 凭据：平台签发的 accessToken，标准 Bearer。
+id = "orcaterm"
+version = "1.0.0"
+api_version = 1
+adapter_kind = "builtin"
+
+name = { default = "OrcaTerm (Tencent)", translations = { "zh-CN" = "OrcaTerm（腾讯遨驰）" } }
+description = { default = "Two-step agent protocol: create a conversation, then stream the answer.", translations = { "zh-CN" = "两步 agent 协议：先建会话，再流式取回答。" } }
+
+log_fields = ["request_id", "model", "status_code", "duration_ms"]
+
+[capabilities]
+chat = true
+streaming = true
+# The platform answers an SSE stream; non-streaming callers get an aggregate.
+streaming_only = true
+tool_calling = false
+embeddings = false
+vision = false
+reranking = false
+logs_sensitive_data = false
+
+[[auth_schema.fields]]
+id = "api_key"
+label = { default = "Access token", translations = { "zh-CN" = "访问令牌" } }
+kind = "secret"
+required = true
+sensitive = true
+description = { default = "The OrcaTerm account access token.", translations = { "zh-CN" = "OrcaTerm 账号的访问令牌。" } }
+
+[[source_schema.fields]]
+id = "base_url"
+label = { default = "OrcaTerm API origin", translations = { "zh-CN" = "OrcaTerm API 根地址" } }
+kind = "url"
+required = true
+sensitive = false
+description = { default = "https://lightai.cloud.tencent.com; the assistant paths are appended.", translations = { "zh-CN" = "https://lightai.cloud.tencent.com；助手路径会拼接在其后。" } }
+
+[[source_schema.fields]]
+id = "allow_private"
+label = { default = "Allow private network", translations = { "zh-CN" = "允许内网地址" } }
+kind = "boolean"
+required = false
+sensitive = false
+
+[model_policy]
+allow_custom = true
+models = []
+
+[protocol_profile]
+builtin_id = "orcaterm"
+chat_path = "assistant/chat"
+models_path = "assistant/chat"
+auth_placement = "bearer"
