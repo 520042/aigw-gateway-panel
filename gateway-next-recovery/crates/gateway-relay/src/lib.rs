@@ -8,6 +8,7 @@
 //! Responses are unsupported.
 
 mod security;
+pub mod signing;
 mod sse;
 
 pub use sse::{SseDecoder, MAX_SSE_FRAME_BYTES};

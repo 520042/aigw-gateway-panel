@@ -23,6 +23,7 @@ url = "2"
 rusqlite = { version = "0.32", features = ["bundled"] }
 rand = "0.8"
 sha2 = "0.10"
+hmac = "0.12"
 base64 = "0.22"
 aes-gcm = "0.10"
 zeroize = "1"
