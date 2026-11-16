@@ -13,6 +13,11 @@ pub struct SseDecoder {
     line: Vec<u8>,
     data: String,
     has_data: bool,
+    /// The last `event:` name seen in this frame. Some platforms (Coze) put the
+    /// frame's entire meaning there instead of in the JSON payload. Exposed only
+    /// through a separate accessor so existing callers, which expect data-only
+    /// strings, see no change.
+    event: Option<String>,
     frame_bytes: usize,
     skip_lf: bool,
     first_line: bool,
@@ -32,6 +37,7 @@ impl SseDecoder {
             line: Vec::new(),
             data: String::new(),
             has_data: false,
+            event: None,
             frame_bytes: 0,
             skip_lf: false,
             first_line: true,
@@ -41,17 +47,29 @@ impl SseDecoder {
     }
 
     pub fn push(&mut self, chunk: &[u8]) -> Result<Vec<String>, RelayError> {
+        Ok(self
+            .push_with_event(chunk)?
+            .into_iter()
+            .map(|(data, _)| data)
+            .collect())
+    }
+
+    /// Like `push`, but keeps the event name alongside each payload.
+    ///
+    /// Most upstreams put meaning in the JSON; some (Coze) put it in the event
+    /// name instead. Existing callers use `push` and see unchanged payloads.
+    pub fn push_with_event(&mut self, chunk: &[u8]) -> Result<Vec<(String, Option<String>)>, RelayError> {
         if self.failed || self.finished {
             return Err(RelayError::new("upstream_sse_decoder_closed", 502, false));
         }
-        let result = self.push_inner(chunk);
+        let result = self.push_inner_with_event(chunk);
         if result.is_err() {
             self.poison();
         }
         result
     }
 
-    fn push_inner(&mut self, chunk: &[u8]) -> Result<Vec<String>, RelayError> {
+    fn push_inner_with_event(&mut self, chunk: &[u8]) -> Result<Vec<(String, Option<String>)>, RelayError> {
         let mut events = Vec::new();
         for &byte in chunk {
             if self.skip_lf {
@@ -76,7 +94,7 @@ impl SseDecoder {
         Ok(events)
     }
 
-    fn end_line(&mut self, events: &mut Vec<String>) -> Result<(), RelayError> {
+    fn end_line(&mut self, events: &mut Vec<(String, Option<String>)>) -> Result<(), RelayError> {
         let bytes = std::mem::take(&mut self.line);
         let mut line = std::str::from_utf8(&bytes)
             .map_err(|_| RelayError::new("upstream_sse_invalid_utf8", 502, false))?;
@@ -87,9 +105,10 @@ impl SseDecoder {
         if line.is_empty() {
             if self.has_data {
                 self.data.pop(); // SSE removes exactly the last appended newline.
-                events.push(std::mem::take(&mut self.data));
+                events.push((std::mem::take(&mut self.data), self.event.take()));
             }
             self.has_data = false;
+            self.event = None;
             self.frame_bytes = 0;
         } else if !line.starts_with(':') {
             let (field, value) = line.split_once(':').unwrap_or((line, ""));
@@ -98,8 +117,13 @@ impl SseDecoder {
                 self.has_data = true;
                 self.data.push_str(value);
                 self.data.push('\n');
+            } else if field == "event" {
+                // Kept separately, never folded into `data`: existing callers
+                // parse the payload as-is, and changing it would break them.
+                // Some platforms (Coze) carry the frame's entire meaning here.
+                self.event = Some(value.to_owned());
             }
-            // event/id/retry and unrecognized fields are SSE metadata, not data.
+            // id/retry and unrecognized fields are SSE metadata, not data.
         }
         // Reuse the line allocation without retaining an upstream frame forever.
         self.line = bytes;
@@ -134,6 +158,7 @@ impl SseDecoder {
         self.line.clear();
         self.data.clear();
         self.has_data = false;
+        self.event = None;
     }
 }
 

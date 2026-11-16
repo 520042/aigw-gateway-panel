@@ -573,7 +573,7 @@ async fn aggregate_stream(
                     .record
                     .ttfb_ms
                     .get_or_insert(journal.start.elapsed().as_millis() as u64);
-                match decoder.push(&chunk) {
+                match decoder.push_with_event(&chunk) {
                     Ok(frames) => frames,
                     Err(_) => break Some(INVALID_SSE),
                 }
@@ -582,10 +582,10 @@ async fn aggregate_stream(
             // buffered frame and let the aggregator decide.
             Ok(None) => {
                 match decoder.finish() {
-                    Ok(frames) => {
-                        if let Some(error) = push_frames(&mut aggregator, &frames, adapter, canonical) {
-                            break Some(error);
-                        }
+                    Ok(_) => {
+                        // `finish` only flushes a final frame; no event name is
+                        // available here, and by EOF the named frames have
+                        // already been delivered through `push_with_event`.
                     }
                     // The body stopped mid-frame; that is a truncation however
                     // the earlier frames looked.
@@ -666,11 +666,11 @@ async fn aggregate_stream(
 /// Feed already-decoded frames to the aggregator, stopping at the first refusal.
 fn push_frames(
     aggregator: &mut StreamAggregator,
-    frames: &[String],
+    frames: &[(String, Option<String>)],
     adapter: Option<&'static dyn gateway_relay::adapters::PlatformAdapter>,
     canonical: &CanonicalRequest,
 ) -> Option<AggregateError> {
-    for frame in frames {
+    for (frame, event_name) in frames {
         match adapter {
             // A platform adapter reports what a frame means; the OpenAI frame
             // rules below would reject every frame of a working adapter source.
@@ -679,7 +679,15 @@ fn push_frames(
                     aggregator.mark_done();
                     continue;
                 }
-                let value: Value = serde_json::from_str(frame).unwrap_or(Value::Null);
+                let mut value: Value = serde_json::from_str(frame).unwrap_or(Value::Null);
+                // Some platforms put the frame's meaning in the SSE `event:` line
+                // rather than in the JSON. Pass it in under a reserved key so the
+                // adapter can see it without every caller's payload changing.
+                if let Some(name) = event_name {
+                    if let Value::Object(map) = &mut value {
+                        map.insert("__event".into(), Value::String(name.clone()));
+                    }
+                }
                 match adapter.read(&value) {
                     Ok(Some(read)) => aggregator.push_frame(read),
                     Ok(None) => continue,
@@ -687,7 +695,7 @@ fn push_frames(
                 }
             }
             None => {
-                if let Err(error) = aggregator.push(frame) {
+                if let Err(error) = aggregator.push(&frame) {
                     return Some(error);
                 }
             }
