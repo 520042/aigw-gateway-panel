@@ -6,6 +6,7 @@ mod auth;
 mod chat;
 pub mod error;
 mod keys;
+mod login;
 pub mod metrics;
 mod oauth;
 mod pool;
@@ -46,6 +47,8 @@ pub struct GatewayContext {
     pub subscription_refresh: Arc<subscriptions::RefreshSingleFlight>,
     /// In-memory pending OAuth authorizations (single-use, expiring).
     pub auth_flows: Arc<oauth::AuthFlows>,
+    /// In-memory pending device-login flows for client-only upstreams.
+    pub login_flows: Arc<login::LoginFlows>,
 }
 
 pub fn router(state: GatewayContext) -> Router {
@@ -77,6 +80,9 @@ pub fn router(state: GatewayContext) -> Router {
             post(subscriptions::refresh),
         )
         // Standard authorization flows against endpoints the operator names.
+        // Device authorization for upstreams that only serve their own client.
+        .route("/api/v1/subscriptions/login", post(login::start))
+        .route("/api/v1/subscriptions/login/:id", get(login::poll).delete(login::cancel))
         .route("/api/v1/subscriptions/oauth/pkce", post(oauth::pkce_start))
         .route(
             "/api/v1/subscriptions/oauth/callback",

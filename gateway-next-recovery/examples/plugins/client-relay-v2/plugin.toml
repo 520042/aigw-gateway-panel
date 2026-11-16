@@ -1,8 +1,14 @@
-# 客户端反代（Agent 客户端中继）——WorkBuddy / CodeBuddy 设备授权上游
+# 客户端反代 —— WorkBuddy / CodeBuddy（上游只服务自家客户端，无公开 API）
 #
-# 分类说明（重要）：这类是**客户端反代**，和"agent 客户端"是同一类东西——
-# 都是某个 agent 客户端/CLI 背后那条已被授权的同名中继接口。它不是订阅来源
-# （订阅来源指按账号订阅计费、需要 OAuth 续期的官方 API）。
+# 定义（2026-11-15 定稿，见 REQUIREMENTS.md §1.1）：
+#   **客户端反代 = 代理"只能登录官方客户端才能用的账户"，不是"代理某个客户端软件"。**
+#   这类平台不对第三方开放 API，协议只给自家客户端用。网关把该客户端协议
+#   翻译成标准 OpenAI 接口，让本地 agent / IDE / 脚本共用同一份账号额度。
+#
+# 关键点：**网关是服务端程序，不需要本机运行那个官方客户端**。它自己向
+#   copilot.tencent.com 发 HTTPS、自己保存登录态，因此可以直接部署到服务器。
+#   （主项目 aigw2/providers/wb-gateway.toml 亦记载："全过程在服务端发起普通
+#   HTTPS 请求，没有任何本地进程 / 本地端口依赖"。）
 #
 # 实测契约（2026-11-15，主项目 aigw2/providers/wb-gateway.toml + 直接探测）：
 #   POST https://copilot.tencent.com/v2/chat/completions
@@ -17,8 +23,8 @@ version = "1.0.0"
 api_version = 1
 adapter_kind = "openai_compatible"
 
-name = { default = "Client relay (agent-client upstream)", translations = { "zh-CN" = "客户端反代（Agent 客户端中继）" } }
-description = { default = "Existing agent-client relay exposed at /v2 with a bearer token. Streaming only.", translations = { "zh-CN" = "已有 agent 客户端反代：/v2 路径 + Bearer 凭据，仅支持流式。" } }
+name = { default = "Client-only upstream (WorkBuddy relay)", translations = { "zh-CN" = "客户端反代（WorkBuddy 中继）" } }
+description = { default = "An upstream that only serves its own client, proxied at /v2 with a login token. Streaming only; the gateway does not need that client installed.", translations = { "zh-CN" = "上游只服务自家客户端：/v2 路径 + 登录态令牌，仅支持流式。网关不需要安装那个客户端。" } }
 
 log_fields = ["request_id", "model", "status_code", "duration_ms"]
 

@@ -76,6 +76,8 @@ impl Harness {
             metrics: Arc::new(gateway_control::metrics::Metrics::new()),
             subscription_refresh: Arc::default(),
             auth_flows: Arc::default(),
+            login_flows: Arc::default(),
+        login_flows: Arc::default(),
         };
         state
             .store

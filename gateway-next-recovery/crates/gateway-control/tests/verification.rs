@@ -113,6 +113,7 @@ fn context(dir: &std::path::Path) -> GatewayContext {
         metrics: Arc::new(gateway_control::metrics::Metrics::new()),
         subscription_refresh: Arc::default(),
         auth_flows: Arc::default(),
+        login_flows: Arc::default(),
     }
 }
 fn source(ctx: &GatewayContext, server: &Mock, id: &str, models: &[&str]) {

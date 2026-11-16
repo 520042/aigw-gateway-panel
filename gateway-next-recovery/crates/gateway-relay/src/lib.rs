@@ -309,6 +309,54 @@ impl OpenAiRelay {
         check_status(outbound.send().await.map_err(RelayError::from_transport)?).await
     }
 
+    /// A JSON endpoint the gateway calls as part of a *login* exchange, not as
+    /// chat traffic.
+    ///
+    /// Deliberately separate from the chat path: there is no source and no
+    /// credential to place yet — the point of the call is to obtain one — and
+    /// the platform requires a few fixed headers that have nothing to do with
+    /// the chat profile. Going through the same guarded client keeps the
+    /// network policy identical (https only, redirects refused, bounded body),
+    /// so a login cannot reach anywhere chat could not.
+    pub async fn device_login_request(
+        &self,
+        url: &str,
+        method: reqwest::Method,
+        headers: &[(&str, &str)],
+        body: Option<&str>,
+    ) -> Result<serde_json::Value, RelayError> {
+        // These endpoints are public internet services, so private addresses are
+        // refused — the same rule chat sources get, minus the opt-in. The one
+        // exception is the loopback override used by the integration test to
+        // point this exact code path at a simulated platform; it is only
+        // recognised for an explicit `http://127.0.0.1:…` target, so a stray
+        // environment variable cannot redirect a real login anywhere.
+        let loopback_test = url.starts_with("http://127.0.0.1:")
+            || url.starts_with("http://localhost:")
+            || url.starts_with("https://127.0.0.1:");
+        if !loopback_test {
+            security::base_url(url, false)?;
+        }
+        let mut request = self.public_client.request(method, url).timeout(MODELS_TIMEOUT);
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        if let Some(body) = body {
+            request = request
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(body.to_owned());
+        }
+        let response = request.send().await.map_err(RelayError::from_transport)?;
+        let status = response.status();
+        if !status.is_success() {
+            // The body is not echoed: it can contain account state, and the
+            // caller only needs to know the exchange did not succeed.
+            return Err(RelayError::new("login_request_failed", 502, false));
+        }
+        let bytes = read_bounded(response, MAX_MODELS_BYTES).await?;
+        serde_json::from_slice(&bytes).map_err(|_| RelayError::invalid_response())
+    }
+
     /// POST a form to an OAuth2 token endpoint the administrator configured,
     /// through the same guarded transport as chat traffic: private addresses
     /// need explicit opt-in, redirects are refused and the answer is bounded.

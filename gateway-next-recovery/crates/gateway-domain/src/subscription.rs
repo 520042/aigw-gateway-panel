@@ -21,6 +21,39 @@ pub const PLATFORM_OAUTH2: &str = "oauth2";
 pub const PLATFORM_STATIC: &str = "static_token";
 pub const PLATFORM_CLAUDE_CODE: &str = "claude_code";
 
+/// WorkBuddy / CodeBuddy: an upstream that only serves its own client.
+///
+/// This is the client-only-upstream shape (see `REQUIREMENTS.md` §1.1): the
+/// platform issues a login token through *its own* device-authorization
+/// endpoints, which the gateway calls directly over HTTPS. **No client program
+/// is involved** — that is exactly why this can run on a server.
+pub const PLATFORM_WORKBUDDY: &str = "workbuddy";
+
+/// Fixed parameters of the WorkBuddy device-authorization connector.
+///
+/// Source of truth: the main project's `aigw2/providers/wb-gateway.toml` and
+/// `crates/aigw-relay/src/auth_login.rs`, which perform this flow against the
+/// real service. The three headers are not optional: the platform's gateway
+/// (APISIX) rejects a request that does not look like its own CLI.
+pub struct WorkBuddyConnector;
+
+impl WorkBuddyConnector {
+    /// Origin the login UI and the token endpoints live on.
+    pub const ORIGIN: &'static str = "https://www.workbuddy.cn";
+    /// API host for both the login exchange and chat traffic.
+    pub const API_BASE: &'static str = "https://copilot.tencent.com";
+    /// Begins an authorization: returns `state` and a URL the user opens.
+    pub const AUTH_STATE_PATH: &'static str = "/v2/plugin/auth/state";
+    /// Polled until the user finishes; returns the access token and its domain.
+    pub const AUTH_TOKEN_PATH: &'static str = "/v2/plugin/auth/token";
+    /// What the platform expects a CLI to identify itself as.
+    pub const CLI_UA: &'static str = "CLI/2.63.2 CodeBuddy/2.63.2";
+    /// The `platform` query parameter selecting the WorkBuddy product line.
+    pub const PLATFORM_PARAM: &'static str = "workbuddy";
+    /// Chat path on the API host. Streaming only.
+    pub const CHAT_PATH: &'static str = "v2/chat/completions";
+}
+
 /// Fixed parameters of the Claude Code subscription connector.
 ///
 /// Source of truth: `_refs/Wei-Shaw-sub2api` (`backend/internal/pkg/oauth`,

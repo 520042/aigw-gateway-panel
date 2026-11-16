@@ -103,8 +103,9 @@ slow_down / access_denied / expired_token），不把提供方文本回传。
   （`Get-WindowsOptionalFeature` 返回 `Disabled`）。因此 Linux/systemd 与容器
   路径无法在本机实机验证——不是没做，而是当前环境不具备执行条件。
   部署文件已按复核意见修正，上云时须按 deploy/DEPLOY.md 逐步验证。
-- 真实平台授权、真实 API Key 上游、真实客户端反代、真实 agent 客户端：
-  缺少用户提供的凭据与服务信息。
+- 真实平台授权、真实 API Key 上游、真实客户端反代：缺少用户提供的凭据与服务信息。
+  （"真实 agent 客户端"已于 2026-11-15 撤销：那是调用方，不是网关的缺口，
+  见 `REQUIREMENTS.md` §1.1。）
 
 ## 三条主链路证据
 
@@ -193,8 +194,9 @@ Windows 目标，Linux 目标需在 Linux 主机上执行同一 `cargo build --r
    复核意见修正，但本机**未安装 Docker、WSL 子系统为 Disabled**，无法实机
    验证——这不是遗漏而是环境限制。上云时按 deploy/DEPLOY.md 逐步验证并记录
    偏差。CI 仍构建 aigw2，不含本项目。
-4. **真实 agent 客户端**：调用证据来自 curl（OpenAI 与 Anthropic 两种协议形状），
-   未接用户实际使用的 agent 软件。
+4. ~~**真实 agent 客户端**~~：**此条撤销**（2026-11-15）。调用证据来自 curl 的
+   OpenAI 与 Anthropic 两种协议形状，这已完整覆盖网关对其下游的契约；未接某个
+   特定 agent 软件不构成缺口。先前把它列为未完成项是概念混淆。
 5. **通用响应侧字段映射（原 M3）仍未实现**：Anthropic 是独立的一对协议转换，
    不等于"任意上游响应形状都能映射"。
 6. **Sidecar 插件宿主（原 M4）不做**。结构化请求日志已实现（13 字段白名单），

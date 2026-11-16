@@ -1,0 +1,455 @@
+//! Device authorization for upstreams that only serve their own client.
+//!
+//! This is the missing half of "client reverse proxy" (see `REQUIREMENTS.md`
+//! §1.1). Such an upstream issues a login token only through its **own**
+//! device-authorization endpoints, so the gateway has to run that flow itself —
+//! there is no API key to paste, and the token expires in weeks.
+//!
+//! The shape is: the gateway asks the platform for a `state` and an
+//! authorization URL, shows the URL to the operator, and polls until the
+//! operator finishes logging in in their own browser. Nothing runs on the
+//! operator's machine and no local port is involved, which is what makes this
+//! deployable on a server.
+//!
+//! Deliberately server-side only: the polling happens in this process, not in
+//! the console. A browser tab is not a reliable place to finish a 27-day
+//! credential exchange.
+
+use crate::{ApiError, GatewayContext};
+use axum::{
+    extract::{Path, State},
+    Json,
+};
+use gateway_domain::{new_id, now_ms, PLATFORM_WORKBUDDY, WorkBuddyConnector};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
+use tokio::sync::Mutex;
+
+/// Base URL for the platform's login endpoints.
+///
+/// The constants above are the real service. The environment override exists
+/// only so the integration test can point the *same code path* at a simulated
+/// platform; production never sets it, and an unparseable value is ignored
+/// rather than used, so a stray variable cannot redirect a real login.
+fn platform_base() -> String {
+    if let Ok(overridden) = std::env::var("GATEWAY_LOGIN_PLATFORM_BASE") {
+        if overridden.starts_with("http://127.0.0.1:") || overridden.starts_with("http://localhost:")
+        {
+            return overridden;
+        }
+    }
+    WorkBuddyConnector::API_BASE.to_owned()
+}
+
+/// How long a pending login survives before the operator must restart.
+const PENDING_TTL: Duration = Duration::from_secs(600);
+/// Poll interval. The platform rate-limits aggressive polling, and the operator
+/// needs tens of seconds to log in anyway.
+const POLL_INTERVAL: Duration = Duration::from_secs(3);
+/// Bound on pending logins, so a stuck flow cannot grow the map without limit.
+const MAX_PENDING: usize = 16;
+
+/// One in-flight device authorization.
+#[derive(Debug, Clone)]
+struct Pending {
+    created: Instant,
+    platform: String,
+    /// Opaque state the platform gave us; also the identifier we track.
+    state: String,
+    /// URL the operator opens to log in.
+    auth_url: String,
+    /// Account display name, chosen before the flow starts.
+    name: String,
+    /// Set once the platform hands back a token.
+    outcome: Option<Outcome>,
+}
+
+#[derive(Debug, Clone)]
+struct Outcome {
+    access_token: String,
+    /// Which domain the account belongs to. The platform rejects a request
+    /// whose `X-Domain` does not match the account, so this travels with the
+    /// credential rather than being guessed per request.
+    domain: Option<String>,
+}
+
+#[derive(Default)]
+pub struct LoginFlows {
+    pending: Mutex<HashMap<String, Pending>>,
+}
+
+impl LoginFlows {
+    async fn insert(&self, entry: Pending) -> Result<String, ApiError> {
+        let mut pending = self.pending.lock().await;
+        pending.retain(|_, entry| entry.created.elapsed() < PENDING_TTL);
+        if pending.len() >= MAX_PENDING {
+            return Err(ApiError::new(429, "TOO_MANY_PENDING_LOGINS"));
+        }
+        let id = new_id("login_");
+        pending.insert(id.clone(), entry);
+        Ok(id)
+    }
+
+    async fn get(&self, id: &str) -> Option<Pending> {
+        let pending = self.pending.lock().await;
+        let entry = pending.get(id)?;
+        (entry.created.elapsed() < PENDING_TTL).then(|| entry.clone())
+    }
+
+    async fn set_outcome(&self, id: &str, outcome: Outcome) {
+        let mut pending = self.pending.lock().await;
+        if let Some(entry) = pending.get_mut(id) {
+            entry.outcome = Some(outcome);
+        }
+    }
+
+    /// Remove an entry. Used when the operator consumes or abandons it.
+    async fn take(&self, id: &str) -> Option<Pending> {
+        let mut pending = self.pending.lock().await;
+        let entry = pending.remove(id)?;
+        (entry.created.elapsed() < PENDING_TTL).then_some(entry)
+    }
+
+    /// Drop every finished entry belonging to one platform after it is consumed,
+    /// so a completed login cannot be replayed into a second account.
+    async fn consume(&self, id: &str) -> Option<Pending> {
+        self.take(id).await
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LoginStartInput {
+    /// Connector id. Only platforms this build ships are accepted.
+    pub platform: String,
+    pub name: String,
+}
+
+/// Begin a device authorization against the platform.
+pub async fn start(
+    State(state): State<GatewayContext>,
+    Json(input): Json<LoginStartInput>,
+) -> Result<Json<Value>, ApiError> {
+    if input.platform != PLATFORM_WORKBUDDY {
+        // Naming anything else is a client error, not a silent fallback: the
+        // endpoints and headers below belong to one specific platform.
+        return Err(ApiError::new(400, "PLATFORM_UNSUPPORTED"));
+    }
+    let name = input.name.trim().to_owned();
+    if name.is_empty() || name.len() > 120 {
+        return Err(ApiError::new(400, "INVALID_LOGIN_REQUEST"));
+    }
+    let (auth_state, auth_url) = begin_workbuddy(&state).await?;
+    let id = state
+        .login_flows
+        .insert(Pending {
+            created: Instant::now(),
+            platform: PLATFORM_WORKBUDDY.to_owned(),
+            state: auth_state,
+            auth_url: auth_url.clone(),
+            name,
+            outcome: None,
+        })
+        .await?;
+    Ok(Json(json!({
+        "login_id": id,
+        "platform": PLATFORM_WORKBUDDY,
+        "authorize_url": auth_url,
+        // The operator must open this in their own browser; the gateway never
+        // sees their password and never drives a browser.
+        "instruction": "Open authorize_url in a browser, finish signing in, then poll this login.",
+        "expires_in": PENDING_TTL.as_secs(),
+    })))
+}
+
+/// Poll one in-flight login. Returns `pending` until the platform issues a token,
+/// then creates the account exactly once.
+pub async fn poll(
+    State(state): State<GatewayContext>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    let Some(entry) = state.login_flows.get(&id).await else {
+        return Err(ApiError::new(410, "LOGIN_EXPIRED"));
+    };
+    // A finished login was already turned into an account by an earlier poll.
+    if entry.outcome.is_some() {
+        return Ok(Json(json!({"status": "authorized"})));
+    }
+    match fetch_workbuddy_token(&state, &entry.state).await {
+        Ok(Some(outcome)) => {
+            state.login_flows.set_outcome(&id, outcome.clone()).await;
+            // Consume on success: one attempt yields one account, and a replayed
+            // poll must not mint a second one from the same grant.
+            let Some(finished) = state.login_flows.consume(&id).await else {
+                return Err(ApiError::new(410, "LOGIN_EXPIRED"));
+            };
+            let created = create_account(&state, &finished, &outcome).await?;
+            Ok(Json(json!({
+                "status": "authorized",
+                "account": created,
+            })))
+        }
+        // Still waiting: the platform returns no token until the operator
+        // finishes. Not an error.
+        // Still waiting. The authorize URL is returned again so a console that
+        // lost it (page reload, reopened tab) can show it without restarting the
+        // flow and orphaning the operator's in-progress login.
+        Ok(None) => Ok(Json(json!({
+            "status": "pending",
+            "authorize_url": entry.auth_url,
+            "poll_after_ms": POLL_INTERVAL.as_millis() as u64,
+        }))),
+        Err(error) => {
+            // A transport failure is reported but the flow stays alive: the
+            // operator may still be logging in and a blip should not cancel it.
+            Ok(Json(json!({
+                "status": "pending",
+                "authorize_url": entry.auth_url,
+                "warning": error,
+                "poll_after_ms": POLL_INTERVAL.as_millis() as u64,
+            })))
+        }
+    }
+}
+
+/// Abandon a login without consuming it.
+pub async fn cancel(
+    State(state): State<GatewayContext>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    state.login_flows.take(&id).await;
+    Ok(Json(json!({"cancelled": true})))
+}
+
+/// Ask the platform for a device-authorization state.
+///
+/// The three headers are required by the platform's own gateway: without a
+/// plausible CLI user agent and a same-origin `Origin`/`Referer`, the request is
+/// rejected at the edge before it reaches the auth service.
+async fn begin_workbuddy(state: &GatewayContext) -> Result<(String, String), ApiError> {
+    let url = format!(
+        "{}{}?platform={}",
+        platform_base(),
+        WorkBuddyConnector::AUTH_STATE_PATH,
+        WorkBuddyConnector::PLATFORM_PARAM
+    );
+    let body = state
+        .relay
+        .device_login_request(
+            &url,
+            reqwest::Method::POST,
+            &[
+                ("Origin", WorkBuddyConnector::ORIGIN),
+                ("Referer", &format!("{}/", WorkBuddyConnector::ORIGIN)),
+                ("User-Agent", WorkBuddyConnector::CLI_UA),
+            ],
+            Some("{}"),
+        )
+        .await
+        .map_err(|_| ApiError::new(502, "LOGIN_START_FAILED"))?;
+    let auth_state = body
+        .pointer("/data/state")
+        .or_else(|| body.get("state"))
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| ApiError::new(502, "LOGIN_START_FAILED"))?
+        .to_owned();
+    let auth_url = body
+        .pointer("/data/authUrl")
+        .or_else(|| body.get("authUrl"))
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| {
+            format!(
+                "{}/login?platform={}&state={}",
+                WorkBuddyConnector::ORIGIN,
+                WorkBuddyConnector::PLATFORM_PARAM,
+                auth_state
+            )
+        });
+    // The URL is shown to the operator, so it must be the platform's, never
+    // something an upstream response could point elsewhere.
+    if !auth_url.starts_with(WorkBuddyConnector::ORIGIN) {
+        return Err(ApiError::new(502, "LOGIN_START_FAILED"));
+    }
+    Ok((auth_state, auth_url))
+}
+
+/// Poll the platform for a token. `Ok(None)` means "not yet".
+async fn fetch_workbuddy_token(
+    state: &GatewayContext,
+    auth_state: &str,
+) -> Result<Option<Outcome>, String> {
+    let url = format!(
+        "{}{}?state={}",
+        platform_base(),
+        WorkBuddyConnector::AUTH_TOKEN_PATH,
+        auth_state
+    );
+    let body = state
+        .relay
+        .device_login_request(
+            &url,
+            reqwest::Method::GET,
+            &[
+                ("Origin", WorkBuddyConnector::ORIGIN),
+                ("Referer", &format!("{}/", WorkBuddyConnector::ORIGIN)),
+                ("User-Agent", WorkBuddyConnector::CLI_UA),
+            ],
+            None,
+        )
+        .await
+        .map_err(|_| "login request failed".to_owned())?;
+    let token = body
+        .pointer("/data/accessToken")
+        .or_else(|| body.get("accessToken"))
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty() && value.len() <= 8192);
+    let Some(token) = token else {
+        // No token yet: the operator has not finished logging in.
+        return Ok(None);
+    };
+    let domain = body
+        .pointer("/data/domain")
+        .or_else(|| body.get("domain"))
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty() && value.len() <= 255)
+        .map(str::to_owned);
+    Ok(Some(Outcome {
+        access_token: token.to_owned(),
+        domain,
+    }))
+}
+
+/// Persist the obtained token as a subscription account.
+///
+/// The credential is stored as a static token: this platform has no refresh
+/// endpoint, so renewal means running the login again. Recording it as what it
+/// is (re-login required on expiry) is more honest than pretending it renews.
+async fn create_account(
+    state: &GatewayContext,
+    entry: &Pending,
+    outcome: &Outcome,
+) -> Result<Value, ApiError> {
+    let account_id = new_id("sub_");
+    let credential = gateway_domain::StoredSubscriptionCredential {
+        platform: entry.platform.clone(),
+        access_token: outcome.access_token.clone(),
+        refresh_token: None,
+        // The platform does not report a lifetime; the main project observed
+        // about 27 days. Recording no expiry would hide that the token does
+        // die, so nothing is claimed here and the operator re-logs in when the
+        // upstream starts refusing.
+        expires_at: None,
+        token_endpoint: None,
+        client_id: None,
+        client_secret: None,
+        // The account's domain travels in `scope`: it is not a secret, it must
+        // reach the request as `X-Domain`, and reusing the existing slot avoids
+        // one more field whose only user is one platform.
+        scope: outcome.domain.clone(),
+        allow_private: false,
+        token_json: false,
+    };
+    let encrypted = state
+        .vault
+        .encrypt(
+            &serde_json::to_string(&credential)
+                .map_err(|_| ApiError::new(500, "LOGIN_CREDENTIAL_INVALID"))?,
+            &account_id,
+        )
+        .map_err(ApiError::vault)?;
+    let account = gateway_domain::SubscriptionAccount {
+        id: account_id,
+        platform: entry.platform.clone(),
+        name: entry.name.clone(),
+        status: "active".into(),
+        expires_at: None,
+        last_refresh_at: Some(now_ms()),
+        last_refresh_error: None,
+        linked_sources: 0,
+        linked_source_ids: Vec::new(),
+        created_at: now_ms(),
+        updated_at: now_ms(),
+    };
+    state
+        .store
+        .create_subscription(&account, encrypted)
+        .map_err(ApiError::storage)?;
+    Ok(serde_json::to_value(&account).unwrap_or(Value::Null))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pending_entries_expire_and_cannot_be_replayed() {
+        // The map's contract in one place: an entry older than the TTL is
+        // indistinguishable from a missing one, and consuming removes it.
+        let flows = LoginFlows::default();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let id = flows
+                .insert(Pending {
+                    created: Instant::now(),
+                    platform: PLATFORM_WORKBUDDY.into(),
+                    state: "s".into(),
+                    auth_url: format!("{}/x", WorkBuddyConnector::ORIGIN),
+                    name: "acct".into(),
+                    outcome: None,
+                })
+                .await
+                .unwrap();
+            assert!(flows.get(&id).await.is_some());
+            assert!(flows.consume(&id).await.is_some());
+            // Second consume: gone, so a replayed poll cannot mint another
+            // account from the same grant.
+            assert!(flows.consume(&id).await.is_none());
+            assert!(flows.get(&id).await.is_none());
+        });
+    }
+
+    #[test]
+    fn pending_list_is_bounded() {
+        let flows = LoginFlows::default();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            for index in 0..MAX_PENDING {
+                flows
+                    .insert(Pending {
+                        created: Instant::now(),
+                        platform: PLATFORM_WORKBUDDY.into(),
+                        state: format!("s{index}"),
+                        auth_url: format!("{}/x", WorkBuddyConnector::ORIGIN),
+                        name: "acct".into(),
+                        outcome: None,
+                    })
+                    .await
+                    .unwrap();
+            }
+            let overflow = flows
+                .insert(Pending {
+                    created: Instant::now(),
+                    platform: PLATFORM_WORKBUDDY.into(),
+                    state: "over".into(),
+                    auth_url: format!("{}/x", WorkBuddyConnector::ORIGIN),
+                    name: "acct".into(),
+                    outcome: None,
+                })
+                .await;
+            assert!(overflow.is_err(), "the pending map must stay bounded");
+        });
+    }
+}

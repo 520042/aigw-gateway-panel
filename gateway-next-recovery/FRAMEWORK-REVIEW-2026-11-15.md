@@ -124,4 +124,7 @@ status after rename-only: untested (was verified)
 
 - **Linux/systemd/容器**：无 Docker，WSL 为 Disabled。部署文件已按复核意见修正，但从未实机运行。
 - **真实订阅平台授权**：无订阅账号。`claude_code` 连接器只做到机制验证。
-- **真实 agent 客户端**：调用证据来自 curl 两种协议形状，未接实际 agent 软件。
+- **真实 agent 客户端**：**不是缺口**（2026-11-15 更正）。网关对外就是标准
+  OpenAI / Anthropic 接口，两种形状都用 curl 验证过；调用方是 curl 还是某个
+  agent 软件，不改变网关这一侧的正确性。先前把它列成环境限制是概念混淆，
+  定义见 `REQUIREMENTS.md` §1.1。

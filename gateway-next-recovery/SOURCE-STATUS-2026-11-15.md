@@ -48,7 +48,7 @@
 |---|---|---|
 | API 来源 | OVHcloud（真实）+ 6 个 manifest | 平台签发的 Key 或免凭据 |
 | 订阅来源 | ZCode ×2（manifest）、claude_code（机制） | 按订阅计费、需续期 |
-| 客户端反代 | WorkBuddy（真实） | 已被客户端授权的中继 |
+| 客户端反代 | WorkBuddy（真实） | 代理「只服务官方客户端」的账户协议；网关服务端自行维持登录态 |
 
 ### 口径二：主项目按「来源性质」分前缀
 
@@ -180,7 +180,7 @@
 | 2.1 | A 档批量导入 | 任意几个平台的 API Key | 导入 N 个来源，每个都有真实探测 + 对话记录 |
 | 2.2 | B 档剩余 6 个验收 | Gemini / QwenWork / ZCode ×2 的凭据 | 各自真实的 probe + chat |
 | 2.3 | 订阅平台真实授权 | 一个订阅账号 | `claude_code` 走完授权→刷新→调用→重启恢复 |
-| 2.4 | 真实 agent 客户端 | 你指明用哪个（Claude Code / Codex / Cursor…） | 该客户端经网关完成一次真实对话 |
+| 2.4 | ~~真实 agent 客户端~~（**已撤销**） | — | 网关对外是标准 OpenAI/Anthropic 接口，两种形状已用 curl 验证；调用方用什么软件不改变网关正确性。详见 `REQUIREMENTS.md` §1.1 |
 
 ### 第 3 批 · 需要逐个实现 adapter（建议按需）
 
