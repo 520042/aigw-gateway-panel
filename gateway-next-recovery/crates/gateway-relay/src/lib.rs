@@ -331,13 +331,20 @@ impl OpenAiRelay {
         validate_request(request)?;
         validate_profile(profile)?;
         let url = security::endpoint_with_path(source, &profile.chat_path)?;
+        // An adapter may need a session id before it can build the chat body.
+        // The host performs that request so the network policy and credential
+        // handling are identical to the chat call, then hands the reply back.
+        let adapter = profile.adapter.and_then(adapters::builtin);
+        let prepared = match adapter.and_then(|adapter| adapter.prepare(request)) {
+            Some(prepare) => Some(run_prepare(self.client(source), source, secret, &prepare).await?),
+            None => None,
+        };
         // An adapter owns the body shape entirely: the platform does not accept an
         // OpenAI request, so applying the field map first and then translating
         // would mean translating something that was already wrong.
-        let body = match profile.adapter {
-            Some(id) => adapters::builtin(id)
-                .ok_or_else(|| RelayError::new("PLUGIN_RUNTIME_UNSUPPORTED", 503, false))?
-                .build(request, secret)
+        let body = match adapter {
+            Some(adapter) => adapter
+                .build(request, secret, prepared.as_ref())
                 .map_err(|_| RelayError::new("upstream_protocol_unsupported", 400, false))?,
             None => request_body(request, &profile.request_fields)?,
         };
@@ -861,6 +868,47 @@ fn build_client(allow_private: bool) -> Result<Client, RelayError> {
         )))
         .build()
         .map_err(|_| RelayError::new("relay_initialization_failed", 500, false))
+}
+
+
+/// Execute one adapter-declared preparation request and extract its id.
+///
+/// The id is returned as a one-field JSON value under the header name the
+/// adapter will use, so `build` can place it in the body. Network policy,
+/// redirect handling, credentials and size limits are the same as for chat: a
+/// preparation request is still a request to an upstream, and must not be a
+/// way around any of those rules.
+async fn run_prepare(
+    client: &reqwest::Client,
+    source: &Source,
+    secret: Option<&str>,
+    prepare: &adapters::PrepareRequest,
+) -> Result<Value, RelayError> {
+    let url = security::endpoint_with_path(source, &prepare.path)?;
+    let request = authenticate_with(client.post(url), source.auth_kind, secret, &TransportProfile::default())?
+        .header(header::ACCEPT, "application/json")
+        .header(header::CONTENT_TYPE, "application/json")
+        .json(&prepare.body)
+        .timeout(MODELS_TIMEOUT);
+    let response = check_status(request.send().await.map_err(RelayError::from_transport)?).await?;
+    let bytes = read_bounded(response, MAX_MODELS_BYTES).await?;
+    let value: Value = serde_json::from_slice(&bytes).map_err(|_| RelayError::invalid_response())?;
+    // A dotted path is enough for the real platforms: `data.id`, `id`,
+    // `data.data.id`. Rejecting anything more complex is deliberate — a path
+    // expression would make this a general transformation language again.
+    let mut current = &value;
+    for segment in prepare.id_path.split('.').filter(|part| !part.is_empty()) {
+        current = current
+            .get(segment)
+            .ok_or_else(|| RelayError::new("upstream_invalid_response", 502, false))?;
+    }
+    let id = current
+        .as_str()
+        .filter(|id| !id.is_empty() && id.len() <= 512)
+        .ok_or_else(|| RelayError::new("upstream_invalid_response", 502, false))?;
+    let mut out = serde_json::Map::new();
+    out.insert(prepare.id_header.clone(), Value::String(id.to_owned()));
+    Ok(Value::Object(out))
 }
 
 /// Resolve the key a signing scheme uses.

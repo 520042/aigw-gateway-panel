@@ -57,7 +57,7 @@ impl PlatformAdapter for Coze {
         Vec::new()
     }
 
-    fn build(&self, request: &CanonicalRequest, secret: Option<&str>) -> Result<Value, String> {
+    fn build(&self, request: &CanonicalRequest, secret: Option<&str>, _prepared: Option<&Value>) -> Result<Value, String> {
         let (token, user_id) = credential(secret);
         // Without a token the request would be refused upstream with a 4xxx
         // business error delivered as HTTP 200, which is much harder to spot.
@@ -171,7 +171,7 @@ mod tests {
     #[test]
     fn the_model_is_the_bot_id_and_the_user_id_comes_from_the_credential() {
         let body = Coze
-            .build(&request("bot:12345", "hi"), Some("pat-1:user-9"))
+            .build(&request("bot:12345", "hi"), Some("pat-1:user-9"), None)
             .unwrap();
         assert_eq!(body["bot_id"], "12345");
         assert_eq!(body["user_id"], "user-9");
@@ -180,10 +180,10 @@ mod tests {
         assert_eq!(body["additional_messages"][0]["content_type"], "text");
         assert!(body.get("messages").is_none());
         // A bare PAT still builds a request with a placeholder user id.
-        let body = Coze.build(&request("12345", "hi"), Some("pat-1")).unwrap();
+        let body = Coze.build(&request("12345", "hi"), Some("pat-1"), None).unwrap();
         assert_eq!(body["user_id"], "default");
         // Without a credential the request cannot be built.
-        assert!(Coze.build(&request("1", "hi"), None).is_err());
+        assert!(Coze.build(&request("1", "hi"), None, None).is_err());
     }
 
     #[test]

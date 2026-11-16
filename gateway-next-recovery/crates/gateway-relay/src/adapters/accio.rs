@@ -67,7 +67,7 @@ impl PlatformAdapter for Accio {
         "accio"
     }
 
-    fn build(&self, request: &CanonicalRequest, secret: Option<&str>) -> Result<Value, String> {
+    fn build(&self, request: &CanonicalRequest, secret: Option<&str>, _prepared: Option<&Value>) -> Result<Value, String> {
         let token = secret.filter(|value| !value.is_empty()).ok_or("MISSING_CREDENTIAL")?;
         Ok(json!({
             "model": request.model,
@@ -148,7 +148,7 @@ mod tests {
     #[test]
     fn the_credential_goes_into_the_body_and_a_missing_one_is_refused() {
         let body = Accio
-            .build(&request(vec![("user", "hi")]), Some("tok-123"))
+            .build(&request(vec![("user", "hi")]), Some("tok-123"), None)
             .unwrap();
         assert_eq!(body["token"], "tok-123");
         assert_eq!(body["tenant"], TENANT);
@@ -160,7 +160,7 @@ mod tests {
         // Without a credential the request cannot be built at all; sending it
         // without a token would produce an error unrelated to the real cause.
         assert_eq!(
-            Accio.build(&request(vec![("user", "hi")]), None).unwrap_err(),
+            Accio.build(&request(vec![("user", "hi")]), None, None).unwrap_err(),
             "MISSING_CREDENTIAL"
         );
     }

@@ -77,6 +77,25 @@ pub struct Frame {
 }
 
 /// One built-in adapter implementation.
+/// A request an adapter needs answered before it can build the chat request.
+///
+/// Several platforms have no one-shot endpoint: a conversation must be created
+/// first (`conversationId`, `chat_id`, `session_id`). The host performs this
+/// request so the same network policy, timeout and credential handling apply as
+/// to the chat call itself; the adapter only declares what to send and where to
+/// find the id in the reply.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PrepareRequest {
+    /// Path appended to the source's base URL.
+    pub path: String,
+    /// Request body. Fixed values come from the manifest; no message content.
+    pub body: Value,
+    /// Header name carrying the newly created id in the *next* request.
+    pub id_header: String,
+    /// JSON path in the response holding that id, e.g. `data.id`.
+    pub id_path: String,
+}
+
 pub trait PlatformAdapter: Send + Sync {
     /// Stable id a manifest refers to.
     fn id(&self) -> &'static str;
@@ -90,12 +109,20 @@ pub trait PlatformAdapter: Send + Sync {
     /// some platforms put the credential *inside the body* instead of a header.
     /// The host resolves it from the vault, so the same checks apply either way;
     /// an adapter that fetched it itself would bypass them.
-    /// adapter that fetched it itself would bypass them.
     fn build(
         &self,
         request: &CanonicalRequest,
         secret: Option<&str>,
+        prepared: Option<&Value>,
     ) -> Result<Value, String>;
+
+    /// A request that must succeed before the chat request can be built.
+    ///
+    /// `None` for platforms with a one-shot endpoint, which is the common case.
+    /// The host executes it and passes the returned id back to [`Self::build`].
+    fn prepare(&self, _request: &CanonicalRequest) -> Option<PrepareRequest> {
+        None
+    }
 
     /// Read one decoded SSE data frame.
     ///
