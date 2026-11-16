@@ -492,6 +492,7 @@ pub fn transport_profile(
                 gateway_plugin_registry::RelayAuth::Header(name) => {
                     gateway_relay::AuthPlacement::Header(name)
                 }
+                gateway_plugin_registry::RelayAuth::Cookie => gateway_relay::AuthPlacement::Cookie,
                 gateway_plugin_registry::RelayAuth::None => gateway_relay::AuthPlacement::None,
             },
             api_version_header: profile.api_version_header,

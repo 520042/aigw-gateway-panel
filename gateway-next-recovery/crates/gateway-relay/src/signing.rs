@@ -193,24 +193,12 @@ impl SigningScheme {
                 _ => {}
             }
         }
-        if let Placement::Header { name } | Placement::Query { name } = &self.placement {
-            if name.trim().is_empty() || name.len() > 128 {
-                return Err("placement name must be non-empty and short");
-            }
-        }
+        placement_name(&self.placement)?;
         if let Some(placement) = &self.key_placement {
-            if let Placement::Header { name } | Placement::Query { name } = placement {
-                if name.trim().is_empty() || name.len() > 128 {
-                    return Err("key placement name must be non-empty and short");
-                }
-            }
+            placement_name(placement)?;
         }
         if let Some(placement) = &self.timestamp_placement {
-            if let Placement::Header { name } | Placement::Query { name } = placement {
-                if name.trim().is_empty() || name.len() > 128 {
-                    return Err("timestamp placement name must be non-empty and short");
-                }
-            }
+            placement_name(placement)?;
         }
         // Note: a literal-only scheme is accepted. It signs every request
         // identically, so no platform would use one in practice, but it is a
@@ -315,6 +303,17 @@ impl SigningScheme {
                 .map(|_| timestamp.to_string()),
         })
     }
+}
+
+/// A placement's name must be usable as a header or query name.
+fn placement_name(placement: &Placement) -> Result<(), &'static str> {
+    let name = match placement {
+        Placement::Header { name } | Placement::Query { name } => name,
+    };
+    if name.trim().is_empty() || name.len() > 128 {
+        return Err("placement name must be non-empty and short");
+    }
+    Ok(())
 }
 
 /// `YYYYMMDDTHHMMSSZ` in UTC, without pulling in a date library.

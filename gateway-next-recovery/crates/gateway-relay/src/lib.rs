@@ -26,6 +26,9 @@ const MODELS_TIMEOUT: Duration = Duration::from_secs(20);
 const ERROR_BODY_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_MODELS_BYTES: usize = 1024 * 1024;
 const MAX_ERROR_BYTES: usize = 64 * 1024;
+/// A pasted cookie transcript is bounded: real ones are a few kilobytes, and an
+/// unbounded header would be rejected by the upstream anyway.
+pub const MAX_COOKIE_BYTES: usize = 32 * 1024;
 pub const MAX_REQUEST_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_TOOL_DEFINITIONS: usize = 128;
 pub const MAX_TOOL_CALLS: usize = 128;
@@ -78,6 +81,8 @@ pub struct RequestFieldMap {
 pub enum AuthPlacement {
     Bearer,
     Header(String),
+    /// A pasted browser cookie transcript, sent as the `Cookie` header.
+    Cookie,
     None,
 }
 
@@ -149,8 +154,31 @@ pub fn validate_source(input: &SourceInput) -> Result<(), RelayError> {
     security::base_url(&input.base_url, input.allow_private)?;
     if input.auth_kind == AuthKind::Bearer {
         if let Some(secret) = input.secret.as_deref().filter(|s| !s.is_empty()) {
-            bearer_value(secret)?;
+            // The placement is decided by the source's plugin, which this
+            // function does not know. So it must not assume a bearer token: a
+            // cookie transcript legitimately contains spaces and semicolons and
+            // would be refused here for no reason. What is enforced at write
+            // time is what applies to every placement — bounded, no control
+            // bytes — and the placement-specific rule runs when the credential
+            // is actually attached.
+            validate_secret_text(secret)?;
         }
+    }
+    Ok(())
+}
+
+/// Placement-independent secret checks.
+///
+/// A credential of any kind must be non-empty, bounded, and free of control
+/// bytes: a line break inside a header value would split it and let the rest be
+/// read as additional headers. Everything beyond this depends on where the
+/// secret is sent, so it is checked at that point instead.
+fn validate_secret_text(secret: &str) -> Result<(), RelayError> {
+    if secret.is_empty()
+        || secret.len() > MAX_COOKIE_BYTES
+        || secret.bytes().any(|b| b == 13 || b == 10 || b == 0)
+    {
+        return Err(RelayError::new("source_secret_invalid", 400, false));
     }
     Ok(())
 }
@@ -749,6 +777,28 @@ fn authenticate_with(
                         .map_err(|_| RelayError::new("source_secret_invalid", 400, false))?;
                     value.set_sensitive(true);
                     Ok(request.header(name, value))
+                }
+                // A pasted browser session. The value is a cookie transcript, so
+                // spaces and semicolons are legitimate here — the `Header` arm
+                // above refuses them precisely because a *token* must not carry
+                // them. The checks that matter still apply: it must be valid
+                // header text, bounded, and marked sensitive so it never appears
+                // in a log.
+                AuthPlacement::Cookie => {
+                    if secret.len() > MAX_COOKIE_BYTES {
+                        return Err(RelayError::new("source_secret_invalid", 400, false));
+                    }
+                    // A pasted cookie with a line break would split the header
+                    // and let the rest be interpreted as new headers. Expressed as
+                    // numeric byte codes so no escaping layer can turn them back
+                    // into real control characters in this source file.
+                    if secret.bytes().any(|b| b == 13 || b == 10 || b == 0) {
+                        return Err(RelayError::new("source_secret_invalid", 400, false));
+                    }
+                    let mut value = header::HeaderValue::from_str(secret)
+                        .map_err(|_| RelayError::new("source_secret_invalid", 400, false))?;
+                    value.set_sensitive(true);
+                    Ok(request.header(header::COOKIE, value))
                 }
                 // The profile may suppress a credential, but it can never add one
                 // to a source that declares none, and it can never downgrade to

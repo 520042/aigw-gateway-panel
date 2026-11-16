@@ -288,7 +288,21 @@ pub enum AuthPlacement {
     #[default]
     Bearer,
     /// A vendor header, named by `auth_header`.
+    ///
+    /// The value is validated as visible ASCII only, because a token has no
+    /// business containing spaces or control bytes.
     Header,
+    /// A `Cookie` header carrying the session transcript pasted by the operator.
+    ///
+    /// This is a distinct placement rather than "header named Cookie" because a
+    /// cookie string legitimately contains spaces and semicolons, which the
+    /// `Header` validation refuses on purpose. Keeping the relaxed rule on its
+    /// own variant means widening it cannot accidentally loosen a token header.
+    ///
+    /// Use only for platforms that authenticate with a browser session the
+    /// operator obtained by logging into their own account; the gateway never
+    /// creates such a session itself.
+    Cookie,
     /// No credential is sent at all.
     None,
 }

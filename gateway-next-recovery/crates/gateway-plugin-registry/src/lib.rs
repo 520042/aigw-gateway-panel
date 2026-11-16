@@ -328,6 +328,7 @@ fn execution_identity(descriptor: &PluginDescriptor) -> String {
     let auth_placement = match profile.auth_placement {
         AuthPlacement::Bearer => "bearer",
         AuthPlacement::Header => "header",
+        AuthPlacement::Cookie => "cookie",
         AuthPlacement::None => "none",
     };
     let header = |value: &Option<String>| {
@@ -426,6 +427,8 @@ pub struct RelayRequestFields {
 pub enum RelayAuth {
     Bearer,
     Header(String),
+    /// A pasted browser cookie transcript, sent as the `Cookie` header.
+    Cookie,
     None,
 }
 
@@ -441,6 +444,7 @@ impl From<&gateway_plugin_api::ProtocolProfile> for RelayProfile {
                 AuthPlacement::Header => {
                     RelayAuth::Header(profile.auth_header.clone().unwrap_or_default())
                 }
+                AuthPlacement::Cookie => RelayAuth::Cookie,
                 AuthPlacement::None => RelayAuth::None,
             },
             api_version_header: profile.api_version_header.clone(),
