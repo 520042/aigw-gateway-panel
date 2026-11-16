@@ -336,7 +336,7 @@ impl OpenAiRelay {
         // handling are identical to the chat call, then hands the reply back.
         let adapter = profile.adapter.and_then(adapters::builtin);
         let prepared = match adapter.and_then(|adapter| adapter.prepare(request)) {
-            Some(prepare) => Some(run_prepare(self.client(source), source, secret, &prepare).await?),
+            Some(prepare) => Some(run_prepare(self.client(source), source, secret, profile, &prepare).await?),
             None => None,
         };
         // An adapter owns the body shape entirely: the platform does not accept an
@@ -871,6 +871,60 @@ fn build_client(allow_private: bool) -> Result<Client, RelayError> {
 }
 
 
+
+/// Look up one named field in a compound login credential.
+///
+/// Only the two shapes the platforms issue are accepted: a JSON object and a
+/// `key=value;` cookie transcript. A field name comes from an adapter constant,
+/// never from a request, so this cannot be used to read arbitrary credential
+/// bytes into a URL.
+fn credential_field(
+    raw: &str,
+    field: adapters::CredentialField,
+) -> Result<String, RelayError> {
+    let invalid = || RelayError::new("source_secret_invalid", 400, false);
+    match field {
+        adapters::CredentialField::Raw => Ok(raw.to_owned()),
+        adapters::CredentialField::Named(name) => {
+            if let Ok(Value::Object(map)) = serde_json::from_str::<Value>(raw) {
+                return map
+                    .get(name)
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+                    .or_else(|| {
+                        // These two spellings appear in real exports, mixed.
+                        let alternate = match name {
+                            "ph_token" => "xiaomichatbot_ph",
+                            "service_token" => "serviceToken",
+                            "user_id" => "userId",
+                            other => other,
+                        };
+                        map.get(alternate)
+                            .and_then(Value::as_str)
+                            .map(str::to_owned)
+                    })
+                    .ok_or_else(invalid);
+            }
+            let needle = format!("{name}=");
+            let alternate = match name {
+                "ph_token" => "xiaomichatbot_ph=",
+                "service_token" => "serviceToken=",
+                "user_id" => "userId=",
+                other => other,
+            };
+            let alternate = format!("{alternate}");
+            raw.split(';')
+                .map(str::trim)
+                .find_map(|part| {
+                    part.strip_prefix(&needle)
+                        .or_else(|| part.strip_prefix(&alternate))
+                })
+                .map(str::to_owned)
+                .ok_or_else(invalid)
+        }
+    }
+}
+
 /// Execute one adapter-declared preparation request and extract its id.
 ///
 /// The id is returned as a one-field JSON value under the header name the
@@ -882,6 +936,7 @@ async fn run_prepare(
     client: &reqwest::Client,
     source: &Source,
     secret: Option<&str>,
+    profile: &TransportProfile,
     prepare: &adapters::PrepareRequest,
 ) -> Result<Value, RelayError> {
     let mut url = security::endpoint_with_path(source, &prepare.path)?;
@@ -899,7 +954,20 @@ async fn run_prepare(
             .collect();
         url.query_pairs_mut().extend_pairs(pairs);
     }
-    let request = authenticate_with(client.post(url), source.auth_kind, secret, &TransportProfile::default())?
+    // One credential field may be added, and only as one already-named query
+    // value. `Url` performs the encoding, so `&` or `#` inside the value cannot
+    // introduce a second parameter or a fragment.
+    if let Some(spec) = &prepare.query_credential {
+        let raw = secret
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| RelayError::new("source_secret_missing", 503, false))?;
+        let value = credential_field(raw, spec.field)?;
+        if value.is_empty() {
+            return Err(RelayError::new("source_secret_invalid", 400, false));
+        }
+        url.query_pairs_mut().append_pair(spec.query_name, &value);
+    }
+    let request = authenticate_with(client.post(url), source.auth_kind, secret, profile)?
         .header(header::ACCEPT, "application/json")
         .header(header::CONTENT_TYPE, "application/json")
         .json(&prepare.body)
@@ -2190,5 +2258,24 @@ mod tests {
             resolve_placeholder("WorkBuddy", None, None).unwrap(),
             "WorkBuddy"
         );
+    }
+
+    #[test]
+    fn a_named_credential_field_is_read_from_a_cookie_transcript() {
+        // MiMo needs one value from a three-part cookie in a query parameter.
+        // Only that named field may be taken; no template or arbitrary expansion.
+        let cookie = "serviceToken=st-1; userId=uid-2; xiaomichatbot_ph=ph-3";
+        assert_eq!(
+            credential_field(cookie, crate::adapters::CredentialField::Named("ph_token")).unwrap(),
+            "ph-3"
+        );
+        // The snake_case spelling also works in a JSON credential.
+        let json_cred = r#"{"service_token":"st","user_id":"uid","ph_token":"ph-9"}"#;
+        assert_eq!(
+            credential_field(json_cred, crate::adapters::CredentialField::Named("ph_token")).unwrap(),
+            "ph-9"
+        );
+        // A missing field is an error, not an empty parameter.
+        assert!(credential_field("a=1", crate::adapters::CredentialField::Named("ph_token")).is_err());
     }
 }

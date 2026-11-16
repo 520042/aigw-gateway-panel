@@ -33,6 +33,7 @@
 use gateway_domain::{CanonicalRequest, Usage};
 
 pub mod accio;
+pub mod mimo;
 pub mod orcaterm;
 pub mod coze;
 pub mod glm;
@@ -85,6 +86,27 @@ pub struct Frame {
 /// request so the same network policy, timeout and credential handling apply as
 /// to the chat call itself; the adapter only declares what to send and where to
 /// find the id in the reply.
+/// Which part of a compound login credential to place in a query parameter.
+///
+/// An enum, not a string: a platform that needs a credential value in a query
+/// names *which* field it needs, and the host looks it up in a fixed way. A free
+/// template would let a manifest interpolate arbitrary credential bytes into any
+/// URL, which would weaken the "a manifest cannot redirect a credential" rule.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CredentialField {
+    /// The whole credential string (a single token).
+    Raw,
+    /// One field of a `key=value; ...` cookie or a JSON credential object.
+    Named(&'static str),
+}
+
+/// A credential value that must be added to a preparation request's query.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct QueryCredential {
+    pub query_name: &'static str,
+    pub field: CredentialField,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct PrepareRequest {
     /// Path appended to the source's base URL.
@@ -93,6 +115,9 @@ pub struct PrepareRequest {
     /// requires literal protocol parameters; values are declared by the adapter,
     /// never taken from a request, so this cannot redirect a credential.
     pub query: Option<String>,
+    /// Credential value to append as one query parameter, when the platform puts
+    /// part of the login state in the URL rather than in a header or body.
+    pub query_credential: Option<QueryCredential>,
     /// Request body. Fixed values come from the manifest; no message content.
     pub body: Value,
     /// Header name carrying the newly created id in the *next* request.
@@ -184,6 +209,7 @@ pub fn builtin(id: &str) -> Option<&'static dyn PlatformAdapter> {
     let adapters: &[&'static dyn PlatformAdapter] = &[
         &crate::adapters::accio::Accio,
         &crate::adapters::coze::Coze,
+        &crate::adapters::mimo::Mimo,
         &crate::adapters::orcaterm::Orcaterm,
         &crate::adapters::glm::Glm,
     ];
@@ -199,6 +225,7 @@ pub fn builtin_ids() -> Vec<&'static str> {
     vec![
         crate::adapters::accio::Accio.id(),
         crate::adapters::coze::Coze.id(),
+        crate::adapters::mimo::Mimo.id(),
         crate::adapters::orcaterm::Orcaterm.id(),
         crate::adapters::glm::Glm.id(),
     ]

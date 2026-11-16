@@ -29,6 +29,7 @@ impl PlatformAdapter for Orcaterm {
             // redirect: the host appends it to the source's own base URL.
             path: "assistant/conversation".into(),
             query: Some("name=orcaterm&mode=0&csrfCode=".into()),
+            query_credential: None,
             body: json!({}),
             id_header: "X-Conversation-Id".into(),
             id_path: "data.conversationId".into(),
