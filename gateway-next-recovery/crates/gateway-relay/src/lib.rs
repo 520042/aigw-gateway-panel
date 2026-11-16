@@ -959,7 +959,10 @@ fn build_client(allow_private: bool) -> Result<Client, RelayError> {
 /// `key=value;` cookie transcript. A field name comes from an adapter constant,
 /// never from a request, so this cannot be used to read arbitrary credential
 /// bytes into a URL.
-fn credential_field(raw: &str, field: adapters::CredentialField) -> Result<String, RelayError> {
+pub(crate) fn credential_field(
+    raw: &str,
+    field: adapters::CredentialField,
+) -> Result<String, RelayError> {
     let invalid = || RelayError::new("source_secret_invalid", 400, false);
     match field {
         adapters::CredentialField::Raw => Ok(raw.to_owned()),
@@ -1010,6 +1013,147 @@ fn credential_field(raw: &str, field: adapters::CredentialField) -> Result<Strin
 /// redirect handling, credentials and size limits are the same as for chat: a
 /// preparation request is still a request to an upstream, and must not be a
 /// way around any of those rules.
+/// Resolve the GCP project a Cloud Code account is bound to.
+///
+/// The token is the account's own OAuth credential, taken from a named field of
+/// the compound secret. The project may travel with the credential; otherwise the
+/// platform is asked, and a one-time onboarding is polled when it has not been
+/// provisioned yet. Every value is length/character checked before it reaches a
+/// URL or a header, and no upstream message is ever surfaced to the caller.
+async fn run_project_probe(
+    client: &reqwest::Client,
+    source: &Source,
+    secret: Option<&str>,
+    probe: &adapters::ProjectProbe,
+) -> Result<String, RelayError> {
+    let raw = secret
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| RelayError::new("source_secret_missing", 503, false))?;
+    // A credential that already carries the project saves a control-plane call
+    // and works even when the account has no Code Assist console access.
+    if let Ok(project) = credential_field(raw, probe.project_field) {
+        let project = project.trim();
+        if !project.is_empty() && project.len() <= 128 {
+            return Ok(project.to_owned());
+        }
+    }
+    let token = credential_field(raw, probe.token_field)?;
+    if token.is_empty() {
+        return Err(RelayError::new("source_secret_invalid", 400, false));
+    }
+    let extract = |value: &Value| -> Option<String> {
+        for path in probe.project_paths {
+            let mut current = value;
+            let mut found_path = true;
+            for segment in path.split('.').filter(|part| !part.is_empty()) {
+                match current.get(segment) {
+                    Some(next) => current = next,
+                    None => {
+                        found_path = false;
+                        break;
+                    }
+                }
+            }
+            if !found_path {
+                continue;
+            }
+            let found = match current {
+                Value::String(s) => s.trim().to_owned(),
+                Value::Object(o) => o
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim()
+                    .to_owned(),
+                _ => String::new(),
+            };
+            if !found.is_empty() && found.len() <= 128 {
+                return Some(found);
+            }
+        }
+        None
+    };
+    let post = |url: reqwest::Url, body: Value, ua: &str| {
+        client
+            .post(url)
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::ACCEPT, "*/*")
+            .header(header::USER_AGENT, ua)
+            .json(&body)
+            .timeout(std::time::Duration::from_secs(30))
+            .send()
+    };
+    let load_url = security::endpoint_with_path(source, probe.load_path)?;
+    let response = post(
+        load_url,
+        serde_json::json!({"metadata": {"ideType": "ANTIGRAVITY"}}),
+        probe.user_agent,
+    )
+    .await
+    .map_err(RelayError::from_transport)?;
+    let status = response.status().as_u16();
+    if status != 200 {
+        return Err(RelayError::new(
+            "upstream_authentication_failed",
+            if status == 401 || status == 403 {
+                401
+            } else {
+                502
+            },
+            false,
+        ));
+    }
+    let bytes = read_bounded(response, MAX_MODELS_BYTES).await?;
+    let value: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    if let Some(project) = extract(&value) {
+        return Ok(project);
+    }
+    // No project yet: onboarding is asynchronous, so poll a bounded number of
+    // times. A tier id in the first reply selects the account's plan.
+    let tier = if probe.tier_path.is_empty() {
+        "free-tier".to_owned()
+    } else {
+        let mut current = &value;
+        for segment in probe.tier_path.split('.').filter(|part| !part.is_empty()) {
+            current = current.get(segment).unwrap_or(&Value::Null);
+        }
+        current.as_str().unwrap_or("free-tier").to_owned()
+    };
+    let onboard_url = security::endpoint_with_path(source, probe.onboard_path)?;
+    let mut last = Value::Null;
+    for attempt in 0..5u32 {
+        if attempt > 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+        }
+        let response = post(
+            onboard_url.clone(),
+            serde_json::json!({
+                "tier_id": tier,
+                "metadata": {"ide_type": "ANTIGRAVITY", "ide_version": "2.9.1", "ide_name": "antigravity"}
+            }),
+            probe.user_agent,
+        )
+        .await
+        .map_err(RelayError::from_transport)?;
+        let status = response.status().as_u16();
+        if status != 200 {
+            return Err(RelayError::new(
+                "upstream_authentication_failed",
+                401,
+                false,
+            ));
+        }
+        let bytes = read_bounded(response, MAX_MODELS_BYTES).await?;
+        last = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        if let Some(project) = extract(&last) {
+            return Ok(project);
+        }
+    }
+    let _ = last;
+    Err(RelayError::new("upstream_invalid_response", 502, false))
+}
+
 async fn run_prepare(
     client: &reqwest::Client,
     source: &Source,
@@ -1017,6 +1161,14 @@ async fn run_prepare(
     profile: &TransportProfile,
     prepare: &adapters::PrepareRequest,
 ) -> Result<Value, RelayError> {
+    // A project probe owns its own request sequence; no id-path preparation is
+    // needed when that is the only reason for the prepare hook.
+    if let Some(probe) = &prepare.probe {
+        let project = run_project_probe(client, source, secret, probe).await?;
+        let mut out = serde_json::Map::new();
+        out.insert("project".to_owned(), Value::String(project));
+        return Ok(Value::Object(out));
+    }
     let mut url = security::endpoint_with_path(source, &prepare.path)?;
     // A fixed query is accepted only from the adapter declaration. Every pair is
     // appended through `Url`, so a value containing `&` or `#` cannot introduce

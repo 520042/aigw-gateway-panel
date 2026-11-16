@@ -1,0 +1,65 @@
+# Cloud Code / Antigravity（Google Gemini 私有协议）
+#
+# 来源：主项目 `aigw2/providers/sub-antigravity.toml` +
+# `aigw2/crates/aigw-relay/src/cloudcode.rs`（一手来源 CLIProxyAPI）。
+#
+# 不是 OpenAI 端点。一次请求前宿主先探测账号绑定的 GCP 项目号
+# （loadCodeAssist，必要时 onboardUser 轮询），再用 Gemini 信封调用
+# streamGenerateContent；响应里的 thought 帧不会当成正文。
+# 凭据是 JSON：{"access_token":"…","project_id":"可选"}；project_id 存在时
+# 跳过探测。token 由 adapter 从凭据字段取出放进 Authorization。
+id = "cloudcode"
+version = "1.0.0"
+api_version = 1
+adapter_kind = "builtin"
+
+name = { default = "Cloud Code / Antigravity", translations = { "zh-CN" = "Cloud Code / Antigravity" } }
+description = { default = "Google Antigravity private Gemini protocol with GCP project discovery.", translations = { "zh-CN" = "Google Antigravity 私有 Gemini 协议，带 GCP 项目号探测。" } }
+
+log_fields = ["request_id", "model", "status_code", "duration_ms"]
+
+[capabilities]
+chat = true
+streaming = true
+# The platform only streams; non-streaming callers are aggregated by the host.
+streaming_only = true
+tool_calling = false
+embeddings = false
+vision = false
+reranking = false
+logs_sensitive_data = false
+
+[[auth_schema.fields]]
+id = "api_key"
+label = { default = "OAuth access token", translations = { "zh-CN" = "OAuth 访问令牌" } }
+kind = "secret"
+required = true
+sensitive = true
+description = { default = "Google OAuth access token (a compound JSON credential with access_token is accepted).", translations = { "zh-CN" = "账号的 Google OAuth 访问令牌（接受含 access_token 字段的复合 JSON 凭据）。" } }
+
+[[source_schema.fields]]
+id = "base_url"
+label = { default = "API origin", translations = { "zh-CN" = "API 根地址" } }
+kind = "url"
+required = true
+sensitive = false
+description = { default = "Custom gateway origin; the adapter appends v1internal:* paths.", translations = { "zh-CN" = "自定义网关根地址；adapter 会拼接 v1internal:* 路径。" } }
+
+[[source_schema.fields]]
+id = "allow_private"
+label = { default = "Allow private network", translations = { "zh-CN" = "允许内网地址" } }
+kind = "boolean"
+required = false
+sensitive = false
+
+[model_policy]
+allow_custom = false
+models = ["gemini-3-flash"]
+
+[protocol_profile]
+builtin_id = "cloudcode"
+# Paths are owned by the adapter (probe + generation).
+chat_path = "v1internal:streamGenerateContent"
+models_path = "v1internal:loadCodeAssist"
+# The adapter injects Authorization from the compound credential's access_token.
+auth_placement = "none"

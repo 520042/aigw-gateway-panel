@@ -33,6 +33,7 @@
 use gateway_domain::{CanonicalRequest, Usage};
 
 pub mod accio;
+pub mod cloudcode;
 pub mod commandcode;
 pub mod coze;
 pub mod devin;
@@ -111,6 +112,32 @@ pub struct QueryCredential {
     pub field: CredentialField,
 }
 
+/// A project-id discovery a platform requires before it will accept a chat call.
+///
+/// Some subscription APIs (Cloud Code / Antigravity) key every request to a GCP
+/// project that is not known at configuration time. The credential carries an
+/// OAuth token; the project is discovered from a control-plane endpoint, sometimes
+/// via an onboarding call. The host performs these hops so the same network
+/// policy, timeouts and credential handling apply as to the chat request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProjectProbe {
+    /// Which field of a compound credential holds the OAuth access token.
+    pub token_field: CredentialField,
+    /// Which field of the same credential may already hold the project id.
+    /// When present and non-empty, no control-plane call is made.
+    pub project_field: CredentialField,
+    /// First endpoint: asks the platform which project this account uses.
+    pub load_path: &'static str,
+    /// Second endpoint, used only when the first returns no project: onboarding.
+    pub onboard_path: &'static str,
+    /// JSON paths (dotted) checked in order for the project on either reply.
+    pub project_paths: &'static [&'static str],
+    /// JSON path to the onboarding tier id; a fixed default is used if absent.
+    pub tier_path: &'static str,
+    /// Official-client user agent the platform expects on these calls.
+    pub user_agent: &'static str,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct PrepareRequest {
     /// Path appended to the source's base URL.
@@ -128,6 +155,9 @@ pub struct PrepareRequest {
     pub id_header: String,
     /// JSON path in the response holding that id, e.g. `data.id`.
     pub id_path: String,
+    /// Optional project-id discovery performed before the chat body is built.
+    /// The discovered value is added to the prepared object under `project`.
+    pub probe: Option<ProjectProbe>,
 }
 
 pub trait PlatformAdapter: Send + Sync {
@@ -300,6 +330,7 @@ pub fn builtin(id: &str) -> Option<&'static dyn PlatformAdapter> {
         &crate::adapters::trae::Trae,
         &crate::adapters::commandcode::CommandCode,
         &crate::adapters::devin::Devin,
+        &crate::adapters::cloudcode::CloudCode,
     ];
     adapters.iter().find(|adapter| adapter.id() == id).copied()
 }
@@ -317,6 +348,7 @@ pub fn builtin_ids() -> Vec<&'static str> {
         crate::adapters::trae::Trae.id(),
         crate::adapters::commandcode::CommandCode.id(),
         crate::adapters::devin::Devin.id(),
+        crate::adapters::cloudcode::CloudCode.id(),
     ]
 }
 

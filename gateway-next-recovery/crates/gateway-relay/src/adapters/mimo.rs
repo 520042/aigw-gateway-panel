@@ -38,6 +38,7 @@ impl PlatformAdapter for Mimo {
             body: json!({"conversationId": "", "title": "新对话", "type": "chat"}),
             id_header: "X-Conversation-Id".into(),
             id_path: "data.conversationId".into(),
+            probe: None,
         })
     }
 
