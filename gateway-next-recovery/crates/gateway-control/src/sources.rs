@@ -481,34 +481,51 @@ pub fn transport_profile(
 ) -> Result<gateway_relay::TransportProfile, ApiError> {
     let descriptor = runnable_plugin(state, &source.plugin_id, 503)?;
     validate_bound_values(descriptor, &source.base_url, source.has_secret)?;
-    state
+    let profile = state
         .plugins
         .transport_profile(&source.plugin_id)
-        .map(|profile| gateway_relay::TransportProfile {
-            chat_path: profile.chat_path,
-            models_path: profile.models_path,
-            auth: match profile.auth {
-                gateway_plugin_registry::RelayAuth::Bearer => gateway_relay::AuthPlacement::Bearer,
-                gateway_plugin_registry::RelayAuth::Header(name) => {
-                    gateway_relay::AuthPlacement::Header(name)
-                }
-                gateway_plugin_registry::RelayAuth::Cookie => gateway_relay::AuthPlacement::Cookie,
-                gateway_plugin_registry::RelayAuth::None => gateway_relay::AuthPlacement::None,
-            },
-            api_version_header: profile.api_version_header,
-            api_version: profile.api_version,
-            request_fields: gateway_relay::RequestFieldMap {
-                model: profile.request_fields.model,
-                messages: profile.request_fields.messages,
-                stream: profile.request_fields.stream,
-                max_tokens: profile.request_fields.max_tokens,
-                temperature: profile.request_fields.temperature,
-                tools: profile.request_fields.tools,
-                tool_choice: profile.request_fields.tool_choice,
-                fixed: profile.request_fields.fixed,
-            },
-        })
-        .ok_or_else(|| ApiError::new(503, "PLUGIN_NOT_AVAILABLE"))
+        .ok_or_else(|| ApiError::new(503, "PLUGIN_NOT_AVAILABLE"))?;
+    // Parse the signing recipe here rather than passing JSON to the transport.
+    // A scheme that cannot be computed must stop the request before it is sent:
+    // the upstream would answer 401, which is indistinguishable from an expired
+    // credential and much harder to diagnose.
+    let signing = match profile.signing.as_ref() {
+        None => None,
+        Some(value) => {
+            let scheme: gateway_relay::signing::SigningScheme =
+                serde_json::from_value(value.clone())
+                    .map_err(|_| ApiError::new(500, "INVALID_PLUGIN_PROFILE"))?;
+            scheme
+                .validate()
+                .map_err(|_| ApiError::new(500, "INVALID_PLUGIN_PROFILE"))?;
+            Some(scheme)
+        }
+    };
+    Ok(gateway_relay::TransportProfile {
+        chat_path: profile.chat_path,
+        models_path: profile.models_path,
+        auth: match profile.auth {
+            gateway_plugin_registry::RelayAuth::Bearer => gateway_relay::AuthPlacement::Bearer,
+            gateway_plugin_registry::RelayAuth::Header(name) => {
+                gateway_relay::AuthPlacement::Header(name)
+            }
+            gateway_plugin_registry::RelayAuth::Cookie => gateway_relay::AuthPlacement::Cookie,
+            gateway_plugin_registry::RelayAuth::None => gateway_relay::AuthPlacement::None,
+        },
+        api_version_header: profile.api_version_header,
+        api_version: profile.api_version,
+        signing,
+        request_fields: gateway_relay::RequestFieldMap {
+            model: profile.request_fields.model,
+            messages: profile.request_fields.messages,
+            stream: profile.request_fields.stream,
+            max_tokens: profile.request_fields.max_tokens,
+            temperature: profile.request_fields.temperature,
+            tools: profile.request_fields.tools,
+            tool_choice: profile.request_fields.tool_choice,
+            fixed: profile.request_fields.fixed,
+        },
+    })
 }
 
 pub async fn sync_models(

@@ -408,6 +408,11 @@ pub struct RelayProfile {
     pub api_version_header: Option<String>,
     pub api_version: Option<String>,
     pub request_fields: RelayRequestFields,
+    /// The signing recipe, as declared. Kept as JSON because this crate must not
+    /// depend on the transport crate (that would be a cycle); the structural
+    /// checks that decide whether a scheme is usable have already run in the
+    /// plugin contract, and the transport parses it when a request is sent.
+    pub signing: Option<serde_json::Value>,
 }
 
 /// Renamed request slots, kept as plain strings so the relay stays independent.
@@ -449,6 +454,9 @@ impl From<&gateway_plugin_api::ProtocolProfile> for RelayProfile {
             },
             api_version_header: profile.api_version_header.clone(),
             api_version: profile.api_version.clone(),
+            // Passed through as declared; see the field's comment for why this
+            // crate does not parse it.
+            signing: profile.signing.clone(),
             request_fields: RelayRequestFields {
                 model: profile.request_fields.model.clone(),
                 messages: profile.request_fields.messages.clone(),

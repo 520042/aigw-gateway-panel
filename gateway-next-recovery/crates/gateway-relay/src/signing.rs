@@ -64,8 +64,12 @@ impl Encoding {
 }
 
 /// One component of the canonical string.
+///
+/// Uses an *internal* tag (`{ "kind": "method" }`) rather than an external one.
+/// An external tag cannot represent `sorted_vars`, whose payload is a list: a
+/// top-level list has no key to name the variant with.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[serde(rename_all = "snake_case", tag = "kind")]
 pub enum Part {
     /// Literal text, e.g. a separator or a fixed prefix.
     Literal { value: String },
@@ -126,6 +130,23 @@ pub struct SigningScheme {
     /// repeated outside the canonical string.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timestamp_placement: Option<Placement>,
+    /// Where the signing key comes from.
+    ///
+    /// `secret` means the source's own stored credential — the normal case for a
+    /// real account. `fixed:<value>` means a published protocol constant: several
+    /// platforms sign with a key that ships inside their own client and merely
+    /// identifies the client, so it authorises nothing on its own. Naming that
+    /// distinction explicitly stops a protocol constant from being mistaken for a
+    /// credential.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_from: Option<String>,
+    /// Constant values a scheme's `Var` / `SortedVars` parts can reference.
+    ///
+    /// These are protocol identifiers (an app id, a function name), not secrets:
+    /// they travel inside the platform's own client. Keeping them in the manifest
+    /// means a scheme is complete without the operator typing them.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub vars: std::collections::BTreeMap<String, String>,
 }
 
 /// Everything the scheme needs to sign one request.
@@ -152,6 +173,14 @@ pub struct Signed {
     pub placement: Placement,
     pub key: Option<String>,
     pub timestamp: Option<String>,
+    /// Where the timestamp goes, when the platform wants it outside the
+    /// canonical string. Carried with the result so the caller does not have to
+    /// re-read the scheme.
+    pub timestamp_placement: Option<Placement>,
+    /// Where the key goes, when the platform wants it repeated.
+    pub key_placement: Option<Placement>,
+    /// The resolved key, for a scheme that places it in the request.
+    pub resolved_key: Option<String>,
 }
 
 impl SigningScheme {
@@ -244,14 +273,23 @@ impl SigningScheme {
                 }
                 Part::Body => canonical.push_str(input.body),
                 Part::SortedVars { names } => {
-                    let mut pairs: Vec<(&str, &str)> = Vec::new();
+                    let timestamp_ms = timestamp.to_string();
+                    let mut pairs: Vec<(&str, String)> = Vec::new();
                     for name in names {
-                        let value = input
-                            .vars
-                            .iter()
-                            .find(|(candidate, _)| candidate == name)
-                            .map(|(_, value)| *value)
-                            .ok_or("missing signing variable")?;
+                        // `t` is the timestamp under the name several platforms
+                        // use for it. Treating it as a variable would force every
+                        // manifest to declare a value the framework already
+                        // knows, and a manifest cannot compute a timestamp.
+                        let value = if name == "t" {
+                            timestamp_ms.clone()
+                        } else {
+                            input
+                                .vars
+                                .iter()
+                                .find(|(candidate, _)| candidate == name)
+                                .map(|(_, value)| (*value).to_owned())
+                                .ok_or("missing signing variable")?
+                        };
                         // Empty values are omitted, not signed as empty: the
                         // reference implementations filter them out, so
                         // including one changes the material.
@@ -263,7 +301,7 @@ impl SigningScheme {
                     canonical.push_str(
                         &pairs
                             .iter()
-                            .map(|(_, value)| *value)
+                            .map(|(_, value)| value.as_str())
                             .collect::<Vec<_>>()
                             .join(&self.separator),
                     );
@@ -301,6 +339,9 @@ impl SigningScheme {
                 .timestamp_placement
                 .as_ref()
                 .map(|_| timestamp.to_string()),
+            timestamp_placement: self.timestamp_placement.clone(),
+            key_placement: self.key_placement.clone(),
+            resolved_key: self.key_placement.as_ref().map(|_| key.to_owned()),
         })
     }
 }
@@ -374,6 +415,7 @@ mod tests {
             },
             key_placement: None,
             timestamp_placement: None,
+            key_from: None,
         };
         assert!(scheme.validate().is_ok());
         let signed = scheme.sign(&input(0), "key").unwrap();
@@ -406,6 +448,7 @@ mod tests {
             timestamp_placement: Some(Placement::Query {
                 name: "t".into(),
             }),
+            key_from: None,
         };
         scheme.validate().unwrap();
         let signed = scheme.sign(&input(1_700_000_000_000), "k").unwrap();
@@ -425,6 +468,7 @@ mod tests {
             },
             key_placement: None,
             timestamp_placement: None,
+            key_from: None,
         };
         scheme.validate().unwrap();
         let signed = scheme.sign(&input(0), "k").unwrap();
@@ -462,6 +506,7 @@ mod tests {
             },
             key_placement: None,
             timestamp_placement: None,
+            key_from: None,
         };
         assert!(base.validate().is_ok());
         // No parts at all.
@@ -530,6 +575,7 @@ mod tests {
             timestamp_placement: Some(Placement::Query {
                 name: "t".into(),
             }),
+            key_from: None,
         };
         scheme.validate().unwrap();
         let timestamp = 1_700_000_000_000u64;
@@ -586,7 +632,25 @@ mod tests {
             },
             key_placement: None,
             timestamp_placement: None,
+            key_from: None,
         };
         assert!(scheme.validate().is_err());
+    }
+
+    #[test]
+    fn a_manifest_shaped_recipe_parses() {
+        // The exact shape a manifest declares: flat `sorted_vars`, string unit
+        // variants, `{ in = ..., name = ... }` placements.
+        let value = serde_json::json!({
+            "algorithm": "hmac_sha256",
+            "encoding": "hex_lower",
+            "separator": "&",
+            "parts": [{ "kind": "sorted_vars", "names": ["appid", "functionId", "t"] }],
+            "placement": { "in": "query", "name": "sign" },
+            "timestamp_placement": { "in": "query", "name": "t" },
+            "key_from": "secret"
+        });
+        let scheme: SigningScheme = serde_json::from_value(value).expect("manifest shape must parse");
+        assert!(scheme.validate().is_ok());
     }
 }

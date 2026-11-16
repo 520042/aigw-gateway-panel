@@ -58,6 +58,8 @@ pub struct TransportProfile {
     pub api_version: Option<String>,
     /// Renames/relocations applied to the outbound request body only.
     pub request_fields: RequestFieldMap,
+    /// How the request is signed, when the upstream wants a computed signature.
+    pub signing: Option<signing::SigningScheme>,
 }
 
 /// Upstream names for canonical request fields, plus constant additions.
@@ -95,6 +97,7 @@ impl Default for TransportProfile {
             api_version_header: None,
             api_version: None,
             request_fields: RequestFieldMap::default(),
+            signing: None,
         }
     }
 }
@@ -230,6 +233,7 @@ impl OpenAiRelay {
     ) -> Result<Vec<String>, RelayError> {
         validate_profile(profile)?;
         let url = security::endpoint_with_path(source, &profile.models_path)?;
+        let (url, signed) = self.sign_url(source, profile, url, "GET", String::new(), secret)?;
         let request = authenticate_with(
             self.client(source).get(url),
             source.auth_kind,
@@ -238,6 +242,7 @@ impl OpenAiRelay {
         )?
         .header(header::ACCEPT, "application/json")
         .timeout(MODELS_TIMEOUT);
+        let request = apply_signature(request, signed)?;
         let response =
             check_status(request.send().await.map_err(RelayError::from_transport)?).await?;
         let bytes = read_bounded(response, MAX_MODELS_BYTES).await?;
@@ -320,6 +325,7 @@ impl OpenAiRelay {
         };
         adjust(&mut object);
         let body = serde_json::Value::Object(object);
+        let (url, signed) = self.sign_url(source, profile, url, "POST", body.to_string(), secret)?;
         let outbound = authenticate_with(
             self.client(source).post(url),
             source.auth_kind,
@@ -333,9 +339,75 @@ impl OpenAiRelay {
             } else {
                 "application/json"
             },
-        )
-        .json(&body);
+        );
+        let outbound = apply_signature(outbound, signed)?;
+        let outbound = outbound.json(&body);
         check_status(outbound.send().await.map_err(RelayError::from_transport)?).await
+    }
+
+    /// Compute the signature for one request and attach it to the URL.
+    ///
+    /// Signing happens after the body is final, because the body may be part of
+    /// the canonical string. Returning the possibly-augmented URL keeps the query
+    /// and header placements in one place instead of threading a mutable request
+    /// builder through every caller.
+    fn sign_url(
+        &self,
+        source: &Source,
+        profile: &TransportProfile,
+        url: url::Url,
+        method: &str,
+        body: String,
+        secret: Option<&str>,
+    ) -> Result<(url::Url, Option<signing::Signed>), RelayError> {
+        let Some(scheme) = &profile.signing else {
+            return Ok((url, None));
+        };
+        let key = signing_key(scheme, secret)?;
+        let path = url.path().to_owned();
+        let query = url.query().unwrap_or("").to_owned();
+        // Manifest constants first, then `source_id`, so a manifest cannot
+        // shadow an identity value the gateway owns.
+        let mut vars: Vec<(&str, &str)> = scheme
+            .vars
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_str()))
+            .collect();
+        vars.push(("source_id", source.id.as_str()));
+        let signed = scheme
+            .sign(
+                &signing::SignInput {
+                    method,
+                    path: &path,
+                    query: &query,
+                    body: &body,
+                    // Constants from the manifest (an app id, a function name)
+                    // plus the source id. Both are non-secret identifiers; the
+                    // credential is supplied separately as the signing key.
+                    vars,
+                    // Wall-clock milliseconds. A platform that signs a timestamp
+                    // compares it with its own clock, so this must be real time —
+                    // a monotonic counter would fail the signature.
+                    timestamp_ms: std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|elapsed| elapsed.as_millis() as u64)
+                        .unwrap_or(0),
+                },
+                &key,
+            )
+            .map_err(|_| RelayError::new("invalid_plugin_profile", 500, false))?;
+        match &signed.placement {
+            signing::Placement::Query { name } => {
+                let mut url = url;
+                url.query_pairs_mut().append_pair(name, &signed.signature);
+                if let Some(timestamp) = &signed.timestamp {
+                    url.query_pairs_mut().append_pair("t", timestamp);
+                }
+                Ok((url, None))
+            }
+            // A header placement is applied to the request builder instead.
+            signing::Placement::Header { .. } => Ok((url, Some(signed))),
+        }
     }
 
     /// A JSON endpoint the gateway calls as part of a *login* exchange, not as
@@ -724,6 +796,70 @@ fn build_client(allow_private: bool) -> Result<Client, RelayError> {
         )))
         .build()
         .map_err(|_| RelayError::new("relay_initialization_failed", 500, false))
+}
+
+/// Resolve the key a signing scheme uses.
+///
+/// `secret` means the source's own credential. `fixed:<value>` is a published
+/// protocol constant that ships inside the platform's own client: it identifies
+/// the client and authorises nothing by itself, so it is written into the
+/// manifest rather than stored as a credential. Anything else is a manifest bug
+/// and fails closed — signing with the wrong key would look like an expired
+/// account.
+fn signing_key(scheme: &signing::SigningScheme, secret: Option<&str>) -> Result<String, RelayError> {
+    let invalid = || RelayError::new("invalid_plugin_profile", 500, false);
+    match scheme.key_from.as_deref() {
+        // The default is the account credential: that is what a real signature is
+        // for.
+        None | Some("secret") => secret
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned)
+            .ok_or_else(|| RelayError::new("source_secret_missing", 503, false)),
+        Some(fixed) => fixed
+            .strip_prefix("fixed:")
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned)
+            .ok_or_else(invalid),
+    }
+}
+
+/// Attach a header-placed signature to an outbound request.
+fn apply_signature(
+    mut request: RequestBuilder,
+    signed: Option<signing::Signed>,
+) -> Result<RequestBuilder, RelayError> {
+    let Some(signed) = signed else {
+        return Ok(request);
+    };
+    if let signing::Placement::Header { name } = &signed.placement {
+        request = set_sensitive_header(request, name, &signed.signature)?;
+    }
+    if let Some(signing::Placement::Header { name }) = &signed.timestamp_placement {
+        if let Some(timestamp) = signed.timestamp.as_deref() {
+            request = set_sensitive_header(request, name, timestamp)?;
+        }
+    }
+    if let Some(signing::Placement::Header { name }) = &signed.key_placement {
+        if let Some(key) = signed.resolved_key.as_deref() {
+            request = set_sensitive_header(request, name, key)?;
+        }
+    }
+    Ok(request)
+}
+
+/// Set a header whose value derives from a credential, so it must never be
+/// logged.
+fn set_sensitive_header(
+    request: RequestBuilder,
+    name: &str,
+    value: &str,
+) -> Result<RequestBuilder, RelayError> {
+    let name = header::HeaderName::from_bytes(name.as_bytes())
+        .map_err(|_| RelayError::new("invalid_plugin_profile", 500, false))?;
+    let mut value = header::HeaderValue::from_str(value)
+        .map_err(|_| RelayError::new("invalid_plugin_profile", 500, false))?;
+    value.set_sensitive(true);
+    Ok(request.header(name, value))
 }
 
 fn bearer_value(secret: &str) -> Result<header::HeaderValue, RelayError> {

@@ -335,6 +335,15 @@ pub struct ProtocolProfile {
     /// this is request preparation only, never response decoding.
     #[serde(default)]
     pub request_fields: RequestFieldMap,
+    /// How the request is signed, for upstreams that want a computed signature
+    /// instead of (or in addition to) a bearer token.
+    ///
+    /// Kept as raw JSON here and interpreted by the relay, so the plugin contract
+    /// does not depend on the transport crate. It is validated when the manifest
+    /// is loaded: a scheme that cannot be computed correctly must fail there, not
+    /// surface as a 401 that looks like an expired credential.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signing: Option<serde_json::Value>,
 }
 
 /// How canonical request fields are named in the upstream body.
@@ -375,6 +384,7 @@ impl Default for ProtocolProfile {
             api_version_header: None,
             api_version: None,
             request_fields: RequestFieldMap::default(),
+            signing: None,
         }
     }
 }
@@ -397,6 +407,48 @@ impl ProtocolProfile {
         }
         if let Some(header) = &self.auth_header {
             validate_header_name("protocol_profile.auth_header", header)?;
+        }
+        // A signing scheme must be structurally sound. The full recipe lives in
+        // the transport crate (this contract must not depend on it), so what is
+        // checked here is the part that decides whether the scheme is usable at
+        // all: the algorithm and encoding are known, there are parts, and a
+        // placement names its target. The relay validates the rest when the
+        // manifest's scheme is parsed, and refuses to register the plugin if it
+        // cannot be computed — a wrong signature must never reach a request,
+        // because a 401 looks exactly like an expired credential.
+        if let Some(signing) = &self.signing {
+            let invalid = |reason: &str| PluginError::InvalidField {
+                field: "protocol_profile.signing".into(),
+                reason: reason.into(),
+            };
+            let object = signing
+                .as_object()
+                .ok_or_else(|| invalid("must be a table"))?;
+            let algorithm = object.get("algorithm").and_then(|v| v.as_str()).unwrap_or("");
+            if !matches!(algorithm, "hmac_sha256" | "sha256") {
+                return Err(invalid("algorithm must be hmac_sha256 or sha256"));
+            }
+            let encoding = object.get("encoding").and_then(|v| v.as_str()).unwrap_or("");
+            if !matches!(encoding, "hex_lower" | "base64") {
+                return Err(invalid("encoding must be hex_lower or base64"));
+            }
+            match object.get("parts").and_then(|v| v.as_array()) {
+                Some(parts) if !parts.is_empty() && parts.len() <= 16 => {}
+                _ => return Err(invalid("parts must be a non-empty list (max 16)")),
+            }
+            // A placement must say where the signature goes.
+            let placement = object
+                .get("placement")
+                .and_then(|v| v.as_object())
+                .ok_or_else(|| invalid("placement is required"))?;
+            let placement_in = placement.get("in").and_then(|v| v.as_str()).unwrap_or("");
+            if !matches!(placement_in, "header" | "query") {
+                return Err(invalid("placement.in must be header or query"));
+            }
+            let placement_name = placement.get("name").and_then(|v| v.as_str()).unwrap_or("");
+            if placement_name.trim().is_empty() {
+                return Err(invalid("placement.name is required"));
+            }
         }
         // A version header is a pair: a name without a value silently sends nothing.
         match (&self.api_version_header, &self.api_version) {
