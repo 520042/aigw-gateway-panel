@@ -54,6 +54,36 @@ impl WorkBuddyConnector {
     pub const CHAT_PATH: &'static str = "v2/chat/completions";
 }
 
+/// Cline (WorkOS device code, then a Cline-specific exchange).
+///
+/// Cline authenticates through WorkOS's standard RFC 8628 device flow, but the
+/// WorkOS token is not what Cline's API accepts: it must first be exchanged at
+/// Cline's own `/auth/register` endpoint. That extra step is why this is a
+/// platform connector rather than the generic device-code flow.
+///
+/// Source of truth: the main project's `aigw2/crates/aigw-relay/src/auth_login.rs`
+/// (`cline_start` / `cline_register`) and `_refs/luawei1-cline2api`.
+pub const PLATFORM_CLINE: &str = "cline";
+
+pub struct ClineConnector;
+
+impl ClineConnector {
+    /// WorkOS public client id used by the Cline distribution.
+    pub const WORKOS_CLIENT_ID: &'static str = "client_01K3A541FN8TA3EPPHTD2325AR";
+    /// Where a device authorization starts.
+    pub const DEVICE_URL: &'static str = "https://api.workos.com/user_management/authorize/device";
+    /// Where the device code is redeemed for a WorkOS token.
+    pub const AUTHENTICATE_URL: &'static str = "https://api.workos.com/user_management/authenticate";
+    /// Cline's own API base, which is what requests are actually sent to.
+    pub const API_BASE: &'static str = "https://api.cline.bot/api/v1";
+    /// Exchanges a WorkOS token pair for Cline's own token pair.
+    pub const REGISTER_PATH: &'static str = "/auth/register";
+    /// The grant type RFC 8628 defines for polling.
+    pub const DEVICE_GRANT: &'static str = "urn:ietf:params:oauth:grant-type:device_code";
+    /// The platform rate-limits polling below this interval.
+    pub const MIN_POLL_SECS: u64 = 5;
+}
+
 /// Fixed parameters of the Claude Code subscription connector.
 ///
 /// Source of truth: `_refs/Wei-Shaw-sub2api` (`backend/internal/pkg/oauth`,

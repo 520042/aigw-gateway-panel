@@ -37,6 +37,9 @@ const seenHeaders = [];
 
 // A stand-in for the platform: same paths, same shape, same header demands.
 const platform = createServer((req, res) => {
+  let bodyText = '';
+  req.on('data', chunk => (bodyText += chunk));
+  req.on('end', () => {
   const url = new URL(req.url, 'http://127.0.0.1');
   seenHeaders.push({
     path: url.pathname,
@@ -44,14 +47,69 @@ const platform = createServer((req, res) => {
     referer: req.headers.referer,
     userAgent: req.headers['user-agent'],
   });
-  // The real edge rejects a request that does not look like its own CLI.
+  // WorkBuddy's edge rejects a request that does not look like its own CLI.
+  // Cline's WorkOS endpoints are ordinary OAuth endpoints and demand no such
+  // headers, so the check is scoped to the WorkBuddy paths.
+  const wantsCliHeaders = url.pathname.startsWith('/v2/plugin/auth/');
   const looksLikeCli = String(req.headers['user-agent'] ?? '').includes('CLI/')
     && Boolean(req.headers.origin)
     && Boolean(req.headers.referer);
-  if (!looksLikeCli) {
+  if (wantsCliHeaders && !looksLikeCli) {
     res.statusCode = 403;
     res.setHeader('content-type', 'application/json');
     return res.end(JSON.stringify({ error: 'edge rejected' }));
+  }
+  // Cline: WorkOS device authorization, then Cline's own register exchange.
+  if (url.pathname === '/authorize/device') {
+    const deviceCode = 'dev_' + randomBytes(6).toString('hex');
+    issued.set(deviceCode, { redeemed: false, cline: true });
+    res.setHeader('content-type', 'application/json');
+    return res.end(JSON.stringify({
+      device_code: deviceCode,
+      user_code: 'WXYZ-1234',
+      verification_uri: 'https://workos.example/device',
+      verification_uri_complete: 'https://workos.example/device?code=WXYZ-1234',
+      interval: 5,
+    }));
+  }
+  if (url.pathname === '/authenticate') {
+    const code = new URLSearchParams(String(bodyText)).get('device_code');
+    const record = issued.get(code);
+    if (!record || !record.cline) {
+      res.statusCode = 400;
+      res.setHeader('content-type', 'application/json');
+      return res.end(JSON.stringify({ error: 'invalid_grant' }));
+    }
+    // RFC 8628: pending is a normal answer, not a failure.
+    if (!operatorFinished) {
+      res.setHeader('content-type', 'application/json');
+      return res.end(JSON.stringify({ error: 'authorization_pending' }));
+    }
+    if (record.redeemed) {
+      res.statusCode = 400;
+      res.setHeader('content-type', 'application/json');
+      return res.end(JSON.stringify({ error: 'expired_token' }));
+    }
+    record.redeemed = true;
+    res.setHeader('content-type', 'application/json');
+    return res.end(JSON.stringify({
+      access_token: 'wos-' + randomBytes(8).toString('hex'),
+      refresh_token: 'wosr-' + randomBytes(8).toString('hex'),
+    }));
+  }
+  if (url.pathname === '/auth/register') {
+    // Cline's own exchange: a WorkOS token is not accepted by Cline's API.
+    const payload = JSON.parse(String(bodyText || '{}'));
+    if (!String(payload.accessToken ?? '').startsWith('wos-')) {
+      res.statusCode = 400;
+      res.setHeader('content-type', 'application/json');
+      return res.end(JSON.stringify({ error: 'invalid workos token' }));
+    }
+    res.setHeader('content-type', 'application/json');
+    return res.end(JSON.stringify({
+      accessToken: 'cline-' + randomBytes(8).toString('hex'),
+      refreshToken: 'cliner-' + randomBytes(8).toString('hex'),
+    }));
   }
   if (url.pathname === '/v2/plugin/auth/state') {
     const state = 'st_' + randomBytes(6).toString('hex');
@@ -88,6 +146,7 @@ const platform = createServer((req, res) => {
   }
   res.statusCode = 404;
   res.end('{}');
+  });
 });
 const listen = server => new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(server.address().port)));
 
@@ -208,6 +267,44 @@ try {
   assert.equal((await api(`/subscriptions/login/${second.value.login_id}`)).status, 410);
   assert.equal((await api('/subscriptions')).value.length, 1, 'cancelling must not create an account');
   pass('an abandoned login can be cancelled and leaves no account');
+
+  // 9. Cline uses the standard device flow but needs a second exchange: its API
+  //    rejects a WorkOS token, so the gateway registers the pair at Cline's own
+  //    endpoint during the login rather than leaving it as a later fix-up.
+  const clineStart = await api('/subscriptions/login', 'POST', { platform: 'cline', name: 'Cline 账号' });
+  assert.equal(clineStart.status, 200, JSON.stringify(clineStart.value));
+  assert.equal(clineStart.value.platform, 'cline');
+  // A device flow shows a short code the operator types.
+  assert.equal(clineStart.value.detail.user_code, 'WXYZ-1234');
+  assert.ok(clineStart.value.detail.verification_uri.startsWith('https://workos.example/'));
+  pass('starting a Cline login returns a device code and verification URI');
+
+  // Pending before the operator finishes: RFC 8628's authorization_pending is a
+  // normal state, and treating it as an error would abort a working login.
+  operatorFinished = false;
+  const clinePending = await api(`/subscriptions/login/${clineStart.value.login_id}`);
+  assert.equal(clinePending.status, 200, JSON.stringify(clinePending.value));
+  assert.equal(clinePending.value.status, 'pending');
+  const beforeCline = (await api('/subscriptions')).value.length;
+  pass('a pending Cline poll reports pending rather than failing');
+
+  // After the operator finishes, the WorkOS token is exchanged at Cline and the
+  // resulting account is Cline's own credential, not the WorkOS one.
+  operatorFinished = true;
+  const clineDone = await api(`/subscriptions/login/${clineStart.value.login_id}`);
+  assert.equal(clineDone.status, 200, JSON.stringify(clineDone.value));
+  assert.equal(clineDone.value.status, 'authorized');
+  const afterCline = (await api('/subscriptions')).value;
+  assert.equal(afterCline.length, beforeCline + 1);
+  const clineAccount = afterCline.find(account => account.platform === 'cline');
+  assert.ok(clineAccount, JSON.stringify(afterCline));
+  pass('a finished Cline login creates an account of its own platform');
+
+  // 10. A platform this build does not implement is still refused.
+  const other = await api('/subscriptions/login', 'POST', { platform: 'some_future_platform', name: 'x' });
+  assert.equal(other.status, 400);
+  assert.equal(other.value.error.code, 'PLATFORM_UNSUPPORTED');
+  pass('an unimplemented platform is still refused');
 
   console.log(`RESULT ${checks} device login checks passed`);
 } finally {

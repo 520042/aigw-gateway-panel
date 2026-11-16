@@ -20,7 +20,7 @@ use axum::{
     extract::{Path, State},
     Json,
 };
-use gateway_domain::{new_id, now_ms, PLATFORM_WORKBUDDY, WorkBuddyConnector};
+use gateway_domain::{new_id, now_ms, PLATFORM_CLINE, PLATFORM_WORKBUDDY, WorkBuddyConnector};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
@@ -71,8 +71,11 @@ struct Pending {
 #[derive(Debug, Clone)]
 struct Outcome {
     access_token: String,
-    /// Which domain the account belongs to. The platform rejects a request
-    /// whose `X-Domain` does not match the account, so this travels with the
+    /// A renewal token, when the platform issues one. Cline does; the WorkBuddy
+    /// lane does not, and requires a fresh login instead.
+    refresh_token: Option<String>,
+    /// Which domain the account belongs to. WorkBuddy rejects a request whose
+    /// `X-Domain` does not match the account, so this travels with the
     /// credential rather than being guessed per request.
     domain: Option<String>,
 }
@@ -134,22 +137,40 @@ pub async fn start(
     State(state): State<GatewayContext>,
     Json(input): Json<LoginStartInput>,
 ) -> Result<Json<Value>, ApiError> {
-    if input.platform != PLATFORM_WORKBUDDY {
-        // Naming anything else is a client error, not a silent fallback: the
-        // endpoints and headers below belong to one specific platform.
-        return Err(ApiError::new(400, "PLATFORM_UNSUPPORTED"));
-    }
     let name = input.name.trim().to_owned();
     if name.is_empty() || name.len() > 120 {
         return Err(ApiError::new(400, "INVALID_LOGIN_REQUEST"));
     }
-    let (auth_state, auth_url) = begin_workbuddy(&state).await?;
+    // Only platforms whose flow this build actually implements. Naming anything
+    // else is a client error, never a silent fallback to another platform's
+    // endpoints: the credentials would be handed to the wrong host.
+    let (platform, secret_state, auth_url, extra) = match input.platform.as_str() {
+        PLATFORM_WORKBUDDY => {
+            let (auth_state, auth_url) = begin_workbuddy(&state).await?;
+            // The WorkBuddy flow shows a URL and needs nothing else.
+            (PLATFORM_WORKBUDDY, auth_state, auth_url, Value::Null)
+        }
+        PLATFORM_CLINE => {
+            let began = begin_cline(&state).await?;
+            (
+                PLATFORM_CLINE,
+                began.device_code,
+                began.verification_uri.clone(),
+                // A device flow shows a short code for the operator to type.
+                json!({
+                    "user_code": began.user_code,
+                    "verification_uri": began.verification_uri,
+                }),
+            )
+        }
+        _ => return Err(ApiError::new(400, "PLATFORM_UNSUPPORTED")),
+    };
     let id = state
         .login_flows
         .insert(Pending {
             created: Instant::now(),
-            platform: PLATFORM_WORKBUDDY.to_owned(),
-            state: auth_state,
+            platform: platform.to_owned(),
+            state: secret_state,
             auth_url: auth_url.clone(),
             name,
             outcome: None,
@@ -157,12 +178,13 @@ pub async fn start(
         .await?;
     Ok(Json(json!({
         "login_id": id,
-        "platform": PLATFORM_WORKBUDDY,
+        "platform": platform,
         "authorize_url": auth_url,
         // The operator must open this in their own browser; the gateway never
         // sees their password and never drives a browser.
         "instruction": "Open authorize_url in a browser, finish signing in, then poll this login.",
         "expires_in": PENDING_TTL.as_secs(),
+        "detail": extra,
     })))
 }
 
@@ -179,7 +201,15 @@ pub async fn poll(
     if entry.outcome.is_some() {
         return Ok(Json(json!({"status": "authorized"})));
     }
-    match fetch_workbuddy_token(&state, &entry.state).await {
+    // Each platform answers its own poll; the shape of the exchange differs even
+    // though the outer state machine is shared.
+    let attempt = match entry.platform.as_str() {
+        PLATFORM_WORKBUDDY => fetch_workbuddy_token(&state, &entry.state).await,
+        PLATFORM_CLINE => fetch_cline_token(&state, &entry.state).await,
+        // An entry whose platform is no longer implemented cannot be progressed.
+        _ => Err("unsupported platform".to_owned()),
+    };
+    match attempt {
         Ok(Some(outcome)) => {
             state.login_flows.set_outcome(&id, outcome.clone()).await;
             // Consume on success: one attempt yields one account, and a replayed
@@ -223,6 +253,182 @@ pub async fn cancel(
 ) -> Result<Json<Value>, ApiError> {
     state.login_flows.take(&id).await;
     Ok(Json(json!({"cancelled": true})))
+}
+
+/// What a started device flow hands back.
+struct ClineStart {
+    device_code: String,
+    user_code: String,
+    verification_uri: String,
+}
+
+/// Base URL for Cline's login endpoints, with the same test-only override as
+/// the WorkBuddy connector.
+fn cline_base() -> String {
+    if let Ok(overridden) = std::env::var("GATEWAY_LOGIN_PLATFORM_BASE") {
+        if overridden.starts_with("http://127.0.0.1:") || overridden.starts_with("http://localhost:")
+        {
+            return overridden;
+        }
+    }
+    gateway_domain::ClineConnector::API_BASE.to_owned()
+}
+
+/// Ask WorkOS for a device code (RFC 8628).
+async fn begin_cline(state: &GatewayContext) -> Result<ClineStart, ApiError> {
+    use gateway_domain::ClineConnector;
+    // The device endpoint is on WorkOS, the exchange is on Cline: two different
+    // hosts, and the test override points both at the simulated platform.
+    let device_url = if cline_base().contains("127.0.0.1") || cline_base().contains("localhost") {
+        format!("{}/authorize/device", cline_base())
+    } else {
+        ClineConnector::DEVICE_URL.to_owned()
+    };
+    let body = state
+        .relay
+        .device_login_request(
+            &device_url,
+            reqwest::Method::POST,
+            &[
+                ("Accept", "application/json"),
+                ("Content-Type", "application/x-www-form-urlencoded"),
+            ],
+            Some(&format!("client_id={}", ClineConnector::WORKOS_CLIENT_ID)),
+        )
+        .await
+        .map_err(|_| ApiError::new(502, "LOGIN_START_FAILED"))?;
+    let device_code = body
+        .get("device_code")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| ApiError::new(502, "LOGIN_START_FAILED"))?
+        .to_owned();
+    let user_code = body
+        .get("user_code")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| ApiError::new(502, "LOGIN_START_FAILED"))?
+        .to_owned();
+    // Prefer the URI that already carries the code, so the operator does not have
+    // to type it; the plain verification URI is the fallback.
+    let verification_uri = body
+        .get("verification_uri_complete")
+        .or_else(|| body.get("verification_uri"))
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| ApiError::new(502, "LOGIN_START_FAILED"))?
+        .to_owned();
+    Ok(ClineStart {
+        device_code,
+        user_code,
+        verification_uri,
+    })
+}
+
+/// Poll WorkOS for a token, then exchange it at Cline.
+///
+/// Cline's API does not accept a WorkOS token directly: the pair must be
+/// registered at Cline's own endpoint first. Skipping that step yields a
+/// credential that looks valid and fails every call, so the exchange is part of
+/// the login rather than a later fix-up.
+async fn fetch_cline_token(
+    state: &GatewayContext,
+    device_code: &str,
+) -> Result<Option<Outcome>, String> {
+    use gateway_domain::ClineConnector;
+    let loopback = cline_base().contains("127.0.0.1") || cline_base().contains("localhost");
+    let authenticate_url = if loopback {
+        format!("{}/authenticate", cline_base())
+    } else {
+        ClineConnector::AUTHENTICATE_URL.to_owned()
+    };
+    let form = format!(
+        "grant_type={}&device_code={}&client_id={}",
+        urlencode(ClineConnector::DEVICE_GRANT),
+        urlencode(device_code),
+        // The poll must present the same client the authorization was started
+        // for, or WorkOS treats it as a different application.
+        urlencode(ClineConnector::WORKOS_CLIENT_ID)
+    );
+    let body = state
+        .relay
+        .device_login_request(
+            &authenticate_url,
+            reqwest::Method::POST,
+            &[
+                ("Accept", "application/json"),
+                ("Content-Type", "application/x-www-form-urlencoded"),
+            ],
+            Some(&form),
+        )
+        .await
+        .map_err(|_| "login request failed".to_owned())?;
+    // RFC 8628: `authorization_pending` means "keep polling", and it is a normal
+    // state, not a failure.
+    if body.get("error").and_then(Value::as_str) == Some("authorization_pending") {
+        return Ok(None);
+    }
+    let workos_access = body
+        .get("access_token")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty());
+    let Some(workos_access) = workos_access else {
+        return Ok(None);
+    };
+    let workos_refresh = body
+        .get("refresh_token")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    // Exchange for Cline's own pair.
+    let register_url = format!("{}{}", cline_base(), ClineConnector::REGISTER_PATH);
+    let payload = json!({
+        "accessToken": workos_access,
+        "refreshToken": workos_refresh,
+    })
+    .to_string();
+    let registered = state
+        .relay
+        .device_login_request(
+            &register_url,
+            reqwest::Method::POST,
+            &[("Accept", "application/json"), ("Content-Type", "application/json")],
+            Some(&payload),
+        )
+        .await
+        .map_err(|_| "cline register failed".to_owned())?;
+    let access = registered
+        .get("accessToken")
+        .or_else(|| registered.get("access_token"))
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty() && value.len() <= 8192)
+        .ok_or_else(|| "cline register returned no token".to_owned())?;
+    let refresh = registered
+        .get("refreshToken")
+        .or_else(|| registered.get("refresh_token"))
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty() && value.len() <= 8192)
+        .map(str::to_owned)
+        .or_else(|| (!workos_refresh.is_empty()).then(|| workos_refresh.to_owned()));
+    Ok(Some(Outcome {
+        access_token: access.to_owned(),
+        refresh_token: refresh,
+        // Cline has no per-account domain to carry.
+        domain: None,
+    }))
+}
+
+/// Percent-encode a form value.
+fn urlencode(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char)
+            }
+            other => out.push_str(&format!("%{other:02X}")),
+        }
+    }
+    out
 }
 
 /// Ask the platform for a device-authorization state.
@@ -322,6 +528,9 @@ async fn fetch_workbuddy_token(
         .map(str::to_owned);
     Ok(Some(Outcome {
         access_token: token.to_owned(),
+        // This lane issues no renewal token: when it dies the operator logs in
+        // again, which the console can drive.
+        refresh_token: None,
         domain,
     }))
 }
@@ -340,7 +549,7 @@ async fn create_account(
     let credential = gateway_domain::StoredSubscriptionCredential {
         platform: entry.platform.clone(),
         access_token: outcome.access_token.clone(),
-        refresh_token: None,
+        refresh_token: outcome.refresh_token.clone(),
         // The platform does not report a lifetime; the main project observed
         // about 27 days. Recording no expiry would hide that the token does
         // die, so nothing is claimed here and the operator re-logs in when the
