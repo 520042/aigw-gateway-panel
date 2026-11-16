@@ -431,25 +431,8 @@ impl ProtocolProfile {
         // `host`, `content-length` or `authorization` from a manifest would let
         // one plugin break every request or bypass the credential logic.
         for (name, value) in &self.fixed_headers {
-            validate_header_name("protocol_profile.fixed_headers", name)?;
+            validate_fixed_header_name(name)?;
             validate_header_value("protocol_profile.fixed_headers", value)?;
-            let lowered = name.to_ascii_lowercase();
-            const RESERVED: [&str; 8] = [
-                "host",
-                "content-length",
-                "content-type",
-                "transfer-encoding",
-                "connection",
-                "authorization",
-                "cookie",
-                "accept",
-            ];
-            if RESERVED.contains(&lowered.as_str()) {
-                return Err(PluginError::InvalidField {
-                    field: "protocol_profile.fixed_headers".into(),
-                    reason: format!("{name} is set by the gateway, not by a manifest"),
-                });
-            }
         }
         // A signing scheme must be structurally sound. The full recipe lives in
         // the transport crate (this contract must not depend on it), so what is
@@ -888,6 +871,56 @@ fn validate_relative_path(field: &str, value: &str) -> Result<(), PluginError> {
         .any(|segment| segment == ".." || segment == ".")
     {
         return Err(reject("must not contain dot segments"));
+    }
+    Ok(())
+}
+
+/// Validate a name from `fixed_headers`.
+///
+/// Deliberately not [`validate_header_name`]: that one refuses `origin` and
+/// `referer` because they are used to check where a *credential* may be sent, and
+/// a credential placement must not spoof them. A fixed header is different — it is
+/// client metadata the upstream gates on, and `Origin`/`Referer` are exactly what
+/// several platforms require. What is still refused is anything that would break
+/// framing or take over the credential.
+fn validate_fixed_header_name(value: &str) -> Result<(), PluginError> {
+    let reject = |reason: &str| PluginError::InvalidField {
+        field: "protocol_profile.fixed_headers".into(),
+        reason: reason.into(),
+    };
+    if value.is_empty() || value.len() > 64 {
+        return Err(reject("must be a non-empty header name"));
+    }
+    if !value
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    {
+        return Err(reject("must be a valid header name"));
+    }
+    if [
+        "host",
+        "content-length",
+        "content-type",
+        "transfer-encoding",
+        "connection",
+        "accept",
+        "te",
+        "trailer",
+        "upgrade",
+        "keep-alive",
+        "proxy-authorization",
+        "proxy-authenticate",
+        "expect",
+        "authorization",
+        "cookie",
+        "x-gateway-admin",
+    ]
+    .iter()
+    .any(|reserved| value.eq_ignore_ascii_case(reserved))
+    {
+        return Err(reject(&format!(
+            "{value} is set by the gateway, not by a manifest"
+        )));
     }
     Ok(())
 }

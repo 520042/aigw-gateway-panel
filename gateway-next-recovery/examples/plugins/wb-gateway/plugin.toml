@@ -1,0 +1,115 @@
+# WorkBuddy / CodeBuddy —— 客户端反代的真实来源
+#
+# 来源：主项目 `aigw2/providers/wb-gateway.toml` + `crates/aigw-relay/src/lib.rs` 的
+# `apply_wb_headers`（对齐 Agent2API 5.8.4 的 mitmproxy 抓包）。
+#
+# 这条来源在本仓库里完成过真实验收（见 SOURCE-MATRIX 3b），但当时的 token 是从主
+# 项目导出的。登录链路已在 `/api/v1/subscriptions/login` 里实现（platform=workbuddy），
+# 过期后可在控制台重新授权。
+#
+# 上游按**官方客户端特征**做风控，缺任一关键头会回 400 或错误码 11-128
+# （「可能不是官方客户端发出的」）。因此这里声明了整族客户端头。
+#
+# ## 头族的三种取值，全部用占位符表达
+#
+# 1. **每请求必须换新**：消息 id、请求 id、B3 trace、traceparent。
+#    `X-Conversation-ID` 例外，见下。
+# 2. **必须按凭据稳定**：`X-User-Id`、`X-Machine-ID`。
+#    每请求都变的身份值本身就是网关指纹，反而更像异常。
+# 3. **固定协议常量**：UA、版本号、产品名、Accept-Language。
+#
+# ## 已知限制
+#
+# `X-Conversation-ID` 在上游用于**提示词缓存分桶**：每请求换 id 会让长对话的前缀
+# 缓存命中率归零，积分多花约 3 倍。这个值需要「按对话前缀恒定派生」（对请求体做
+# 哈希），**manifest 无法表达**——它需要读取请求体并计算。
+#
+# 现在用 `${random:32}` 代替：能接入、能调用，但长对话会多花积分。要修这一点
+# 需要给宿主加「按请求体派生头」的能力（见 ONBOARDING-PLAN）。
+id = "wb-gateway"
+version = "1.0.0"
+api_version = 1
+adapter_kind = "openai_compatible"
+
+name = { default = "WorkBuddy (China)", translations = { "zh-CN" = "WorkBuddy 国内站" } }
+description = { default = "WorkBuddy client relay: official-client header family, streaming only. Use the login flow to authorize.", translations = { "zh-CN" = "WorkBuddy 客户端反代：官方客户端头族，仅流式。用登录流程授权。" } }
+
+log_fields = ["request_id", "model", "status_code", "duration_ms"]
+
+[capabilities]
+chat = true
+streaming = true
+# The upstream refuses non-streaming requests outright.
+streaming_only = true
+tool_calling = true
+embeddings = false
+vision = false
+reranking = false
+logs_sensitive_data = false
+
+[[auth_schema.fields]]
+id = "api_key"
+label = { default = "Device-authorization token", translations = { "zh-CN" = "设备授权令牌" } }
+kind = "secret"
+required = true
+sensitive = true
+description = { default = "The accessToken from the device-authorization flow (~27 days). Use the console's login flow rather than pasting one by hand.", translations = { "zh-CN" = "设备授权流程签发的 accessToken（约 27 天）。建议用控制台的登录流程获取，不要手工粘贴。" } }
+
+[[source_schema.fields]]
+id = "base_url"
+label = { default = "Relay origin", translations = { "zh-CN" = "反代根地址" } }
+kind = "url"
+required = true
+sensitive = false
+description = { default = "copilot.tencent.com; the /v2 path below is appended to it.", translations = { "zh-CN" = "copilot.tencent.com；下方 /v2 路径会拼接在其后。" } }
+
+[[source_schema.fields]]
+id = "allow_private"
+label = { default = "Allow private network", translations = { "zh-CN" = "允许内网地址" } }
+kind = "boolean"
+required = false
+sensitive = false
+
+[model_policy]
+allow_custom = true
+models = [
+    "auto", "hy4-preview", "hy3", "hy3-x",
+    "deepseek-v4.1-flash", "deepseek-v4-pro", "deepseek-v4-flash",
+    "glm-5.3", "glm-5.3-flash", "glm-5.2", "glm-5.1", "glm-5v-turbo",
+    "kimi-k3-1", "kimi-k2.8-preview", "kimi-k2.7", "kimi-k2.6",
+    "minimax-m3",
+]
+
+[protocol_profile]
+chat_path = "v2/chat/completions"
+models_path = "v2/user_info"
+auth_placement = "bearer"
+
+[protocol_profile.fixed_headers]
+"User-Agent" = "WorkBuddy/5.5.4 WorkBuddy/5.5.4 CLI/2.137.1"
+"X-IDE-Name" = "WorkBuddy"
+"X-IDE-Type" = "WorkBuddy"
+"X-IDE-Version" = "5.5.4"
+"X-Product" = "SaaS"
+"X-CodeBuddy-Request" = "1"
+"X-Requested-With" = "XMLHttpRequest"
+"Accept-Language" = "zh-CN"
+"X-Private-Data" = "true"
+"X-Agent-Intent" = "craft"
+"X-Agent-Purpose" = "conversation"
+"X-Agent-Type" = "main"
+"Origin" = "https://copilot.tencent.com"
+"Referer" = "https://copilot.tencent.com/"
+# Identity derived from the credential: stable per account, by design.
+"X-User-Id" = "${secret_hash:16}"
+"X-Machine-ID" = "${secret_hash:36}"
+# Per-request values.
+"X-Conversation-ID" = "${random:32}"
+"X-Conversation-Request-ID" = "${random:32}"
+"X-Root-Request-ID" = "${random:32}"
+"X-Conversation-Message-ID" = "${random:32}"
+"X-Request-ID" = "${random:32}"
+"X-B3-TraceId" = "${random:32}"
+"X-B3-SpanId" = "${random:16}"
+"X-B3-Sampled" = "1"
+"X-Trace-ID" = "${random:32}"

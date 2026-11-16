@@ -247,7 +247,7 @@ impl OpenAiRelay {
         )?
         .header(header::ACCEPT, "application/json")
         .timeout(MODELS_TIMEOUT);
-        let request = apply_fixed_headers(request, profile)?;
+        let request = apply_fixed_headers(request, profile, secret)?;
         let request = apply_signature(request, signed)?;
         let response =
             check_status(request.send().await.map_err(RelayError::from_transport)?).await?;
@@ -338,7 +338,7 @@ impl OpenAiRelay {
             secret,
             profile,
         )?;
-        let outbound = apply_fixed_headers(outbound, profile)?
+        let outbound = apply_fixed_headers(outbound, profile, secret)?
             .header(
                 header::ACCEPT,
                 if request.stream {
@@ -849,31 +849,80 @@ fn signing_key(scheme: &signing::SigningScheme, secret: Option<&str>) -> Result<
 
 /// Apply the manifest's fixed headers.
 ///
-/// One placeholder is recognised: a value of exactly `${traceparent}` is replaced
-/// by a fresh W3C trace context for this request. That exists because one upstream
-/// hangs until timeout when the header is absent *or* reused, so a fixed value
-/// would make the source appear to work once and then stall.
+/// A value may be one of a small set of placeholders, resolved per request:
 ///
-/// Names and values were validated when the manifest loaded, so a failure here
-/// means the profile was built by something other than the loader; it still fails
-/// closed rather than sending a request with a half-built header set.
+/// * `${traceparent}` — a fresh W3C trace context.
+/// * `${random:<n>}` — `n` hex characters of fresh randomness.
+/// * `${secret_hash:<n>}` — `n` leading hex characters of SHA-256(secret).
+///
+/// These exist because several upstreams gate on client metadata that has to be
+/// stable or fresh in a specific way. The trace header must differ per request —
+/// one upstream stalls until timeout when it is absent *or* repeated — while an
+/// identity derived from the credential must be stable across requests, because a
+/// value that changes per request is itself a gateway fingerprint.
+///
+/// Everything else is sent verbatim. Names and values were validated when the
+/// manifest loaded, so a failure here means the profile was built by something
+/// other than the loader; it still fails closed rather than sending a request
+/// with a half-built header set.
 fn apply_fixed_headers(
     mut request: RequestBuilder,
     profile: &TransportProfile,
+    secret: Option<&str>,
 ) -> Result<RequestBuilder, RelayError> {
     for (name, value) in &profile.fixed_headers {
         let header_name = header::HeaderName::from_bytes(name.as_bytes())
             .map_err(|_| RelayError::new("invalid_plugin_profile", 500, false))?;
-        let value = if value == "${traceparent}" {
-            fresh_traceparent()
-        } else {
-            value.clone()
-        };
+        let value = resolve_placeholder(value, secret)?;
         let header_value = header::HeaderValue::from_str(&value)
             .map_err(|_| RelayError::new("invalid_plugin_profile", 500, false))?;
         request = request.header(header_name, header_value);
     }
     Ok(request)
+}
+
+/// Resolve a fixed-header value, substituting a placeholder when the whole value
+/// is one.
+fn resolve_placeholder(value: &str, secret: Option<&str>) -> Result<String, RelayError> {
+    if value == "${traceparent}" {
+        return Ok(fresh_traceparent());
+    }
+    if let Some(rest) = value.strip_prefix("${random:") {
+        let count = rest
+            .strip_suffix('}')
+            .and_then(|digits| digits.parse::<usize>().ok())
+            .filter(|count| (1..=128).contains(count))
+            .ok_or_else(|| RelayError::new("invalid_plugin_profile", 500, false))?;
+        return Ok(random_hex(count));
+    }
+    if let Some(rest) = value.strip_prefix("${secret_hash:") {
+        let count = rest
+            .strip_suffix('}')
+            .and_then(|digits| digits.parse::<usize>().ok())
+            .filter(|count| (1..=64).contains(count))
+            .ok_or_else(|| RelayError::new("invalid_plugin_profile", 500, false))?;
+        let secret = secret
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| RelayError::new("source_secret_missing", 503, false))?;
+        use sha2::{Digest, Sha256};
+        let digest: String = Sha256::digest(secret.as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        return Ok(digest[..count].to_owned());
+    }
+    // Not a placeholder: send as declared.
+    Ok(value.to_owned())
+}
+
+/// `count` hex characters of fresh randomness.
+fn random_hex(count: usize) -> String {
+    use rand::RngCore;
+    let mut bytes = vec![0u8; count.div_ceil(2)];
+    rand::rngs::OsRng.fill_bytes(&mut bytes);
+    let mut out: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    out.truncate(count);
+    out
 }
 
 /// A W3C `traceparent` value: `00-<32 hex>-<16 hex>-01`.

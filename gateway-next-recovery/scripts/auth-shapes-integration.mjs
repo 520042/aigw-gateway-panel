@@ -32,6 +32,10 @@ const upstream = createServer((req, res) => {
     loomyVersion: req.headers['loomy-version'] ?? null,
     traceparent: req.headers.traceparent ?? null,
     path: req.url,
+    userId: req.headers['x-user-id'] ?? null,
+    machineId: req.headers['x-machine-id'] ?? null,
+    conversationId: req.headers['x-conversation-id'] ?? null,
+    ideName: req.headers['x-ide-name'] ?? null,
   };
   if (req.url.includes('/models')) {
     res.setHeader('content-type', 'application/json');
@@ -147,6 +151,28 @@ try {
   assert.equal((await chat(`m1@${loomy.value.id}`)).status, 200);
   assert.notEqual(seen.traceparent, firstTrace, 'the trace header must be regenerated');
   pass('the trace header is regenerated on every request');
+
+  // ---- A full client header family (WorkBuddy) -------------------------
+  const wb = await api('/sources', 'POST', {
+    name: 'workbuddy', base_url: `http://127.0.0.1:${upstreamPort}`, auth_kind: 'bearer',
+    plugin_id: 'wb-gateway', enabled: true, allow_private: true, models: ['auto'],
+    secret: `jwt-${randomBytes(8).toString('hex')}`,
+  });
+  assert.equal(wb.status, 201, JSON.stringify(wb.value));
+  const wbChat = await chat(`auto@${wb.value.id}`);
+  assert.equal(wbChat.status, 200, wbChat.body);
+  // The identity headers are derived from the credential, so they must be stable
+  // and must not equal the credential itself.
+  assert.match(seen.userId ?? '', /^[0-9a-f]{16}$/, JSON.stringify(seen));
+  assert.match(seen.machineId ?? '', /^[0-9a-f]{36}$/, JSON.stringify(seen));
+  pass('a client header family is sent, with identity derived from the credential');
+
+  // Two requests must keep the same identity but change the per-request ids.
+  const firstIdentity = { userId: seen.userId, machineId: seen.machineId, convId: seen.conversationId };
+  assert.equal((await chat(`auto@${wb.value.id}`)).status, 200);
+  assert.equal(seen.userId, firstIdentity.userId, 'identity must be stable across requests');
+  assert.notEqual(seen.conversationId, firstIdentity.convId, 'per-request ids must change');
+  pass('identity stays stable while per-request ids change');
 
   console.log(`RESULT ${checks} auth checks passed`);
 } finally {
