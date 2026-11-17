@@ -132,4 +132,31 @@ export interface ErrorBody { error: { code: string; message: string; request_id:
 
 /** Preset platform connector that ships with fixed endpoints (e.g. claude_code). */
 export type PresetPlatform = 'claude_code';
+
+/** Platforms whose own device/redirect login this build implements. */
+export type LoginPlatform = 'workbuddy' | 'cline';
+
+export interface LoginStart {
+  /** The flow id; poll and cancel address it. */
+  login_id: string;
+  platform: LoginPlatform;
+  authorize_url: string;
+  /** Operator-facing sentence describing what to do next. */
+  instruction?: string;
+  expires_in?: number;
+  /**
+   * Platform-specific extra. A device flow puts its short code and
+   * verification URL here, because the shape differs per platform and the host
+   * does not flatten it into the common response.
+   */
+  detail?: { user_code?: string; verification_uri?: string } | null;
+}
+
+export interface LoginPoll {
+  status: 'pending' | 'authorized';
+  authorize_url?: string;
+  poll_after_ms?: number;
+  warning?: string;
+  account?: SubscriptionAccount;
+}
 export interface PresetStart { authorization_id: string; authorization_url: string; expires_in: number; redirect_uri: string; manual_code: boolean }

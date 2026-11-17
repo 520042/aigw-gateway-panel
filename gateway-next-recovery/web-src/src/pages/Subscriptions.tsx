@@ -11,6 +11,7 @@ import {
 } from '../components/UI';
 import type { SubscriptionInput, SubscriptionPlatform } from '../lib/types';
 import { AuthorizationPanel } from './subscriptions/AuthorizationPanel';
+import { PlatformLoginPanel } from './subscriptions/PlatformLoginPanel';
 
 type Platform = SubscriptionPlatform;
 /**
@@ -133,6 +134,7 @@ export function SubscriptionsPage() {
       </form>
       {create.error && <ErrorNotice error={create.error} />}
     </section>
+    <PlatformLoginPanel onAuthorized={() => { void query.refetch(); }} />
     <AuthorizationPanel />
     {notice && <div role="status" className="notice notice-success">{notice}</div>}
     {query.error && <ErrorNotice error={query.error} retry={() => { void query.refetch(); }} />}
