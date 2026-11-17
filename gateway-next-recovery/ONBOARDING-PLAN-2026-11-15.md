@@ -56,7 +56,7 @@
 
 ## 二点五、adapter 机制的实际进展（2026-11-15 更新）
 
-已完成并逐项端到端验证的内置 adapter（19 个）：
+已完成并逐项端到端验证的内置 adapter（20 个）：
 
 | adapter | 验证的协议特性 |
 |---|---|
@@ -79,6 +79,7 @@
 | `kuku` | **同一端点连调两次分配两个 id**（chat_id + query_id）+ chat_create 信封 + HTTP 200 内业务码校验 + TAG 帧分流；覆盖 `apk-kuku` |
 | `qoder` | **COSY 签名**（RSA 包裹会话密钥 + AES-CBC 身份体 + 自定义 base64 + 五段 MD5）+ 官方 baseprompt 模板 + **信封 SSE**（内层 body 再解析）；覆盖 `apk-qoder` |
 | `opencode` | **客户端指纹闸门**：`x-opencode-*` 会话头组 + 会话 id 形状 + `read`/`shell` 占位工具逐字声明（冲突工具改名让位）+ 禁发 `tool_choice:none`；覆盖 `anon-zen` 免费车道 |
+| `monkeycode` | **WebSocket 任务流**（第四种传输）：建任务 → 挂 WS → ACP 事件累积；四类出口都收尾 + 硬总时长上限（心跳会让空闲超时永不触发）；覆盖 `web-monkeycode` |
 
 另有 2 个**只需 manifest、无需 adapter** 的 OpenAI 兼容来源：
 
@@ -96,7 +97,8 @@
 **项目号探测钩子（`ProjectProbe`：复合凭据取 token + 项目探测/onboarding 轮询）**、
 **adapter 派生查询串（`query()`）、URL 路径 id 替换（`id_in_path`）、
 GET 预备请求与 HTML `<meta>` 提取（`PrepareMethod` / `ExtractRule`）、
-多跳 runner（`run_deepseek` / `run_kuku` / `run_qoder`：凭据解析 + 多跳 + 单次聚合）**。
+多跳 runner（`run_deepseek` / `run_kuku` / `run_qoder` / `run_monkeycode`：
+凭据解析 + 多跳 + 单次聚合，其中最后一个是 WebSocket）**。
 
 注：`deepseek` 的 PoW 求解 wasm 复制自参考项目（`deepseek_sha3.wasm`，26 KB，无 import），
 字节码未经独立审计；wasmi 为解释执行。**合成挑战不可解，真机挑战未取得，故 PoW 求解与完整链路未完成真实验收**；
@@ -106,16 +108,12 @@ GET 预备请求与 HTML `<meta>` 提取（`PrepareMethod` / `ExtractRule`）、
 本项目无订阅账号、未做真实授权（见 `REQUIREMENTS.md` 与 `SOURCE-STATUS-2026-11-15.md`），
 凭据刷新机制在订阅模块已有模拟验证，此处不重复声明为真实验收。
 
-**仍未覆盖的协议机制**（诚实清单，不是"已无"）：
+**仍未覆盖的协议机制**：已无。参考项目里所有对话适配器与 OpenAI 兼容来源都已接入，
+或已明确标注不做（`apk-nano` / `apk-wps` 没有对话接口）。
 
-| 机制 | 影响来源 | 为什么没并入现有抽象 |
-|---|---|---|
-| **WebSocket 任务流** | `web-monkeycode`（×2） | 一次对话 = 建任务 + 挂 WS + 等上行事件；只在 WS 上一条流式会话，无 HTTP 响应体可读。**本次尝试未完成**：`tokio-tungstenite 0.21` 的 TLS 特性要求 rustls 0.22 / webpki 0.102，本机缓存只有 0.23 / 0.103，且当前无网络无法下载；去掉 TLS 特性只能走明文 ws://，不可接受 |
-
-`raccoon` / `lobster` 已接入（只需 manifest，属 OpenAI 兼容透传，见 §二点五）。
-`qoder` 也已接入（COSY 签名 + 信封 SSE）；其原凭据在主线记录里被上游拒绝，
-**接入后仍需新凭据才能验收**。
-剩余未接入只有 `web-monkeycode`（依赖阻塞，见下）。
+几种已接入但**原凭据在主线记录里已失效/被拒**、需要新凭据才能验收的来源：
+`qoder`（上游拒绝原凭据）、`raccoon`（原 token 401 过期）、`opencode`
+（车道在某些出口回 403）、`deepseek`（PoW 合成挑战不可解）。
 
 注意 `autoclaw` 的身份句白名单是**平台风控规则而非协议**，会无预告变化，需要持续跟踪；
 这是唯一不稳定的已接入来源。

@@ -242,7 +242,9 @@ async fn execute_attributed(
     // Multi-hop platforms own their whole HTTP sequence (DeepSeek: token/
     // session/PoW/patch; Kuku: two id allocations + sendmsg + SSE). Like a task
     // they return one assembled JSON, never a replayable stream.
-    if adapter.is_some_and(|adapter| matches!(adapter.id(), "deepseek" | "kuku" | "qoder")) {
+    if adapter
+        .is_some_and(|adapter| matches!(adapter.id(), "deepseek" | "kuku" | "qoder" | "monkeycode"))
+    {
         let bound = subscriptions::bound_credential(&state, &source.id, revision).await?;
         let result = match adapter.map(|adapter| adapter.id()) {
             Some("deepseek") => {
@@ -257,10 +259,16 @@ async fn execute_attributed(
                     .run_kuku(&source, &request, bound.secret.as_deref())
                     .await
             }
-            _ => {
+            Some("qoder") => {
                 state
                     .relay
                     .run_qoder(&source, &request, bound.secret.as_deref())
+                    .await
+            }
+            _ => {
+                state
+                    .relay
+                    .run_monkeycode(&source, &request, bound.secret.as_deref())
                     .await
             }
         };

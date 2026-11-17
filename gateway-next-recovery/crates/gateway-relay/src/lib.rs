@@ -1137,6 +1137,310 @@ impl OpenAiRelay {
         }))
     }
 
+    /// MonkeyCode: create a task, then read its ACP events over a WebSocket.
+    ///
+    /// This is the one transport with no HTTP response body: the platform runs a
+    /// coding agent inside its own VM and pushes events over the socket. The
+    /// socket URL is derived from the same validated source base (only the scheme
+    /// changes to ws/wss), so it cannot point anywhere chat could not reach.
+    ///
+    /// Every exit produces an ending frame: `task-ended`, `task-error`, a close
+    /// or transport error, an idle timeout, or the hard total budget. The idle
+    /// timer alone is not enough because the platform pings every ten seconds,
+    /// which would otherwise keep a stuck task alive forever.
+    pub async fn run_monkeycode(
+        &self,
+        source: &Source,
+        request: &CanonicalRequest,
+        secret: Option<&str>,
+    ) -> Result<Value, RelayError> {
+        use crate::adapters::monkeycode as mc;
+
+        let raw = secret
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| RelayError::new("source_secret_missing", 503, false))?;
+        let cookie = if raw.contains('=') {
+            raw.to_owned()
+        } else {
+            format!("monkeycode_ai_session={raw}")
+        };
+        let (prompt, system_prompt) = mc::build_prompt(request);
+        if prompt.trim().is_empty() {
+            return Err(RelayError::new("empty_prompt", 400, false));
+        }
+        let client = self.client(source);
+
+        // 1. Model catalogue: a task needs an upstream UUID and a CLI name.
+        let models_url = security::endpoint_with_path(source, "api/v1/users/models")?;
+        let response = client
+            .get(models_url)
+            .header(header::COOKIE, cookie.as_str())
+            .header(header::USER_AGENT, mc::UA)
+            .timeout(MODELS_TIMEOUT)
+            .send()
+            .await
+            .map_err(RelayError::from_transport)?;
+        let status = response.status().as_u16();
+        if status == 401 || status == 403 {
+            return Err(RelayError::new(
+                "upstream_authentication_failed",
+                401,
+                false,
+            ));
+        }
+        let bytes = read_bounded(response, MAX_MODELS_BYTES).await?;
+        let value: Value =
+            serde_json::from_slice(&bytes).map_err(|_| RelayError::invalid_response())?;
+        let models = value
+            .get("data")
+            .and_then(|data| data.get("models"))
+            .and_then(Value::as_array)
+            .or_else(|| value.get("models").and_then(Value::as_array))
+            .ok_or_else(|| RelayError::new("upstream_invalid_response", 502, false))?;
+        let (model_id, cli_name) = mc::task_target(models, &request.model)
+            .ok_or_else(|| RelayError::new("upstream_model_unknown", 400, false))?;
+
+        // 2. Create the task.
+        let tasks_url = security::endpoint_with_path(source, "api/v1/users/tasks")?;
+        let response = client
+            .post(tasks_url)
+            .header(header::COOKIE, cookie.as_str())
+            .header(header::USER_AGENT, mc::UA)
+            .timeout(MODELS_TIMEOUT)
+            .json(&mc::task_body(
+                &prompt,
+                system_prompt.as_deref(),
+                &model_id,
+                &cli_name,
+            ))
+            .send()
+            .await
+            .map_err(RelayError::from_transport)?;
+        let status = response.status().as_u16();
+        let bytes = read_bounded(response, MAX_MODELS_BYTES).await?;
+        if !(200..300).contains(&status) {
+            return Err(RelayError::new("upstream_request_rejected", 400, false));
+        }
+        let value: Value =
+            serde_json::from_slice(&bytes).map_err(|_| RelayError::invalid_response())?;
+        let task_id = value
+            .get("data")
+            .and_then(|data| data.get("id").or_else(|| data.get("task_id")))
+            .or_else(|| value.get("id"))
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty() && id.len() <= 512)
+            .ok_or_else(|| RelayError::new("upstream_invalid_response", 502, false))?
+            .to_owned();
+
+        // 3. The event stream, on the same host as the validated source.
+        self.monkeycode_stream(source, request, &cookie, &task_id)
+            .await
+    }
+
+    /// Open the MonkeyCode task WebSocket and accumulate ACP events.
+    ///
+    /// The socket URL is derived from `endpoint_with_path` on the same source, so
+    /// scheme/host/port come from the configured, validated base; only the scheme
+    /// is swapped to ws/wss and the path/query are compiled-in plus the task id.
+    async fn monkeycode_stream(
+        &self,
+        source: &Source,
+        request: &CanonicalRequest,
+        cookie: &str,
+        task_id: &str,
+    ) -> Result<Value, RelayError> {
+        use crate::adapters::monkeycode as mc;
+        use futures_util::{SinkExt, StreamExt};
+        use tokio_tungstenite::tungstenite::Message;
+
+        let base = security::base_url(&source.base_url, source.allow_private)?;
+        let scheme = if base.scheme() == "https" {
+            "wss"
+        } else {
+            "ws"
+        };
+        let host = base
+            .host_str()
+            .ok_or_else(|| RelayError::new("invalid_source_url", 400, false))?;
+        let port = base
+            .port()
+            .map(|port| format!(":{port}"))
+            .unwrap_or_default();
+        let mut target = format!("{scheme}://{host}{port}/api/v1/users/tasks/stream");
+        {
+            let mut query = url::form_urlencoded::Serializer::new(String::new());
+            query.append_pair("id", task_id);
+            query.append_pair("mode", "new");
+            target.push('?');
+            target.push_str(&query.finish());
+        }
+        let mut ws_request =
+            tokio_tungstenite::tungstenite::client::IntoClientRequest::into_client_request(
+                target.as_str(),
+            )
+            .map_err(|_| RelayError::new("invalid_source_url", 400, false))?;
+        ws_request.headers_mut().insert(
+            header::COOKIE,
+            cookie
+                .parse()
+                .map_err(|_| RelayError::new("source_secret_invalid", 400, false))?,
+        );
+        ws_request.headers_mut().insert(
+            header::USER_AGENT,
+            mc::UA
+                .parse()
+                .map_err(|_| RelayError::new("invalid_plugin_profile", 500, false))?,
+        );
+
+        // Connect the socket by hand instead of the crate's `connect` feature:
+        // that feature pins rustls 0.22, while this workspace already uses 0.23
+        // through reqwest. Doing the TLS step here keeps one rustls version and
+        // the same trust roots as HTTPS traffic.
+        let address = format!("{host}:{}", base.port_or_known_default().unwrap_or(443));
+        let tcp = tokio::net::TcpStream::connect(address.as_str())
+            .await
+            .map_err(|_| RelayError::new("upstream_unavailable", 502, true))?;
+        // Both arms must yield one type: erase the transport behind a local
+        // composite trait, because `AsyncRead + AsyncWrite` cannot be a trait
+        // object on its own (neither is an auto trait).
+        let transport: Box<dyn Transport> = if scheme == "wss" {
+            let mut roots = tokio_rustls::rustls::RootCertStore::empty();
+            roots.extend(webpki_roots_certs());
+            let config = tokio_rustls::rustls::ClientConfig::builder()
+                .with_root_certificates(roots)
+                .with_no_client_auth();
+            let connector = tokio_rustls::TlsConnector::from(std::sync::Arc::new(config));
+            let server_name =
+                tokio_rustls::rustls::pki_types::ServerName::try_from(host.to_owned())
+                    .map_err(|_| RelayError::new("invalid_source_url", 400, false))?;
+            let tls = connector
+                .connect(server_name, tcp)
+                .await
+                .map_err(|_| RelayError::new("upstream_unavailable", 502, true))?;
+            Box::new(tls)
+        } else {
+            Box::new(tcp)
+        };
+        let mut socket = tokio_tungstenite::client_async(ws_request, transport)
+            .await
+            .map(|(socket, _)| socket)
+            .map_err(|_| RelayError::new("upstream_unavailable", 502, true))?;
+
+        // Both frames are required before the platform starts: without
+        // auto-approve the task blocks on its first tool call forever.
+        socket
+            .send(Message::text("{\"type\":\"auto-approve\"}".to_owned()))
+            .await
+            .map_err(|_| RelayError::new("upstream_unavailable", 502, true))?;
+        let (prompt, _) = mc::build_prompt(request);
+        let user_input = serde_json::json!({
+            "type": "user-input",
+            "data": serde_json::from_str::<Value>(&mc::user_input_payload(&prompt))
+                .unwrap_or(Value::Null),
+        });
+        socket
+            .send(Message::text(user_input.to_string()))
+            .await
+            .map_err(|_| RelayError::new("upstream_unavailable", 502, true))?;
+
+        let mut state = mc::AcpState::default();
+        let started = std::time::Instant::now();
+        let idle = std::time::Duration::from_secs(mc::IDLE_TIMEOUT_SECS);
+        loop {
+            // Checked before the wait and never skipped by a heartbeat.
+            if mc::total_budget_exceeded(started.elapsed().as_secs()) {
+                state.error = Some("TASK_TIMEOUT".to_owned());
+                state.done = true;
+                break;
+            }
+            let next = tokio::time::timeout(idle, socket.next()).await;
+            let message = match next {
+                Err(_) => {
+                    state.error = Some("STREAM_IDLE".to_owned());
+                    state.done = true;
+                    break;
+                }
+                Ok(None) => {
+                    if !state.done {
+                        state.error = Some("STREAM_CLOSED".to_owned());
+                        state.done = true;
+                    }
+                    break;
+                }
+                Ok(Some(Err(_))) => {
+                    state.error = Some("STREAM_ERROR".to_owned());
+                    state.done = true;
+                    break;
+                }
+                Ok(Some(Ok(message))) => message,
+            };
+            let text = match message {
+                Message::Text(text) => text.to_string(),
+                Message::Binary(bytes) => String::from_utf8_lossy(&bytes).to_string(),
+                Message::Ping(_) | Message::Pong(_) => continue,
+                Message::Close(_) => {
+                    if !state.done {
+                        state.error = Some("STREAM_CLOSED".to_owned());
+                        state.done = true;
+                    }
+                    break;
+                }
+                _ => continue,
+            };
+            let Ok(frame) = serde_json::from_str::<Value>(&text) else {
+                continue;
+            };
+            let kind = frame.get("type").and_then(Value::as_str).unwrap_or("");
+            // The platform drops a client that does not answer its ping.
+            if kind == "ping" {
+                let _ = socket
+                    .send(Message::text("{\"type\":\"ping\"}".to_owned()))
+                    .await;
+                continue;
+            }
+            // An agent question blocks the task until it is answered.
+            if kind == "task-running"
+                && frame.get("kind").and_then(Value::as_str) == Some("acp_ask_user_question")
+            {
+                let _ = socket
+                    .send(Message::text(mc::reply_question_payload()))
+                    .await;
+                continue;
+            }
+            state.feed(&frame);
+            if state.done {
+                break;
+            }
+        }
+        if state.error.is_some() {
+            return Err(RelayError::new("upstream_task_failed", 502, false));
+        }
+        if state.content.trim().is_empty() {
+            return Err(RelayError::new("upstream_invalid_response", 502, false));
+        }
+        let message = if state.tool_calls.is_empty() {
+            serde_json::json!({"role": "assistant", "content": state.content})
+        } else {
+            serde_json::json!({
+                "role": "assistant",
+                "content": Value::String(state.content.clone()),
+                "tool_calls": state.tool_calls,
+            })
+        };
+        Ok(serde_json::json!({
+            "id": format!("chatcmpl-{}", crate::adapters::random_hex(12)),
+            "object": "chat.completion",
+            "created": 0,
+            "model": request.model,
+            "choices": [{"index": 0, "message": message, "finish_reason": "stop"}],
+            "usage": {
+                "prompt_tokens": state.prompt_tokens,
+                "completion_tokens": state.completion_tokens,
+                "total_tokens": state.prompt_tokens + state.completion_tokens,
+            },
+        }))
+    }
+
     /// A JSON endpoint the gateway calls as part of a *login* exchange, not as
     /// chat traffic.
     ///
@@ -1530,6 +1834,20 @@ fn build_client(allow_private: bool) -> Result<Client, RelayError> {
 
 /// Look up one named field in a compound login credential.
 ///
+/// A byte stream that can be read and written, so a plain TCP socket and a TLS
+/// stream can share one binding for the WebSocket handshake.
+trait Transport: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send {}
+impl<T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send> Transport for T {}
+
+/// The trust anchors the workspace already ships for HTTPS traffic.
+///
+/// Reusing them keeps the WebSocket hop on the same trust roots as every other
+/// outbound request: a second, differently-sourced root list would be a second
+/// trust decision nobody reviewed.
+fn webpki_roots_certs() -> Vec<tokio_rustls::rustls::pki_types::TrustAnchor<'static>> {
+    webpki_roots::TLS_SERVER_ROOTS.to_vec()
+}
+
 /// Read `content="..."` from the `<meta>` tag that mentions `name`.
 ///
 /// The whole tag is examined, not the text after the key: HTML attribute order
