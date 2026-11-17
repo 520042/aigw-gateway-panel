@@ -1,0 +1,63 @@
+# 腾讯元宝（yuanbao.tencent.com）—— 两跳 Cookie 协议
+#
+# 来源：主项目 `aigw2/providers/apk-yuanbao.toml` +
+# `aigw2/crates/aigw-relay/src/yuanbao.rs`。
+#
+# 先 POST 建会话，拿到 id 后作为 chat URL 的路径段（adapter 的 prepare 声明
+# `id_in_path`）。响应是 SSE，`event: message` 的 data 里 type=text 才是正文，
+# type=think 是思考。凭据是登录 Cookie，必须含 hy_user 与 hy_token；
+# adapter 只重建这两项，不转发无关 Cookie。
+id = "yuanbao"
+version = "1.0.0"
+api_version = 1
+adapter_kind = "builtin"
+
+name = { default = "Tencent Yuanbao", translations = { "zh-CN" = "腾讯元宝" } }
+description = { default = "Yuanbao two-hop Cookie protocol; conversation id is part of the URL.", translations = { "zh-CN" = "元宝两跳 Cookie 协议；会话号在 URL 路径里。" } }
+
+log_fields = ["request_id", "model", "status_code", "duration_ms"]
+
+[capabilities]
+chat = true
+streaming = true
+streaming_only = true
+tool_calling = false
+embeddings = false
+vision = false
+reranking = false
+logs_sensitive_data = false
+
+[[auth_schema.fields]]
+id = "api_key"
+label = { default = "Yuanbao login Cookie", translations = { "zh-CN" = "元宝登录 Cookie" } }
+kind = "secret"
+required = true
+sensitive = true
+description = { default = "Cookie header containing hy_user and hy_token.", translations = { "zh-CN" = "含 hy_user 与 hy_token 的 Cookie 请求头。" } }
+
+[[source_schema.fields]]
+id = "base_url"
+label = { default = "API origin", translations = { "zh-CN" = "API 根地址" } }
+kind = "url"
+required = true
+sensitive = false
+description = { default = "https://yuanbao.tencent.com", translations = { "zh-CN" = "https://yuanbao.tencent.com" } }
+
+[[source_schema.fields]]
+id = "allow_private"
+label = { default = "Allow private network", translations = { "zh-CN" = "允许内网地址" } }
+kind = "boolean"
+required = false
+sensitive = false
+
+[model_policy]
+allow_custom = false
+models = ["yuanbao", "yuanbao-r1"]
+
+[protocol_profile]
+builtin_id = "yuanbao"
+# `{id}` is substituted with the conversation created by `prepare`.
+chat_path = "api/chat/{id}"
+models_path = "api/user/agent/conversation/create"
+# The adapter rebuilds the Cookie header from the credential.
+auth_placement = "none"

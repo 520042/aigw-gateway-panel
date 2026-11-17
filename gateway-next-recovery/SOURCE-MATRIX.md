@@ -99,10 +99,11 @@
 | wb-gateway（`4b2e003c…`） | token(JWT) | unknown | ❌ 上游 401（凭据已失效） |
 | apk-raccoon | cookie | active | ❌ 上游 401（session/access_token 已过期） |
 | apk-qoder | cookie | active | ❌ 上游拒绝该凭据 |
-| apk-doubao / apk-wps / apk-yuanbao / apk-orcaterm | cookie | unknown/active | 未接入：需逐一口径核实上游协议，且 cookie 类需要完整 Cookie 头 |
+| apk-doubao / apk-yuanbao | cookie | unknown/active | ✅ 已接入（`doubao` / `yuanbao` adapter，模拟端到端 5+5 项）；**未做真实调用验收** |
+| apk-wps / apk-orcaterm | cookie | unknown/active | `orcaterm` 已接入；`apk-wps` 无对话接口，不做 |
 | anon-zen | token | unknown | ❌ 上游 403 FreeTierError（车道级封锁，主项目注释亦如此记载） |
-| kilo | token | unknown | 未接入：免费池，需核实其协议与配额 |
-| web-deepseek | token | unknown | 未接入：需核实网页版协议 |
+| kilo | token | unknown | ✅ manifest 已写入（`kilo-gateway`，免凭据透传）；**未做真实调用验收** |
+| web-deepseek | token | unknown | ✅ 已接入（`deepseek` adapter：多跳 + PoW + 补丁流）；**PoW 真机未验收** |
 
 > 结论：11 个账号中**当前只有 wb-gateway 设备授权账号可用**，已接入并完成三条主链路。
 > 其余账号的失效/封锁状态已如实记录，未做任何绕过。

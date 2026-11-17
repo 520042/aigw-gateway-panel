@@ -39,6 +39,7 @@ impl PlatformAdapter for Mimo {
             id_header: "X-Conversation-Id".into(),
             id_path: "data.conversationId".into(),
             probe: None,
+            id_in_path: false,
         })
     }
 

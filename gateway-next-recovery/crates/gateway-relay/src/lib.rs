@@ -330,17 +330,44 @@ impl OpenAiRelay {
     {
         validate_request(request)?;
         validate_profile(profile)?;
-        let url = security::endpoint_with_path(source, &profile.chat_path)?;
         // An adapter may need a session id before it can build the chat body.
         // The host performs that request so the network policy and credential
         // handling are identical to the chat call, then hands the reply back.
         let adapter = profile.adapter.and_then(adapters::builtin);
         let prepared = match adapter.and_then(|adapter| adapter.prepare(request)) {
-            Some(prepare) => {
-                Some(run_prepare(self.client(source), source, secret, profile, &prepare).await?)
-            }
+            Some(prepare) => Some(
+                run_prepare(
+                    self.client(source),
+                    source,
+                    secret,
+                    profile,
+                    &prepare,
+                    adapter,
+                )
+                .await?,
+            ),
             None => None,
         };
+        // A platform that addresses a conversation by URL has its id substituted
+        // into the path *before* parsing: `Url` would percent-encode a literal
+        // `{id}`, and the substitution would then never match.
+        let chat_path = match prepared
+            .as_ref()
+            .and_then(|value| value.get("path_id"))
+            .and_then(Value::as_str)
+        {
+            Some(id) if profile.chat_path.contains("{id}") => profile.chat_path.replace("{id}", id),
+            _ => profile.chat_path.clone(),
+        };
+        let mut url = security::endpoint_with_path(source, &chat_path)?;
+        // Adapter-declared query parameters (derived client identity). Appended
+        // through `Url`, so values cannot introduce extra parameters.
+        if let Some(adapter) = adapter {
+            let pairs = adapter.query(request, secret);
+            if !pairs.is_empty() {
+                url.query_pairs_mut().extend_pairs(pairs);
+            }
+        }
         // An adapter owns the body shape entirely: the platform does not accept an
         // OpenAI request, so applying the field map first and then translating
         // would mean translating something that was already wrong.
@@ -1379,6 +1406,7 @@ async fn run_prepare(
     secret: Option<&str>,
     profile: &TransportProfile,
     prepare: &adapters::PrepareRequest,
+    adapter: Option<&'static dyn adapters::PlatformAdapter>,
 ) -> Result<Value, RelayError> {
     // A project probe owns its own request sequence; no id-path preparation is
     // needed when that is the only reason for the prepare hook.
@@ -1416,7 +1444,16 @@ async fn run_prepare(
         }
         url.query_pairs_mut().append_pair(spec.query_name, &value);
     }
-    let request = authenticate_with(client.post(url), source.auth_kind, secret, profile)?
+    let mut request = authenticate_with(client.post(url), source.auth_kind, secret, profile)?;
+    // The preparation hop must authenticate the same way the chat hop does. An
+    // adapter that owns the credential (auth_placement = none) supplies it here
+    // through its own headers, or the hop would go out unauthenticated.
+    if let Some(adapter) = adapter {
+        for (name, value) in adapter.headers(&CanonicalRequest::default(), secret) {
+            request = request.header(name, value);
+        }
+    }
+    let request = request
         .header(header::ACCEPT, "application/json")
         .header(header::CONTENT_TYPE, "application/json")
         .json(&prepare.body)
@@ -1438,8 +1475,21 @@ async fn run_prepare(
         .as_str()
         .filter(|id| !id.is_empty() && id.len() <= 512)
         .ok_or_else(|| RelayError::new("upstream_invalid_response", 502, false))?;
+    // The id is safe to embed: it was length-checked and is restricted to
+    // characters that cannot change the path structure.
+    if prepare.id_in_path
+        && !id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    {
+        return Err(RelayError::new("upstream_invalid_response", 502, false));
+    }
     let mut out = serde_json::Map::new();
-    out.insert(prepare.id_header.clone(), Value::String(id.to_owned()));
+    if prepare.id_in_path {
+        out.insert("path_id".to_owned(), Value::String(id.to_owned()));
+    } else {
+        out.insert(prepare.id_header.clone(), Value::String(id.to_owned()));
+    }
     Ok(Value::Object(out))
 }
 

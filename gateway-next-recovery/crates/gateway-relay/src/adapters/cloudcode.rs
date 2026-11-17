@@ -139,6 +139,7 @@ impl PlatformAdapter for CloudCode {
                 tier_path: "allowedTiers",
                 user_agent: UA,
             }),
+            id_in_path: false,
         })
     }
 

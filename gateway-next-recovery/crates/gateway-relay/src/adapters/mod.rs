@@ -40,6 +40,7 @@ pub mod deepseek;
 pub mod deepseek_patch;
 pub mod deepseek_pow;
 pub mod devin;
+pub mod doubao;
 pub mod glm;
 pub mod kiro;
 pub mod md5;
@@ -47,6 +48,7 @@ pub mod mimo;
 pub mod orcaterm;
 pub mod qwen;
 pub mod trae;
+pub mod yuanbao;
 
 /// `count` hex characters of fresh randomness.
 ///
@@ -162,6 +164,9 @@ pub struct PrepareRequest {
     /// Optional project-id discovery performed before the chat body is built.
     /// The discovered value is added to the prepared object under `project`.
     pub probe: Option<ProjectProbe>,
+    /// When true, the id is substituted into `{id}` in the chat path instead of
+    /// being sent as a header. Some platforms address a conversation by URL.
+    pub id_in_path: bool,
 }
 
 pub trait PlatformAdapter: Send + Sync {
@@ -305,6 +310,16 @@ pub trait PlatformAdapter: Send + Sync {
     /// the protocol and the stream must not be presented as complete.
     fn read(&self, frame: &Value) -> Result<Option<Frame>, String>;
 
+    /// Query parameters the platform requires on the chat URL.
+    ///
+    /// Some web clients put derived client identity (a device id, a protocol
+    /// version) in the query string. Values are produced by the adapter from the
+    /// credential, never from the caller's request, and the host appends them
+    /// through `Url` so no value can inject an extra parameter or fragment.
+    fn query(&self, _request: &CanonicalRequest, _secret: Option<&str>) -> Vec<(String, String)> {
+        Vec::new()
+    }
+
     /// Headers this adapter must add to the outbound request.
     ///
     /// Exists because some platforms sign with a header *group* rather than a
@@ -361,6 +376,8 @@ pub fn builtin(id: &str) -> Option<&'static dyn PlatformAdapter> {
         &crate::adapters::commandcode::CommandCode,
         &crate::adapters::devin::Devin,
         &crate::adapters::deepseek::DeepSeek,
+        &crate::adapters::doubao::Doubao,
+        &crate::adapters::yuanbao::Yuanbao,
         &crate::adapters::cloudcode::CloudCode,
         &crate::adapters::kiro::Kiro,
     ];
@@ -381,6 +398,8 @@ pub fn builtin_ids() -> Vec<&'static str> {
         crate::adapters::commandcode::CommandCode.id(),
         crate::adapters::devin::Devin.id(),
         crate::adapters::deepseek::DeepSeek.id(),
+        crate::adapters::doubao::Doubao.id(),
+        crate::adapters::yuanbao::Yuanbao.id(),
         crate::adapters::cloudcode::CloudCode.id(),
         crate::adapters::kiro::Kiro.id(),
     ]

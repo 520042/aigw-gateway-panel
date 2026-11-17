@@ -87,6 +87,7 @@ impl PlatformAdapter for Qwen {
             id_header: "X-Chat-Id".into(),
             id_path: "data.data.id".into(),
             probe: None,
+            id_in_path: false,
         })
     }
 
