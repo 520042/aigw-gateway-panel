@@ -16,6 +16,29 @@ use super::{ExtractRule, Frame, PlatformAdapter, PrepareMethod, PrepareRequest};
 use gateway_domain::{CanonicalRequest, MessageContent};
 use serde_json::{json, Value};
 
+/// A standard UUID v4.
+///
+/// The upstream validates the version and variant bits on `input.id`; the
+/// reference records that a UUID-shaped string without those bits is rejected
+/// with `Invalid inputId`, an error that reads like a content problem and sends
+/// you looking in the wrong place. So the bits are set, not just the layout.
+fn new_seq_id() -> String {
+    use rand::RngCore;
+    let mut bytes = [0u8; 16];
+    rand::rngs::OsRng.fill_bytes(&mut bytes);
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    format!(
+        "{}-{}-{}-{}-{}",
+        &hex[0..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..32]
+    )
+}
+
 pub struct Orcaterm;
 
 impl PlatformAdapter for Orcaterm {
@@ -104,7 +127,7 @@ impl PlatformAdapter for Orcaterm {
             "input": {
                 "type": "start",
                 "input": prompt,
-                "id": super::random_hex(16),
+                "id": new_seq_id(),
                 "emphasisPrompt": "",
                 "files": [],
             },
@@ -185,6 +208,39 @@ mod tests {
             Some("name=orcaterm&mode=0&csrfCode=&sseresume=true")
         );
         assert!(prepare.body.as_object().is_some_and(|body| body.is_empty()));
+    }
+
+    #[test]
+    fn the_input_id_is_a_standard_uuid_v4() {
+        // The upstream checks the version and variant bits and rejects anything
+        // else with a misleading "Invalid inputId" error.
+        let body = Orcaterm
+            .build(
+                &request(),
+                Some("tok"),
+                Some(&serde_json::json!({"X-Conversation-Id": "conv-1"})),
+            )
+            .unwrap();
+        let id = body["input"]["id"].as_str().unwrap();
+        assert_eq!(id.len(), 36, "{id}");
+        let parts: Vec<&str> = id.split('-').collect();
+        assert_eq!(parts.len(), 5, "{id}");
+        assert_eq!(
+            (
+                parts[0].len(),
+                parts[1].len(),
+                parts[2].len(),
+                parts[3].len(),
+                parts[4].len()
+            ),
+            (8, 4, 4, 4, 12),
+            "{id}"
+        );
+        assert!(parts[2].starts_with('4'), "version nibble: {id}");
+        assert!(
+            matches!(parts[3].chars().next(), Some('8' | '9' | 'a' | 'b')),
+            "variant nibble: {id}"
+        );
     }
 
     #[test]

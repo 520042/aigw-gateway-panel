@@ -102,7 +102,8 @@ impl PlatformAdapter for Mimo {
         let thinking = request.model.contains("-think");
         let model = request.model.trim_end_matches("-think").to_owned();
         Ok(json!({
-            "msgId": super::random_hex(16),
+            // 32 hyphen-free hex characters, matching the reference's shape.
+            "msgId": super::random_hex(32),
             "conversationId": conversation,
             "query": query,
             "isEditedQuery": false,
@@ -227,6 +228,25 @@ mod tests {
             Mimo.build(&request("mimo"), None, None).unwrap_err(),
             "MISSING_CONVERSATION_ID"
         );
+    }
+
+    #[test]
+    fn the_bot_payload_carries_the_documented_fields() {
+        let body = Mimo
+            .build(
+                &request("mimo-v2"),
+                None,
+                Some(&serde_json::json!({"X-Conversation-Id": "conv-1"})),
+            )
+            .unwrap();
+        assert_eq!(body["conversationId"], "conv-1");
+        assert_eq!(body["isEditedQuery"], false);
+        assert_eq!(body["multiMedias"], serde_json::json!([]));
+        assert_eq!(body["modelConfig"]["webSearchStatus"], "disabled");
+        // The message id is 32 unhyphenated hex characters.
+        let msg_id = body["msgId"].as_str().unwrap();
+        assert_eq!(msg_id.len(), 32, "{msg_id}");
+        assert!(msg_id.chars().all(|c| c.is_ascii_hexdigit()), "{msg_id}");
     }
 
     #[test]
