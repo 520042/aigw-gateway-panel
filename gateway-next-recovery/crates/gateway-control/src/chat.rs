@@ -170,16 +170,19 @@ async fn execute_attributed(
     request.model = model;
     sources::validate_chat(&state, &source, &request)?;
     let profile = sources::transport_profile(&state, &source)?;
-    // A streaming-only upstream cannot answer a single-shot request. Send it a
-    // streaming request and aggregate the frames into the non-streaming shape
-    // the client asked for; the client's contract does not change.
-    let aggregate = !request.stream
-        && sources::runnable_plugin(&state, &source.plugin_id, 503)
-            .map(|descriptor| descriptor.capabilities.streaming_only)
-            .unwrap_or(false);
     // The adapter that owns this platform's protocol, if any. Read once: it
     // decides both the body shape (in the relay) and how a stream frame is read.
     let adapter = profile.adapter.and_then(gateway_relay::adapters::builtin);
+    // A streaming-only upstream cannot answer a single-shot request. Send it a
+    // streaming request and aggregate the frames into the non-streaming shape
+    // the client asked for; the client's contract does not change. A platform
+    // with a non-OpenAI wire framing (AWS Event Stream) always goes through the
+    // adapter's transform + read path, even when the caller asked for a stream.
+    let aggregate = !request.stream
+        && sources::runnable_plugin(&state, &source.plugin_id, 503)
+            .map(|descriptor| descriptor.capabilities.streaming_only)
+            .unwrap_or(false)
+        || adapter.is_some_and(|adapter| adapter.eof_completes_stream());
     let mut upstream_request = request.clone();
     if aggregate {
         upstream_request.stream = true;
@@ -439,6 +442,7 @@ async fn execute_attributed(
     tokio::spawn(async move {
         let mut stream = upstream.bytes_stream();
         let mut decoder = SseDecoder::new();
+        let mut wire_buffer = Vec::new();
         let mut saw_completion = false;
         loop {
             let next = tokio::select! {
@@ -454,7 +458,18 @@ async fn execute_attributed(
                         .record
                         .ttfb_ms
                         .get_or_insert(journal.start.elapsed().as_millis() as u64);
-                    match decoder.push(&chunk) {
+                    let wire = match adapter
+                        .map(|adapter| adapter.transform_chunk(&chunk, &mut wire_buffer))
+                        .transpose()
+                    {
+                        Ok(Some(bytes)) => bytes,
+                        Ok(None) => chunk.to_vec(),
+                        Err(_) => {
+                            fail_stream(&tx, &mut journal, "INVALID_SSE").await;
+                            return;
+                        }
+                    };
+                    match decoder.push(&wire) {
                         Ok(frames) => frames,
                         Err(_) => {
                             fail_stream(&tx, &mut journal, "INVALID_SSE").await;
@@ -618,6 +633,8 @@ async fn aggregate_stream(
     // value. Buffer partial lines so a line split across HTTP chunks is read once.
     let ndjson = adapter.is_some_and(|adapter| adapter.is_ndjson());
     let mut ndjson_buffer = Vec::new();
+    // Per-request buffer for adapters with binary framing (AWS Event Stream).
+    let mut wire_buffer = Vec::new();
     // Returns the error that ended the read, or None when the body ended and the
     // aggregator gets to judge completeness.
     let read_error: Option<AggregateError> = loop {
@@ -628,8 +645,19 @@ async fn aggregate_stream(
                     .record
                     .ttfb_ms
                     .get_or_insert(journal.start.elapsed().as_millis() as u64);
+                // A binary framer (AWS Event Stream) turns its bytes into SSE
+                // text here; all other adapters and passthrough sources get the
+                // identity transform. The framing rules below stay unchanged.
+                let wire = match adapter
+                    .map(|adapter| adapter.transform_chunk(&chunk, &mut wire_buffer))
+                    .transpose()
+                {
+                    Ok(Some(bytes)) => bytes,
+                    Ok(None) => chunk.to_vec(),
+                    Err(_) => break Some(INVALID_SSE),
+                };
                 if ndjson {
-                    ndjson_buffer.extend_from_slice(&chunk);
+                    ndjson_buffer.extend_from_slice(&wire);
                     let mut lines = Vec::new();
                     while let Some(position) = ndjson_buffer.iter().position(|byte| *byte == 10) {
                         let mut line = ndjson_buffer.drain(..=position).collect::<Vec<_>>();
@@ -647,7 +675,7 @@ async fn aggregate_stream(
                     }
                     lines
                 } else {
-                    match decoder.push_with_event(&chunk) {
+                    match decoder.push_with_event(&wire) {
                         Ok(frames) => frames,
                         Err(_) => break Some(INVALID_SSE),
                     }
@@ -672,6 +700,27 @@ async fn aggregate_stream(
                             break Some(error);
                         }
                     }
+                    // A framing that has no sentinel (AWS Event Stream) proves
+                    // completion by ending cleanly after at least one frame.
+                    if let Some(adapter) = adapter {
+                        if adapter.eof_completes_stream() {
+                            match adapter.transform_finish(&mut wire_buffer) {
+                                Ok(bytes) if bytes.is_empty() => aggregator.mark_done(),
+                                Ok(bytes) => {
+                                    if let Some(error) = push_frames(
+                                        &mut aggregator,
+                                        &[(String::from_utf8_lossy(&bytes).to_string(), None)],
+                                        Some(adapter),
+                                        canonical,
+                                    ) {
+                                        break Some(error);
+                                    }
+                                    aggregator.mark_done();
+                                }
+                                Err(_) => break Some(STREAM_TRUNCATED),
+                            }
+                        }
+                    }
                     break None;
                 }
                 match decoder.finish() {
@@ -683,6 +732,25 @@ async fn aggregate_stream(
                     // The body stopped mid-frame; that is a truncation however
                     // the earlier frames looked.
                     Err(_) => break Some(STREAM_TRUNCATED),
+                }
+                if let Some(adapter) = adapter {
+                    if adapter.eof_completes_stream() {
+                        match adapter.transform_finish(&mut wire_buffer) {
+                            Ok(bytes) if bytes.is_empty() => aggregator.mark_done(),
+                            Ok(bytes) => {
+                                if let Some(error) = push_frames(
+                                    &mut aggregator,
+                                    &[(String::from_utf8_lossy(&bytes).to_string(), None)],
+                                    Some(adapter),
+                                    canonical,
+                                ) {
+                                    break Some(error);
+                                }
+                                aggregator.mark_done();
+                            }
+                            Err(_) => break Some(STREAM_TRUNCATED),
+                        }
+                    }
                 }
                 break None;
             }

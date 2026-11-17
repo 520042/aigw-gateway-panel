@@ -38,6 +38,7 @@ pub mod commandcode;
 pub mod coze;
 pub mod devin;
 pub mod glm;
+pub mod kiro;
 pub mod md5;
 pub mod mimo;
 pub mod orcaterm;
@@ -176,6 +177,32 @@ pub trait PlatformAdapter: Send + Sync {
     /// Whether the response is newline-delimited JSON instead of SSE.
     /// Each non-empty line is one JSON value handed straight to the adapter.
     fn is_ndjson(&self) -> bool {
+        false
+    }
+
+    /// Turn a wire chunk into SSE-framed bytes before the host decodes it.
+    ///
+    /// Most platforms already speak SSE and use the identity transform. A binary
+    /// framing (AWS Event Stream) is translated into `data: {json}\n\n` blocks so
+    /// the rest of the pipeline — including the truncation and terminal-signal
+    /// rules — stays identical for every platform. The adapter owns a small
+    /// buffer because a frame can span several HTTP chunks.
+    fn transform_chunk(&self, chunk: &[u8], _buffer: &mut Vec<u8>) -> Result<Vec<u8>, String> {
+        Ok(chunk.to_vec())
+    }
+
+    /// Called at end-of-body to flush or validate buffered wire bytes.
+    /// A binary framer rejects a partial frame here instead of presenting a
+    /// truncated answer as complete.
+    fn transform_finish(&self, _buffer: &mut Vec<u8>) -> Result<Vec<u8>, String> {
+        Ok(Vec::new())
+    }
+
+    /// Whether a clean end-of-body is itself the terminal signal for this wire
+    /// format. AWS Event Stream has no `[DONE]` sentinel and no finish frame;
+    /// the stream ending is the platform's completion. Such a format must still
+    /// have produced at least one real frame — an empty body stays a failure.
+    fn eof_completes_stream(&self) -> bool {
         false
     }
 
@@ -331,6 +358,7 @@ pub fn builtin(id: &str) -> Option<&'static dyn PlatformAdapter> {
         &crate::adapters::commandcode::CommandCode,
         &crate::adapters::devin::Devin,
         &crate::adapters::cloudcode::CloudCode,
+        &crate::adapters::kiro::Kiro,
     ];
     adapters.iter().find(|adapter| adapter.id() == id).copied()
 }
@@ -349,6 +377,7 @@ pub fn builtin_ids() -> Vec<&'static str> {
         crate::adapters::commandcode::CommandCode.id(),
         crate::adapters::devin::Devin.id(),
         crate::adapters::cloudcode::CloudCode.id(),
+        crate::adapters::kiro::Kiro.id(),
     ]
 }
 

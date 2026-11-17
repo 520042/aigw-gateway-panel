@@ -56,7 +56,7 @@
 
 ## 二点五、adapter 机制的实际进展（2026-11-15 更新）
 
-已完成并逐项端到端验证的内置 adapter（10 个）：
+已完成并逐项端到端验证的内置 adapter（11 个）：
 
 | adapter | 验证的协议特性 |
 |---|---|
@@ -70,10 +70,11 @@
 | `commandcode` | **NDJSON 第二套响应分帧** + SDK v5 信封 + HTTP 200 内错误事件 |
 | `devin` | **任务型会话轮询**：POST 建会话 → 宿主轮询 GET → 终态取最后一条消息；不是一请求一流 |
 | `cloudcode` | **GCP 项目号探测**（loadCodeAssist + onboardUser 轮询）+ 复合 OAuth 凭据取 token + Gemini 信封 + thought 过滤；覆盖 `sub-antigravity` |
+| `kiro` | **AWS Event Stream 二进制帧**（第三套分帧，分片安全）+ CodeWhisperer 信封 + 复合凭据取 token/profileArn + 思考过滤；覆盖 `sub-kiro` |
 
 复用的宿主能力：`build(request, secret, prepared)`、`read(frame)`、
 `headers(request, secret)`、`prepare()`、SSE event 名、增量/快照两种帧语义、
-预备请求与命名凭据字段注入、**SSE / NDJSON 两套响应分帧**、
+预备请求与命名凭据字段注入、**SSE / NDJSON / AWS Event Stream 三套响应分帧**、
 **任务型 `is_task()` 分流（`run_task`：建会话 + 轮询 + 终态 + 超时）**、
 **项目号探测钩子（`ProjectProbe`：复合凭据取 token + 项目探测/onboarding 轮询）**。
 
@@ -85,7 +86,6 @@
 
 | 机制 | 影响来源 | 为什么没并入现有抽象 |
 |---|---|---|
-| AWS Event Stream 二进制帧 | `kiro` | 需二进制帧解析器，不是 JSON SSE |
 | 工作量证明（WASM 解 SHA3 挑战） | `web-deepseek` | 需 WASM 运行时或原生实现 |
 | 提示词身份句风控白名单 | `autoclaw` | 上游按产品名字面量拒绝，需要持续跟踪平台风控规则，不是协议适配 |
 
