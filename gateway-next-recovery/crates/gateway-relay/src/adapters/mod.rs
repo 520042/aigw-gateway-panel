@@ -44,6 +44,7 @@ pub mod devin;
 pub mod doubao;
 pub mod glm;
 pub mod kiro;
+pub mod kuku;
 pub mod md5;
 pub mod metaso;
 pub mod mimo;
@@ -406,6 +407,7 @@ pub fn builtin(id: &str) -> Option<&'static dyn PlatformAdapter> {
         &crate::adapters::yuanbao::Yuanbao,
         &crate::adapters::cloudcode::CloudCode,
         &crate::adapters::kiro::Kiro,
+        &crate::adapters::kuku::Kuku,
     ];
     adapters.iter().find(|adapter| adapter.id() == id).copied()
 }
@@ -430,6 +432,7 @@ pub fn builtin_ids() -> Vec<&'static str> {
         crate::adapters::yuanbao::Yuanbao.id(),
         crate::adapters::cloudcode::CloudCode.id(),
         crate::adapters::kiro::Kiro.id(),
+        crate::adapters::kuku::Kuku.id(),
     ]
 }
 

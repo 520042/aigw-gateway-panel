@@ -808,6 +808,207 @@ impl OpenAiRelay {
         }))
     }
 
+    /// Map a kuku business code to the error the host reports.
+    ///
+    /// Business failures arrive inside HTTP 200, so the class cannot come from
+    /// the status code. The codes are the reference's auth set; anything else is
+    /// treated as transient because it is not attributable to the credential.
+    fn kuku_error(code: &str) -> RelayError {
+        if crate::adapters::kuku::error_is_auth(code) {
+            RelayError::new("upstream_authentication_failed", 401, false)
+        } else {
+            RelayError::new("upstream_error", 502, false)
+        }
+    }
+
+    /// Kuku (Baidu GenFlowPro): two id allocations, a sendmsg envelope, then SSE.
+    ///
+    /// The two `idallochstr` calls use the *same* endpoint and differ only in
+    /// which reply field is kept: the first gives the chat id, the second the
+    /// reply id. Both are single-use, so a partially completed turn cannot be
+    /// replayed — the sequence runs once and returns one completion.
+    pub async fn run_kuku(
+        &self,
+        source: &Source,
+        request: &CanonicalRequest,
+        secret: Option<&str>,
+    ) -> Result<Value, RelayError> {
+        use crate::adapters::kuku;
+
+        let raw = secret
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| RelayError::new("source_secret_missing", 503, false))?;
+        let (bduss, stoken) = kuku::parse_credential(raw)
+            .map_err(|_| RelayError::new("source_secret_invalid", 400, false))?;
+        let headers = kuku::headers(&bduss, &stoken);
+        let query = kuku::query();
+
+        // Both allocations are required before anything is sent downstream.
+        let mut ids = Vec::new();
+        for _ in 0..2 {
+            let mut url = security::endpoint_with_path(source, kuku::PATH_ID_ALLOC)?;
+            url.query_pairs_mut().extend_pairs(
+                query
+                    .iter()
+                    .map(|(key, value)| (key.as_str(), value.as_str())),
+            );
+            let mut outbound = self
+                .client(source)
+                .post(url)
+                .timeout(MODELS_TIMEOUT)
+                .json(&serde_json::json!({"channel": "genfp", "gen_type": 3}));
+            for (name, value) in &headers {
+                outbound = outbound.header(name.as_str(), value.as_str());
+            }
+            let response = outbound.send().await.map_err(RelayError::from_transport)?;
+            let status = response.status().as_u16();
+            let bytes = read_bounded(response, MAX_MODELS_BYTES).await?;
+            if !(200..300).contains(&status) {
+                return Err(RelayError::new("upstream_request_rejected", 400, false));
+            }
+            let value: Value =
+                serde_json::from_slice(&bytes).map_err(|_| RelayError::invalid_response())?;
+            let data = kuku::check_envelope(&value)
+                .map_err(|code| Self::kuku_error(&code))?
+                .ok_or_else(|| RelayError::new("upstream_invalid_response", 502, false))?;
+            ids.push(data);
+        }
+        let session_id = ids
+            .first()
+            .and_then(|data| data.get("chat_id"))
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty() && id.len() <= 512)
+            .ok_or_else(|| RelayError::new("upstream_invalid_response", 502, false))?
+            .to_owned();
+        let reply_id = ids
+            .get(1)
+            .and_then(|data| data.get("query_id"))
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty() && id.len() <= 512)
+            .ok_or_else(|| RelayError::new("upstream_invalid_response", 502, false))?
+            .to_owned();
+        let turn = kuku::Kuku::turn(request, raw, session_id, reply_id)
+            .map_err(|_| RelayError::new("upstream_protocol_unsupported", 400, false))?;
+        let think = kuku::Kuku::think_mode(request);
+
+        // The sendmsg hop creates the message; a business error here must stop
+        // the run rather than let an empty stream look like an empty answer.
+        let mut url = security::endpoint_with_path(source, kuku::PATH_SENDMSG)?;
+        url.query_pairs_mut().extend_pairs(
+            query
+                .iter()
+                .map(|(key, value)| (key.as_str(), value.as_str())),
+        );
+        let mut outbound = self
+            .client(source)
+            .post(url)
+            .timeout(MODELS_TIMEOUT)
+            .json(&kuku::sendmsg_envelope(&turn, &request.model, think));
+        for (name, value) in &headers {
+            outbound = outbound.header(name.as_str(), value.as_str());
+        }
+        let response = outbound.send().await.map_err(RelayError::from_transport)?;
+        let status = response.status().as_u16();
+        let bytes = read_bounded(response, MAX_MODELS_BYTES).await?;
+        if !(200..300).contains(&status) {
+            return Err(RelayError::new("upstream_request_rejected", 400, false));
+        }
+        let value: Value =
+            serde_json::from_slice(&bytes).map_err(|_| RelayError::invalid_response())?;
+        kuku::check_envelope(&value).map_err(|code| Self::kuku_error(&code))?;
+
+        // The answer stream.
+        let mut url = security::endpoint_with_path(source, kuku::PATH_SSE)?;
+        url.query_pairs_mut().extend_pairs(
+            query
+                .iter()
+                .map(|(key, value)| (key.as_str(), value.as_str())),
+        );
+        let mut outbound = self
+            .client(source)
+            .post(url)
+            .timeout(MODELS_TIMEOUT)
+            .json(&kuku::sse_payload(&turn, &request.model, think));
+        for (name, value) in &headers {
+            outbound = outbound.header(name.as_str(), value.as_str());
+        }
+        let response = outbound.send().await.map_err(RelayError::from_transport)?;
+        let status = response.status().as_u16();
+        if status != 200 {
+            let _ = read_bounded(response, MAX_MODELS_BYTES).await?;
+            return Err(RelayError::new("upstream_request_rejected", 400, false));
+        }
+        self.kuku_collect(response, request).await
+    }
+
+    /// Read the kuku SSE stream into one completion.
+    ///
+    /// Completion needs both real text and a `MODEL_CALL_END` frame: text alone
+    /// means the body stopped mid-answer, and the platform has no sentinel.
+    async fn kuku_collect(
+        &self,
+        response: Response,
+        request: &CanonicalRequest,
+    ) -> Result<Value, RelayError> {
+        use crate::adapters::kuku;
+        use futures_util::StreamExt;
+
+        let mut stream = response.bytes_stream();
+        let mut decoder = SseDecoder::new();
+        let mut content = String::new();
+        let mut usage = gateway_domain::Usage::default();
+        let mut finish: Option<String> = None;
+        let mut saw_text = false;
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.map_err(RelayError::from_transport)?;
+            for (frame, _) in decoder
+                .push_with_event(&chunk)
+                .map_err(|_| RelayError::invalid_response())?
+            {
+                if frame == "[DONE]" {
+                    continue;
+                }
+                let Ok(value) = serde_json::from_str::<Value>(&frame) else {
+                    continue;
+                };
+                let (text, _thought, frame_finish, frame_usage) = kuku::frame_delta(&value);
+                if !text.is_empty() {
+                    content.push_str(&text);
+                    saw_text = true;
+                }
+                if let Some((input, output)) = frame_usage {
+                    usage = gateway_domain::Usage {
+                        input_tokens: Some(input),
+                        output_tokens: Some(output),
+                        total_tokens: Some(input + output),
+                    };
+                }
+                if let Some(reason) = frame_finish {
+                    finish = Some(reason);
+                }
+            }
+        }
+        if !saw_text || finish.is_none() {
+            return Err(RelayError::new("upstream_response_timeout", 502, false));
+        }
+        Ok(serde_json::json!({
+            "id": format!("chatcmpl-{}", crate::adapters::random_hex(12)),
+            "object": "chat.completion",
+            "created": 0,
+            "model": request.model,
+            "choices": [{
+                "index": 0,
+                "message": {"role": "assistant", "content": content},
+                "finish_reason": finish.unwrap_or_else(|| "stop".to_owned()),
+            }],
+            "usage": {
+                "prompt_tokens": usage.input_tokens.unwrap_or(0),
+                "completion_tokens": usage.output_tokens.unwrap_or(0),
+                "total_tokens": usage.total_tokens.unwrap_or(0),
+            },
+        }))
+    }
+
     /// A JSON endpoint the gateway calls as part of a *login* exchange, not as
     /// chat traffic.
     ///

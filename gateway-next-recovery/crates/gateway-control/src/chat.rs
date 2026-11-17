@@ -239,15 +239,23 @@ async fn execute_attributed(
             }
         }
     }
-    // DeepSeek web owns its whole HTTP sequence (token/session/PoW/patch).
-    // Like a task it returns one assembled JSON, never a replayable stream.
-    if adapter.is_some_and(|adapter| adapter.id() == "deepseek") {
+    // Multi-hop platforms own their whole HTTP sequence (DeepSeek: token/
+    // session/PoW/patch; Kuku: two id allocations + sendmsg + SSE). Like a task
+    // they return one assembled JSON, never a replayable stream.
+    if adapter.is_some_and(|adapter| matches!(adapter.id(), "deepseek" | "kuku")) {
         let bound = subscriptions::bound_credential(&state, &source.id, revision).await?;
-        match state
-            .relay
-            .run_deepseek(&source, &request, bound.secret.as_deref())
-            .await
-        {
+        let result = if adapter.is_some_and(|adapter| adapter.id() == "deepseek") {
+            state
+                .relay
+                .run_deepseek(&source, &request, bound.secret.as_deref())
+                .await
+        } else {
+            state
+                .relay
+                .run_kuku(&source, &request, bound.secret.as_deref())
+                .await
+        };
+        match result {
             Ok(value) => {
                 journal.finish("success", 200, None);
                 return Ok(json_response(value, &request_id));
