@@ -48,6 +48,7 @@ pub mod kuku;
 pub mod md5;
 pub mod metaso;
 pub mod mimo;
+pub mod opencode;
 pub mod orcaterm;
 pub mod qoder;
 pub mod qoder_cosy;
@@ -400,6 +401,7 @@ pub fn builtin(id: &str) -> Option<&'static dyn PlatformAdapter> {
         &crate::adapters::mimo::Mimo,
         &crate::adapters::qoder::Qoder,
         &crate::adapters::qwen::Qwen,
+        &crate::adapters::opencode::OpenCode,
         &crate::adapters::orcaterm::Orcaterm,
         &crate::adapters::glm::Glm,
         &crate::adapters::trae::Trae,
@@ -426,6 +428,7 @@ pub fn builtin_ids() -> Vec<&'static str> {
         crate::adapters::mimo::Mimo.id(),
         crate::adapters::qoder::Qoder.id(),
         crate::adapters::qwen::Qwen.id(),
+        crate::adapters::opencode::OpenCode.id(),
         crate::adapters::orcaterm::Orcaterm.id(),
         crate::adapters::glm::Glm.id(),
         crate::adapters::trae::Trae.id(),

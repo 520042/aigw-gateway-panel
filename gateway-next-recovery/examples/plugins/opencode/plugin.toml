@@ -1,0 +1,72 @@
+# OpenCode 免费车道（anon-zen）
+#
+# 来源：主项目 `aigw2/providers/anon-zen.toml` +
+# `aigw2/crates/aigw-relay/src/opencode.rs`。
+#
+# 这条车道**没有账号**：凭据是字面量 `Bearer public`，准入条件是「看起来像官方
+# CLI」。三道闸门，普通 OpenAI 客户端都过不了：
+#   1. `x-opencode-*` 会话头组，会话 id 必须是 `ses_<12 hex><14 base62>`；
+#   2. `read` / `shell` 必须以占位工具逐字声明；同名但定义不同的调用方工具会被
+#      改名 `<name>_client[N]`，把名字让给闸门；
+#   3. `tool_choice: "none"` 直接 403，必须去掉。
+#
+# v1 路径与 v1 请求头（`x-opencode-request`）都是硬 403，所以从不发送。
+#
+# 边界：这条车道能否连通取决于平台是否接受调用方的出口地址——参考实现记录过
+# 部分地区/指纹被车道级 403（FreeTierError）。**未做真实调用验收。**
+id = "opencode"
+version = "1.0.0"
+api_version = 1
+adapter_kind = "builtin"
+
+name = { default = "OpenCode free lane", translations = { "zh-CN" = "OpenCode 免费车道" } }
+description = { default = "Credential-free lane gated on official-client fingerprint. Live acceptance pending.", translations = { "zh-CN" = "无凭据车道，按官方客户端指纹准入。尚未完成真实验收。" } }
+
+log_fields = ["request_id", "model", "status_code", "duration_ms"]
+
+[capabilities]
+chat = true
+streaming = true
+streaming_only = true
+# Tools are forwarded with the gate's placeholders injected; the gateway never
+# executes them.
+tool_calling = true
+embeddings = false
+vision = false
+reranking = false
+logs_sensitive_data = false
+
+[[auth_schema.fields]]
+id = "api_key"
+label = { default = "Not required", translations = { "zh-CN" = "无需凭据" } }
+kind = "secret"
+required = false
+sensitive = true
+description = { default = "This lane uses a fixed public bearer; leave empty.", translations = { "zh-CN" = "该车道使用固定公开 Bearer，留空即可。" } }
+
+[[source_schema.fields]]
+id = "base_url"
+label = { default = "API origin", translations = { "zh-CN" = "API 根地址" } }
+kind = "url"
+required = true
+sensitive = false
+description = { default = "https://opencode.ai", translations = { "zh-CN" = "https://opencode.ai" } }
+
+[[source_schema.fields]]
+id = "allow_private"
+label = { default = "Allow private network", translations = { "zh-CN" = "允许内网地址" } }
+kind = "boolean"
+required = false
+sensitive = false
+
+[model_policy]
+allow_custom = true
+models = []
+
+[protocol_profile]
+builtin_id = "opencode"
+# v2 endpoint; the v1 `/zen/v1` path is a hard 403.
+chat_path = "inference/v1/chat/completions"
+models_path = "inference/v1/models"
+# The lane's credential is the fixed public bearer set by the adapter.
+auth_placement = "none"

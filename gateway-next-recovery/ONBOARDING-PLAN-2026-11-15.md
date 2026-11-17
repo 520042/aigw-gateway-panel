@@ -56,7 +56,7 @@
 
 ## 二点五、adapter 机制的实际进展（2026-11-15 更新）
 
-已完成并逐项端到端验证的内置 adapter（18 个）：
+已完成并逐项端到端验证的内置 adapter（19 个）：
 
 | adapter | 验证的协议特性 |
 |---|---|
@@ -78,6 +78,7 @@
 | `metaso` | **首页 HTML 提取引导 token**（GET + `<meta>` 解析）+ 门票 Cookie 存在性 + 登录 uid/sid 解析；覆盖 `apk-metaso` |
 | `kuku` | **同一端点连调两次分配两个 id**（chat_id + query_id）+ chat_create 信封 + HTTP 200 内业务码校验 + TAG 帧分流；覆盖 `apk-kuku` |
 | `qoder` | **COSY 签名**（RSA 包裹会话密钥 + AES-CBC 身份体 + 自定义 base64 + 五段 MD5）+ 官方 baseprompt 模板 + **信封 SSE**（内层 body 再解析）；覆盖 `apk-qoder` |
+| `opencode` | **客户端指纹闸门**：`x-opencode-*` 会话头组 + 会话 id 形状 + `read`/`shell` 占位工具逐字声明（冲突工具改名让位）+ 禁发 `tool_choice:none`；覆盖 `anon-zen` 免费车道 |
 
 另有 2 个**只需 manifest、无需 adapter** 的 OpenAI 兼容来源：
 
@@ -119,7 +120,9 @@ GET 预备请求与 HTML `<meta>` 提取（`PrepareMethod` / `ExtractRule`）、
 注意 `autoclaw` 的身份句白名单是**平台风控规则而非协议**，会无预告变化，需要持续跟踪；
 这是唯一不稳定的已接入来源。
 
-两条已标注不做：`anon-zen` 上游 403；`apk-nano`/`apk-wps` 没有对话接口。
+两条已标注不做：`apk-nano`/`apk-wps` 没有对话接口。
+`anon-zen` 已接入（`opencode` adapter），但其车道在某些出口地址会回 403
+（FreeTierError），**未做真实调用验收**。
 
 ## 三、按什么顺序做
 
