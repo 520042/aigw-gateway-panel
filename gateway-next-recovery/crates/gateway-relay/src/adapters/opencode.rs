@@ -286,27 +286,43 @@ impl PlatformAdapter for OpenCode {
     }
 
     fn read(&self, frame: &Value) -> Result<Option<Frame>, String> {
+        // The upstream already speaks OpenAI chunks, so this only has to lift
+        // the pieces out. Tool calls are carried through as well: the manifest
+        // declares `tool_calling`, and an aggregating (non-streaming) caller
+        // would otherwise lose them — the gateway transports tool calls but
+        // never executes them.
         let mut text = String::new();
+        let mut tool_calls: Vec<Value> = Vec::new();
+        let mut finish_reason: Option<String> = None;
         if let Some(choices) = frame.get("choices").and_then(Value::as_array) {
             for choice in choices {
-                if let Some(piece) = choice
-                    .get("delta")
-                    .and_then(|delta| delta.get("content"))
+                if let Some(delta) = choice.get("delta") {
+                    if let Some(piece) = delta.get("content").and_then(Value::as_str) {
+                        text.push_str(piece);
+                    }
+                    if let Some(calls) = delta.get("tool_calls").and_then(Value::as_array) {
+                        tool_calls.extend(calls.iter().cloned());
+                    }
+                }
+                if let Some(reason) = choice
+                    .get("finish_reason")
                     .and_then(Value::as_str)
+                    .filter(|reason| !reason.is_empty())
                 {
-                    text.push_str(piece);
+                    finish_reason = Some(reason.to_owned());
                 }
             }
         }
-        if text.is_empty() {
-            Ok(None)
-        } else {
-            Ok(Some(Frame {
-                text: Some(text),
-                cumulative: false,
-                ..Frame::default()
-            }))
+        if text.is_empty() && tool_calls.is_empty() && finish_reason.is_none() {
+            return Ok(None);
         }
+        Ok(Some(Frame {
+            text: if text.is_empty() { None } else { Some(text) },
+            cumulative: false,
+            tool_calls,
+            finish_reason,
+            usage: None,
+        }))
     }
 }
 
@@ -478,6 +494,33 @@ mod tests {
         assert_eq!(get("accept").as_deref(), Some("text/event-stream"));
         // The v1 header is a hard 403.
         assert!(get("x-opencode-request").is_none());
+    }
+
+    #[test]
+    fn tool_calls_and_finish_reasons_are_not_dropped() {
+        // The manifest declares tool_calling; an aggregating caller must still
+        // receive the call and the terminal reason.
+        let frame = OpenCode
+            .read(&json!({"choices": [{
+                "delta": {"tool_calls": [{"index": 0, "id": "c1", "type": "function",
+                    "function": {"name": "read", "arguments": "{}"}}]},
+                "finish_reason": "tool_calls",
+            }]}))
+            .unwrap()
+            .unwrap();
+        assert_eq!(frame.tool_calls.len(), 1);
+        assert_eq!(frame.tool_calls[0]["id"], "c1");
+        assert_eq!(frame.finish_reason.as_deref(), Some("tool_calls"));
+        assert!(frame.text.is_none());
+
+        // Text and a call in one frame both survive.
+        let both = OpenCode
+            .read(&json!({"choices": [{"delta": {"content": "ok",
+                "tool_calls": [{"index": 0, "id": "c2"}]}}]}))
+            .unwrap()
+            .unwrap();
+        assert_eq!(both.text.as_deref(), Some("ok"));
+        assert_eq!(both.tool_calls.len(), 1);
     }
 
     #[test]
