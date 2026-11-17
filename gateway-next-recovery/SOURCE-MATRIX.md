@@ -97,7 +97,7 @@
 |---|---|---|---|
 | wb-gateway（设备授权 `18e1eeab…`） | token(JWT) | active | ✅ 验活通过 → **已接入网关并完成真实验收**（见 3b） |
 | wb-gateway（`4b2e003c…`） | token(JWT) | unknown | ❌ 上游 401（凭据已失效） |
-| apk-raccoon | cookie | active | ❌ 上游 401（session/access_token 已过期） |
+| apk-raccoon | cookie | active | ✅ 已接入（`raccoon` manifest，固定客户端头）；原凭据 401 已过期，**未做真实调用验收** |
 | apk-qoder | cookie | active | ❌ 上游拒绝该凭据 |
 | apk-doubao / apk-yuanbao | cookie | unknown/active | ✅ 已接入（`doubao` / `yuanbao` adapter，模拟端到端 5+5 项）；**未做真实调用验收** |
 | apk-wps / apk-orcaterm | cookie | unknown/active | `orcaterm` 已接入；`apk-wps` 无对话接口，不做 |

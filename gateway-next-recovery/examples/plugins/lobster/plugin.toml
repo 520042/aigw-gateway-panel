@@ -1,0 +1,62 @@
+# 网易 Lobster AI（有道龙虾）
+#
+# 来源：主项目 `aigw2/providers/lobster.toml`。
+#
+# 上游是标准 OpenAI 兼容，Bearer accessToken 直连 `/api/proxy/v1`。
+# 唯一要照做的是模型名：上游只认裸小写，大小写混排会被判「不支持的模型」，
+# 所以模型清单写死为小写名，不做大小写归一。
+#
+# 登录是 OAuth 跳转（授权页换 authCode 再换 token），网关不实现该跳转：
+# 操作员在面板粘贴换到的 accessToken。本 manifest 因此只覆盖中继，不含登录。
+id = "lobster"
+version = "1.0.0"
+api_version = 1
+adapter_kind = "openai_compatible"
+
+name = { default = "Lobster AI (NetEase Youdao)", translations = { "zh-CN" = "网易 Lobster AI（有道龙虾）" } }
+description = { default = "OpenAI-compatible relay over the Youdao proxy endpoint.", translations = { "zh-CN" = "有道代理端点上的 OpenAI 兼容中继。" } }
+
+log_fields = ["request_id", "model", "status_code", "duration_ms"]
+
+[capabilities]
+chat = true
+streaming = true
+streaming_only = false
+tool_calling = false
+embeddings = false
+vision = false
+reranking = false
+logs_sensitive_data = false
+
+[[auth_schema.fields]]
+id = "api_key"
+label = { default = "accessToken", translations = { "zh-CN" = "访问令牌" } }
+kind = "secret"
+required = true
+sensitive = true
+description = { default = "accessToken obtained from the OAuth exchange.", translations = { "zh-CN" = "经 OAuth 换码得到的 accessToken。" } }
+
+[[source_schema.fields]]
+id = "base_url"
+label = { default = "API origin", translations = { "zh-CN" = "API 根地址" } }
+kind = "url"
+required = true
+sensitive = false
+description = { default = "https://lobsterai-server.youdao.com/api/proxy/v1", translations = { "zh-CN" = "https://lobsterai-server.youdao.com/api/proxy/v1" } }
+
+[[source_schema.fields]]
+id = "allow_private"
+label = { default = "Allow private network", translations = { "zh-CN" = "允许内网地址" } }
+kind = "boolean"
+required = false
+sensitive = false
+
+[model_policy]
+allow_custom = false
+# Upstream rejects mixed-case names, so the list is lowercase and exact.
+models = ["glm-5.3", "deepseek-v4-flash", "deepseek-v4-pro", "kimi-k2.7-code", "qwen3.8-max"]
+
+[protocol_profile]
+chat_path = "chat/completions"
+models_path = "models"
+auth_placement = "bearer"
