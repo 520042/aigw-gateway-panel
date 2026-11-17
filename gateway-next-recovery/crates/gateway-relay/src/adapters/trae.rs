@@ -21,7 +21,8 @@ use serde_json::{json, Value};
 pub struct Trae;
 
 const FUNCTION: &str = "solo_work_lite";
-const DEFAULT_MODEL: &str = "GLM-5.3";
+// The reference uses the lowercase name; the platform matches it literally.
+const DEFAULT_MODEL: &str = "glm-5.2";
 const APP_ID: &str = "6eefa01c-1036-4c7e-9ca5-d891f63bfcd8";
 const IDE_VERSION: &str = "0.1.52";
 const IDE_VERSION_CODE: &str = "20260811";
