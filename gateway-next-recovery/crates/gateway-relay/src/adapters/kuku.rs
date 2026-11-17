@@ -220,9 +220,14 @@ pub struct Turn {
     pub custom: String,
 }
 
+/// Thinking level from the model name.
+///
+/// The reference reads `reasoning_effort` from the caller's JSON. This gateway's
+/// canonical request has no such field — it is not part of the OpenAI-compatible
+/// surface the relay accepts — so the model name is the only signal available.
+/// Callers therefore pick a tier by model name (`kuku-think`, `kuku-think-high`)
+/// instead of by request field; the levels themselves match the reference.
 fn think_mode(request: &CanonicalRequest) -> i64 {
-    // The canonical request has no reasoning_effort; the model name is used the
-    // way the reference maps that field for a caller that asks for more thought.
     let model = request.model.to_ascii_lowercase();
     if model.contains("think-high") || model.contains("xhigh") {
         4
