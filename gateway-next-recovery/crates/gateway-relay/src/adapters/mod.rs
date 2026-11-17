@@ -33,6 +33,7 @@
 use gateway_domain::{CanonicalRequest, Usage};
 
 pub mod accio;
+pub mod autoclaw;
 pub mod cloudcode;
 pub mod commandcode;
 pub mod coze;
@@ -367,6 +368,7 @@ pub trait PlatformAdapter: Send + Sync {
 pub fn builtin(id: &str) -> Option<&'static dyn PlatformAdapter> {
     let adapters: &[&'static dyn PlatformAdapter] = &[
         &crate::adapters::accio::Accio,
+        &crate::adapters::autoclaw::AutoClaw,
         &crate::adapters::coze::Coze,
         &crate::adapters::mimo::Mimo,
         &crate::adapters::qwen::Qwen,
@@ -389,6 +391,7 @@ pub fn builtin(id: &str) -> Option<&'static dyn PlatformAdapter> {
 pub fn builtin_ids() -> Vec<&'static str> {
     vec![
         crate::adapters::accio::Accio.id(),
+        crate::adapters::autoclaw::AutoClaw.id(),
         crate::adapters::coze::Coze.id(),
         crate::adapters::mimo::Mimo.id(),
         crate::adapters::qwen::Qwen.id(),

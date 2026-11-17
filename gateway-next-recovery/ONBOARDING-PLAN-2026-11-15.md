@@ -56,7 +56,7 @@
 
 ## 二点五、adapter 机制的实际进展（2026-11-15 更新）
 
-已完成并逐项端到端验证的内置 adapter（14 个）：
+已完成并逐项端到端验证的内置 adapter（15 个）：
 
 | adapter | 验证的协议特性 |
 |---|---|
@@ -74,6 +74,7 @@
 | `deepseek` | **多跳协议链**（token→会话→PoW→补丁流）+ DeepSeekHashV1 wasm 求解 + 对象补丁聚合成 OpenAI 帧；覆盖 `web-deepseek`。**PoW 真机未验收** |
 | `doubao` | **派生客户端身份进查询串**（19 位 device_id/web_id）+ Cookie 凭据 + `event_data` 嵌套 JSON 二次解析 + content_type 白名单；覆盖 `apk-doubao` |
 | `yuanbao` | **会话号进 URL 路径**（`{id}` 替换）+ Cookie 只重建 hy_user/hy_token + `event: message` 的 think/text 分流；覆盖 `apk-yuanbao` |
+| `autoclaw` | **非标准认证头名**（`X-Authorization`）+ **system 身份句风控白名单改写** + `max_tokens` 归一；覆盖 `apk-autoclaw` |
 
 复用的宿主能力：`build(request, secret, prepared)`、`read(frame)`、
 `headers(request, secret)`、`prepare()`、SSE event 名、增量/快照两种帧语义、
@@ -90,11 +91,11 @@
 本项目无订阅账号、未做真实授权（见 `REQUIREMENTS.md` 与 `SOURCE-STATUS-2026-11-15.md`），
 凭据刷新机制在订阅模块已有模拟验证，此处不重复声明为真实验收。
 
-**仍未覆盖的协议机制**（都是新的传输模型，不是"再写几行"）：
+**仍未覆盖的协议机制**：已无。剩下的未接入来源属于同一批已覆盖机制的组合（Cookie/多跳/嵌套帧），
+或主项目已标注不做（`anon-zen` 403、`apk-wps`/`apk-nano` 无对话接口）。
 
-| 机制 | 影响来源 | 为什么没并入现有抽象 |
-|---|---|---|
-| 提示词身份句风控白名单 | `autoclaw` | 上游按产品名字面量拒绝，需要持续跟踪平台风控规则，不是协议适配 |
+注意 `autoclaw` 的身份句白名单是**平台风控规则而非协议**，会无预告变化，需要持续跟踪；
+这是唯一不稳定的已接入来源。
 
 两条已标注不做：`anon-zen` 上游 403；`apk-nano`/`apk-wps` 没有对话接口。
 

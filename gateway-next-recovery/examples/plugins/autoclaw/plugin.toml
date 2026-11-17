@@ -1,0 +1,67 @@
+# AutoClaw（智谱 autoglm）—— OpenAI 形状 + 三道出站闸门
+#
+# 来源：主项目 `aigw2/providers/apk-autoclaw.toml` +
+# `aigw2/crates/aigw-relay/src/autoclaw.rs`（对齐 Agent2API 的 providers/autoclaw）。
+#
+# 协议本身是标准 OpenAI，但三处必须照做，否则稳定失败：
+#   1. 认证头是 `X-Authorization`（不是 `Authorization`），发错是 401 且不提示头名；
+#   2. system 提示必须以官方客户端身份句开头且带 `## Tooling` 段，且不能出现
+#      外来 harness 身份句（`You are ZCode…` / `You are Claude Code…` 字面判定），
+#      否则 406 空响应体；
+#   3. `max_tokens` 的小正整数一律 406（实测 30~8192），adapter 归一成 10000。
+#
+# 边界：身份句是**平台风控规则**，不是协议保证，可能无预告变化；这是本仓库唯一
+# 需要持续跟踪而非固定适配的机制。身份句照抄官方客户端，不改写成"看起来像"的话。
+id = "autoclaw"
+version = "1.0.0"
+api_version = 1
+adapter_kind = "builtin"
+
+name = { default = "AutoClaw", translations = { "zh-CN" = "AutoClaw" } }
+description = { default = "OpenAI-shaped upstream with identity and max_tokens gates.", translations = { "zh-CN" = "OpenAI 形状，但带身份句与 max_tokens 闸门的上游。" } }
+
+log_fields = ["request_id", "model", "status_code", "duration_ms"]
+
+[capabilities]
+chat = true
+streaming = true
+streaming_only = true
+tool_calling = true
+embeddings = false
+vision = false
+reranking = false
+logs_sensitive_data = false
+
+[[auth_schema.fields]]
+id = "api_key"
+label = { default = "AutoClaw token", translations = { "zh-CN" = "AutoClaw 令牌" } }
+kind = "secret"
+required = true
+sensitive = true
+description = { default = "autoglm token, sent as X-Authorization: Bearer.", translations = { "zh-CN" = "autoglm 令牌，以 X-Authorization: Bearer 发送。" } }
+
+[[source_schema.fields]]
+id = "base_url"
+label = { default = "API origin", translations = { "zh-CN" = "API 根地址" } }
+kind = "url"
+required = true
+sensitive = false
+description = { default = "Upstream origin; /chat/completions is appended.", translations = { "zh-CN" = "上游根地址；拼接 /chat/completions。" } }
+
+[[source_schema.fields]]
+id = "allow_private"
+label = { default = "Allow private network", translations = { "zh-CN" = "允许内网地址" } }
+kind = "boolean"
+required = false
+sensitive = false
+
+[model_policy]
+allow_custom = true
+models = ["autoclaw"]
+
+[protocol_profile]
+builtin_id = "autoclaw"
+chat_path = "chat/completions"
+models_path = "models"
+# The adapter sets X-Authorization itself; the host must not add a header.
+auth_placement = "none"
