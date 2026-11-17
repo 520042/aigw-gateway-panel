@@ -17,6 +17,21 @@ use super::PlatformAdapter;
 use gateway_domain::{CanonicalRequest, MessageContent};
 use serde_json::{json, Value};
 
+const UA: &str = "aigw-panel/1.0";
+
+/// Read one field from a JSON credential, if the credential is JSON at all.
+fn credential_field(raw: &str, keys: &[&str]) -> Option<String> {
+    let object: Value = serde_json::from_str(raw).ok()?;
+    keys.iter().find_map(|key| {
+        object
+            .get(*key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned)
+    })
+}
+
 pub struct Devin;
 
 /// Flatten a canonical chat into the single prompt Devin accepts.
@@ -74,6 +89,23 @@ impl PlatformAdapter for Devin {
 
     fn task_poll_path(&self) -> &'static str {
         "sessions/{id}"
+    }
+
+    fn headers(&self, _request: &CanonicalRequest, secret: Option<&str>) -> Vec<(String, String)> {
+        // The token is placed by the relay's bearer profile, so it is not
+        // repeated. The client identity and JSON accept header are still needed,
+        // and an organisation key carries its org id in a header.
+        let mut headers = vec![
+            ("content-type".to_owned(), "application/json".to_owned()),
+            ("accept".to_owned(), "application/json".to_owned()),
+            ("user-agent".to_owned(), UA.to_owned()),
+        ];
+        if let Some(raw) = secret.filter(|value| !value.is_empty()) {
+            if let Some(org) = credential_field(raw, &["org_id", "orgId"]) {
+                headers.push(("x-org-id".to_owned(), org));
+            }
+        }
+        headers
     }
 
     fn build(
