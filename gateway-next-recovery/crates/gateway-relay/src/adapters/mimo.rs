@@ -14,7 +14,10 @@
 //!    `usage` carries token counts. Reasoning is stripped by the platform's own
 //!    `<think>` convention, so answer text is taken verbatim from `content`.
 
-use super::{CredentialField, Frame, PlatformAdapter, PrepareRequest, QueryCredential};
+use super::{
+    CredentialField, ExtractRule, Frame, PlatformAdapter, PrepareMethod, PrepareRequest,
+    QueryCredential,
+};
 use gateway_domain::{CanonicalRequest, MessageContent, Usage};
 use serde_json::{json, Value};
 
@@ -40,6 +43,8 @@ impl PlatformAdapter for Mimo {
             id_path: "data.conversationId".into(),
             probe: None,
             id_in_path: false,
+            method: PrepareMethod::Post,
+            extract: ExtractRule::Json,
         })
     }
 

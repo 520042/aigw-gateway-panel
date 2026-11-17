@@ -45,6 +45,7 @@ pub mod doubao;
 pub mod glm;
 pub mod kiro;
 pub mod md5;
+pub mod metaso;
 pub mod mimo;
 pub mod orcaterm;
 pub mod qwen;
@@ -145,6 +146,24 @@ pub struct ProjectProbe {
     pub user_agent: &'static str,
 }
 
+/// How the preparation request is sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrepareMethod {
+    /// JSON body, the common case.
+    Post,
+    /// No body. Some platforms hand out a bootstrap token on a GET page.
+    Get,
+}
+
+/// Where the id comes from in the preparation reply.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExtractRule {
+    /// Dotted JSON path, e.g. `data.id`.
+    Json,
+    /// `<meta id="NAME" content="...">` in an HTML document.
+    HtmlMeta(&'static str),
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct PrepareRequest {
     /// Path appended to the source's base URL.
@@ -168,6 +187,10 @@ pub struct PrepareRequest {
     /// When true, the id is substituted into `{id}` in the chat path instead of
     /// being sent as a header. Some platforms address a conversation by URL.
     pub id_in_path: bool,
+    /// Request method; `Post` unless the platform's bootstrap is a GET.
+    pub method: PrepareMethod,
+    /// How to read the id: a JSON path (default) or an HTML `<meta>` tag.
+    pub extract: ExtractRule,
 }
 
 pub trait PlatformAdapter: Send + Sync {
@@ -370,6 +393,7 @@ pub fn builtin(id: &str) -> Option<&'static dyn PlatformAdapter> {
         &crate::adapters::accio::Accio,
         &crate::adapters::autoclaw::AutoClaw,
         &crate::adapters::coze::Coze,
+        &crate::adapters::metaso::Metaso,
         &crate::adapters::mimo::Mimo,
         &crate::adapters::qwen::Qwen,
         &crate::adapters::orcaterm::Orcaterm,
@@ -393,6 +417,7 @@ pub fn builtin_ids() -> Vec<&'static str> {
         crate::adapters::accio::Accio.id(),
         crate::adapters::autoclaw::AutoClaw.id(),
         crate::adapters::coze::Coze.id(),
+        crate::adapters::metaso::Metaso.id(),
         crate::adapters::mimo::Mimo.id(),
         crate::adapters::qwen::Qwen.id(),
         crate::adapters::orcaterm::Orcaterm.id(),

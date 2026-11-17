@@ -12,7 +12,7 @@
 //! The project probe is executed by the host (`run_project_probe`) so the same
 //! network policy and credential handling apply as to any other upstream hop.
 
-use super::{CredentialField, PrepareRequest, ProjectProbe};
+use super::{CredentialField, ExtractRule, PrepareMethod, PrepareRequest, ProjectProbe};
 use crate::adapters::{Frame, PlatformAdapter};
 use gateway_domain::{CanonicalRequest, Usage};
 use rand::RngCore;
@@ -140,6 +140,8 @@ impl PlatformAdapter for CloudCode {
                 user_agent: UA,
             }),
             id_in_path: false,
+            method: PrepareMethod::Post,
+            extract: ExtractRule::Json,
         })
     }
 

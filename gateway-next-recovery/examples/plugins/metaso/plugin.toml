@@ -1,0 +1,61 @@
+# 秘塔 AI 搜索（metaso.cn）
+#
+# 来源：主项目 `aigw2/providers/apk-metaso.toml` +
+# `aigw2/crates/aigw-relay/src/metaso.rs`（一手来源 rsfree/metaso）。
+#
+# 链路：GET 首页 → 从 HTML `<meta id="meta-token">` 取引导令牌 → POST
+# `/api/search/chat`（SSE，内容帧本就是 OpenAI choices[].delta 形态）。
+# 门票层只校验指纹 Cookie 存在性，随机同形值即可；带 uid+sid 则用登录额度。
+# 凭据可留空（匿名），或填 `uid-sid`，或填含 uid=/sid= 的 Cookie。
+id = "metaso"
+version = "1.0.0"
+api_version = 1
+adapter_kind = "builtin"
+
+name = { default = "Metaso AI Search", translations = { "zh-CN" = "秘塔 AI 搜索" } }
+description = { default = "Metaso AI search; anonymous or uid/sid login.", translations = { "zh-CN" = "秘塔 AI 搜索；可匿名，也可用 uid/sid 登录额度。" } }
+
+log_fields = ["request_id", "model", "status_code", "duration_ms"]
+
+[capabilities]
+chat = true
+streaming = true
+streaming_only = true
+tool_calling = false
+embeddings = false
+vision = false
+reranking = false
+logs_sensitive_data = false
+
+[[auth_schema.fields]]
+id = "api_key"
+label = { default = "Metaso uid-sid (optional)", translations = { "zh-CN" = "秘塔 uid-sid（可选）" } }
+kind = "secret"
+required = false
+sensitive = true
+description = { default = "Empty for anonymous; uid-sid or a Cookie containing uid=/sid= for the login quota.", translations = { "zh-CN" = "留空为匿名；填 uid-sid 或含 uid=/sid= 的 Cookie 使用登录额度。" } }
+
+[[source_schema.fields]]
+id = "base_url"
+label = { default = "API origin", translations = { "zh-CN" = "API 根地址" } }
+kind = "url"
+required = true
+sensitive = false
+description = { default = "https://metaso.cn", translations = { "zh-CN" = "https://metaso.cn" } }
+
+[[source_schema.fields]]
+id = "allow_private"
+label = { default = "Allow private network", translations = { "zh-CN" = "允许内网地址" } }
+kind = "boolean"
+required = false
+sensitive = false
+
+[model_policy]
+allow_custom = false
+models = ["metaso", "metaso:concise", "metaso:research", "metaso:scholar", "metaso:video", "metaso:deepresearch"]
+
+[protocol_profile]
+builtin_id = "metaso"
+chat_path = "api/search/chat"
+models_path = "api/my-info"
+auth_placement = "none"

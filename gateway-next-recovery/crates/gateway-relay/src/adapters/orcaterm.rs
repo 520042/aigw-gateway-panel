@@ -12,7 +12,7 @@
 //! - `reasoningContent` is reasoning, not answer text; it must not be mixed into
 //!   the client-visible answer.
 
-use super::{Frame, PlatformAdapter, PrepareRequest};
+use super::{ExtractRule, Frame, PlatformAdapter, PrepareMethod, PrepareRequest};
 use gateway_domain::{CanonicalRequest, MessageContent};
 use serde_json::{json, Value};
 
@@ -35,6 +35,8 @@ impl PlatformAdapter for Orcaterm {
             id_path: "data.conversationId".into(),
             probe: None,
             id_in_path: false,
+            method: PrepareMethod::Post,
+            extract: ExtractRule::Json,
         })
     }
 

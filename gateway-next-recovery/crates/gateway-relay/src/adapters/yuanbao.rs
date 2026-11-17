@@ -9,7 +9,7 @@
 //! the adapter rebuilds exactly those two entries rather than forwarding an
 //! arbitrary Cookie blob.
 
-use super::{Frame, PlatformAdapter, PrepareRequest};
+use super::{ExtractRule, Frame, PlatformAdapter, PrepareMethod, PrepareRequest};
 use gateway_domain::CanonicalRequest;
 use serde_json::{json, Value};
 
@@ -85,6 +85,8 @@ impl PlatformAdapter for Yuanbao {
             probe: None,
             // The conversation id is a URL path segment, not a header.
             id_in_path: true,
+            method: PrepareMethod::Post,
+            extract: ExtractRule::Json,
         })
     }
 

@@ -1201,6 +1201,26 @@ fn build_client(allow_private: bool) -> Result<Client, RelayError> {
 
 /// Look up one named field in a compound login credential.
 ///
+/// Read `content="..."` from the `<meta>` tag that mentions `name`.
+///
+/// The whole tag is examined, not the text after the key: HTML attribute order
+/// is not fixed, so `<meta content="X" id="meta-token">` is valid and a
+/// search-forward implementation would miss it.
+fn html_meta_content(html: &str, name: &str) -> Option<String> {
+    let at = html.find(name)?;
+    let tag_start = html[..at].rfind('<')?;
+    let tag_end = html[at..].find('>').map(|offset| at + offset)?;
+    let tag = &html[tag_start..tag_end];
+    // Ensure the name really is an attribute of this tag, not page text before it.
+    if !tag.contains(name) {
+        return None;
+    }
+    let content_start = tag.find("content=\"")? + "content=\"".len();
+    let tail = &tag[content_start..];
+    let content_end = tail.find('"')?;
+    Some(tail[..content_end].to_owned())
+}
+
 /// Only the two shapes the platforms issue are accepted: a JSON object and a
 /// `key=value;` cookie transcript. A field name comes from an adapter constant,
 /// never from a request, so this cannot be used to read arbitrary credential
@@ -1416,7 +1436,12 @@ async fn run_prepare(
         out.insert("project".to_owned(), Value::String(project));
         return Ok(Value::Object(out));
     }
-    let mut url = security::endpoint_with_path(source, &prepare.path)?;
+    // An empty path means the source root itself: a bootstrap page served at `/`.
+    let mut url = if prepare.path.is_empty() {
+        security::base_url(&source.base_url, source.allow_private)?
+    } else {
+        security::endpoint_with_path(source, &prepare.path)?
+    };
     // A fixed query is accepted only from the adapter declaration. Every pair is
     // appended through `Url`, so a value containing `&` or `#` cannot introduce
     // extra parameters or a fragment.
@@ -1444,7 +1469,14 @@ async fn run_prepare(
         }
         url.query_pairs_mut().append_pair(spec.query_name, &value);
     }
-    let mut request = authenticate_with(client.post(url), source.auth_kind, secret, profile)?;
+    let mut request = match prepare.method {
+        adapters::PrepareMethod::Post => {
+            authenticate_with(client.post(url), source.auth_kind, secret, profile)?
+        }
+        adapters::PrepareMethod::Get => {
+            authenticate_with(client.get(url), source.auth_kind, secret, profile)?
+        }
+    };
     // The preparation hop must authenticate the same way the chat hop does. An
     // adapter that owns the credential (auth_placement = none) supplies it here
     // through its own headers, or the hop would go out unauthenticated.
@@ -1453,28 +1485,44 @@ async fn run_prepare(
             request = request.header(name, value);
         }
     }
-    let request = request
-        .header(header::ACCEPT, "application/json")
-        .header(header::CONTENT_TYPE, "application/json")
-        .json(&prepare.body)
-        .timeout(MODELS_TIMEOUT);
+    let request = match prepare.method {
+        adapters::PrepareMethod::Post => request
+            .header(header::ACCEPT, "application/json")
+            .header(header::CONTENT_TYPE, "application/json")
+            .json(&prepare.body),
+        // A bootstrap page is HTML; asking for JSON would get the wrong document.
+        adapters::PrepareMethod::Get => request.header(header::ACCEPT, "text/html"),
+    }
+    .timeout(MODELS_TIMEOUT);
     let response = check_status(request.send().await.map_err(RelayError::from_transport)?).await?;
     let bytes = read_bounded(response, MAX_MODELS_BYTES).await?;
-    let value: Value =
-        serde_json::from_slice(&bytes).map_err(|_| RelayError::invalid_response())?;
-    // A dotted path is enough for the real platforms: `data.id`, `id`,
-    // `data.data.id`. Rejecting anything more complex is deliberate — a path
-    // expression would make this a general transformation language again.
-    let mut current = &value;
-    for segment in prepare.id_path.split('.').filter(|part| !part.is_empty()) {
-        current = current
-            .get(segment)
-            .ok_or_else(|| RelayError::new("upstream_invalid_response", 502, false))?;
-    }
-    let id = current
-        .as_str()
-        .filter(|id| !id.is_empty() && id.len() <= 512)
-        .ok_or_else(|| RelayError::new("upstream_invalid_response", 502, false))?;
+    let id: String = match prepare.extract {
+        adapters::ExtractRule::Json => {
+            let value: Value =
+                serde_json::from_slice(&bytes).map_err(|_| RelayError::invalid_response())?;
+            // A dotted path is enough for the real platforms: `data.id`, `id`,
+            // `data.data.id`. Rejecting anything more complex is deliberate — a
+            // path expression would make this a general transformation language.
+            let mut current = &value;
+            for segment in prepare.id_path.split('.').filter(|part| !part.is_empty()) {
+                current = current
+                    .get(segment)
+                    .ok_or_else(|| RelayError::new("upstream_invalid_response", 502, false))?;
+            }
+            current
+                .as_str()
+                .filter(|id| !id.is_empty() && id.len() <= 512)
+                .ok_or_else(|| RelayError::new("upstream_invalid_response", 502, false))?
+                .to_owned()
+        }
+        adapters::ExtractRule::HtmlMeta(name) => {
+            let html = String::from_utf8_lossy(&bytes);
+            html_meta_content(&html, name)
+                .filter(|id| !id.is_empty() && id.len() <= 512)
+                .ok_or_else(|| RelayError::new("upstream_invalid_response", 502, false))?
+        }
+    };
+    let id = id.as_str();
     // The id is safe to embed: it was length-checked and is restricted to
     // characters that cannot change the path structure.
     if prepare.id_in_path

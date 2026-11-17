@@ -56,7 +56,7 @@
 
 ## 二点五、adapter 机制的实际进展（2026-11-15 更新）
 
-已完成并逐项端到端验证的内置 adapter（15 个）：
+已完成并逐项端到端验证的内置 adapter（16 个）：
 
 | adapter | 验证的协议特性 |
 |---|---|
@@ -75,13 +75,15 @@
 | `doubao` | **派生客户端身份进查询串**（19 位 device_id/web_id）+ Cookie 凭据 + `event_data` 嵌套 JSON 二次解析 + content_type 白名单；覆盖 `apk-doubao` |
 | `yuanbao` | **会话号进 URL 路径**（`{id}` 替换）+ Cookie 只重建 hy_user/hy_token + `event: message` 的 think/text 分流；覆盖 `apk-yuanbao` |
 | `autoclaw` | **非标准认证头名**（`X-Authorization`）+ **system 身份句风控白名单改写** + `max_tokens` 归一；覆盖 `apk-autoclaw` |
+| `metaso` | **首页 HTML 提取引导 token**（GET + `<meta>` 解析）+ 门票 Cookie 存在性 + 登录 uid/sid 解析；覆盖 `apk-metaso` |
 
 复用的宿主能力：`build(request, secret, prepared)`、`read(frame)`、
 `headers(request, secret)`、`prepare()`、SSE event 名、增量/快照两种帧语义、
 预备请求与命名凭据字段注入、**SSE / NDJSON / AWS Event Stream 三套响应分帧**、
 **任务型 `is_task()` 分流（`run_task`：建会话 + 轮询 + 终态 + 超时）**、
 **项目号探测钩子（`ProjectProbe`：复合凭据取 token + 项目探测/onboarding 轮询）**、
-**adapter 派生查询串（`query()`）与 URL 路径 id 替换（`id_in_path`）**。
+**adapter 派生查询串（`query()`）、URL 路径 id 替换（`id_in_path`）、
+GET 预备请求与 HTML `<meta>` 提取（`PrepareMethod` / `ExtractRule`）**。
 
 注：`deepseek` 的 PoW 求解 wasm 复制自参考项目（`deepseek_sha3.wasm`，26 KB，无 import），
 字节码未经独立审计；wasmi 为解释执行。**合成挑战不可解，真机挑战未取得，故 PoW 求解与完整链路未完成真实验收**；
@@ -91,8 +93,16 @@
 本项目无订阅账号、未做真实授权（见 `REQUIREMENTS.md` 与 `SOURCE-STATUS-2026-11-15.md`），
 凭据刷新机制在订阅模块已有模拟验证，此处不重复声明为真实验收。
 
-**仍未覆盖的协议机制**：已无。剩下的未接入来源属于同一批已覆盖机制的组合（Cookie/多跳/嵌套帧），
-或主项目已标注不做（`anon-zen` 403、`apk-wps`/`apk-nano` 无对话接口）。
+**仍未覆盖的协议机制**（诚实清单，不是"已无"）：
+
+| 机制 | 影响来源 | 为什么没并入现有抽象 |
+|---|---|---|
+| **WebSocket 任务流** | `web-monkeycode`（×2） | 一次对话 = 建任务 + 挂 WS + 等上行事件；只在 WS 上一条流式会话，无 HTTP 响应体可读 |
+| 双次会话分配 + 三跳 | `kuku` | 同一接口连调两次分别取 chat_id 与 query_id，再 sendmsg，再开 SSE |
+| 客户端协议透传（ACP） | `codex` / `cline` / `opencode` | 上游是客户端自己的协议（非 HTTP 对话接口），需按其客户端形态代理 |
+
+其余未接入来源（`qoder`、`raccoon`、`lobster`）属已有机制的组合，但每个仍需 700–1500 行
+平台特化代码与真实凭据验收；主项目记录其中多个凭据已失效（401/403）。
 
 注意 `autoclaw` 的身份句白名单是**平台风控规则而非协议**，会无预告变化，需要持续跟踪；
 这是唯一不稳定的已接入来源。

@@ -12,7 +12,7 @@
 //! reasoning, `answer` is the reply. Mixing them would show the user the model's
 //! private reasoning.
 
-use super::{Frame, PlatformAdapter, PrepareRequest};
+use super::{ExtractRule, Frame, PlatformAdapter, PrepareMethod, PrepareRequest};
 use gateway_domain::{CanonicalRequest, MessageContent};
 use serde_json::{json, Value};
 
@@ -88,6 +88,8 @@ impl PlatformAdapter for Qwen {
             id_path: "data.data.id".into(),
             probe: None,
             id_in_path: false,
+            method: PrepareMethod::Post,
+            extract: ExtractRule::Json,
         })
     }
 
