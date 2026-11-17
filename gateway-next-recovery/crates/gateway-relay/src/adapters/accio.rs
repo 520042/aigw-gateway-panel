@@ -28,6 +28,7 @@ use serde_json::{json, Value};
 /// product, and the platform rejects a request without them.
 const TENANT: &str = "accio-agent";
 const IAI_TAG: &str = "phoenix-desktop";
+const APP_VERSION: &str = "0.32.6";
 
 pub struct Accio;
 
@@ -65,6 +66,19 @@ pub fn build_contents(request: &CanonicalRequest) -> Vec<Value> {
 impl PlatformAdapter for Accio {
     fn id(&self) -> &'static str {
         "accio"
+    }
+
+    fn headers(&self, _request: &CanonicalRequest, _secret: Option<&str>) -> Vec<(String, String)> {
+        // The desktop client stamps its version twice (two different header
+        // names) and declares a package region; the reference sends all of them.
+        // The manifest has no region field, so the reference's own fallback
+        // applies.
+        vec![
+            ("accept".to_owned(), "text/event-stream".to_owned()),
+            ("x-app-version".to_owned(), APP_VERSION.to_owned()),
+            ("x-package-region".to_owned(), "GLOBAL".to_owned()),
+            ("version".to_owned(), APP_VERSION.to_owned()),
+        ]
     }
 
     fn build(

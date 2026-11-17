@@ -21,6 +21,9 @@ use super::{
 use gateway_domain::{CanonicalRequest, MessageContent, Usage};
 use serde_json::{json, Value};
 
+const BASE: &str = "https://aistudio.xiaomimimo.com";
+const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/144.0.0.0 Safari/537.36";
+
 pub struct Mimo;
 
 impl PlatformAdapter for Mimo {
@@ -49,9 +52,21 @@ impl PlatformAdapter for Mimo {
     }
 
     fn headers(&self, _request: &CanonicalRequest, _secret: Option<&str>) -> Vec<(String, String)> {
-        // Three login cookies are supplied as one credential string. The vault
-        // owns it; the profile's cookie placement sends it verbatim.
-        Vec::new()
+        // Three login cookies are supplied as one credential string and placed by
+        // the manifest's cookie placement, so the credential is not repeated here.
+        // The rest of the browser identity group is still required.
+        vec![
+            ("content-type".to_owned(), "application/json".to_owned()),
+            ("accept".to_owned(), "*/*".to_owned()),
+            (
+                "accept-language".to_owned(),
+                "zh-CN,zh;q=0.9,en;q=0.8".to_owned(),
+            ),
+            ("origin".to_owned(), BASE.to_owned()),
+            ("referer".to_owned(), format!("{BASE}/")),
+            ("x-timezone".to_owned(), "Asia/Shanghai".to_owned()),
+            ("user-agent".to_owned(), UA.to_owned()),
+        ]
     }
 
     fn build(

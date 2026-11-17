@@ -28,7 +28,7 @@ impl PlatformAdapter for Orcaterm {
             // The platform's gateway query is fixed protocol metadata, not a
             // redirect: the host appends it to the source's own base URL.
             path: "assistant/conversation".into(),
-            query: Some("name=orcaterm&mode=0&csrfCode=".into()),
+            query: Some("name=orcaterm&mode=0&csrfCode=&sseresume=true".into()),
             query_credential: None,
             body: json!({}),
             id_header: "X-Conversation-Id".into(),
@@ -182,7 +182,7 @@ mod tests {
         // The query is protocol metadata from the adapter, not request input.
         assert_eq!(
             prepare.query.as_deref(),
-            Some("name=orcaterm&mode=0&csrfCode=")
+            Some("name=orcaterm&mode=0&csrfCode=&sseresume=true")
         );
         assert!(prepare.body.as_object().is_some_and(|body| body.is_empty()));
     }

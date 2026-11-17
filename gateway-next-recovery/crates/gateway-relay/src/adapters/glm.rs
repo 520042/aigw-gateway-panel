@@ -28,6 +28,8 @@ use serde_json::{json, Value};
 /// The assistant the web client talks to. A protocol constant, not a credential.
 const ASSISTANT_ID: &str = "65940acff94777010aa6b796";
 
+const UA_CHROME: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
 pub struct Glm;
 
 /// Split a model name into its modifiers and the name the platform knows.
@@ -122,7 +124,12 @@ impl PlatformAdapter for Glm {
             .map(|elapsed| elapsed.as_millis())
             .unwrap_or(0);
         let (sign, nonce, timestamp) = sign_headers(now);
+        // The signature covers only the nonce and timestamp, so the client
+        // identity headers are independent of it — but the upstream still wants
+        // them, and it serves a stream only when Accept says so.
         vec![
+            ("accept".to_owned(), "text/event-stream".to_owned()),
+            ("user-agent".to_owned(), UA_CHROME.to_owned()),
             ("X-Sign".to_owned(), sign),
             ("X-Nonce".to_owned(), nonce),
             ("X-Timestamp".to_owned(), timestamp),

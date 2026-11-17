@@ -23,9 +23,40 @@ use serde_json::{json, Value};
 
 pub struct CommandCode;
 
+const PROTOCOL_VERSION: &str = "1.53.1";
+const CLI_USER_AGENT: &str = "cli";
+const CLI_ENVIRONMENT: &str = "production";
+
+/// The platforms' keys start with `user_`. This is the only local check; sending
+/// a wrongly shaped key returns an opaque 401 that reads like an expired login,
+/// so a caller would waste time re-authorising instead of replacing the key.
+pub fn key_shape_ok(key: &str) -> bool {
+    let Some(rest) = key.trim().strip_prefix("user_") else {
+        return false;
+    };
+    !rest.is_empty()
+        && rest
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
 impl PlatformAdapter for CommandCode {
     fn id(&self) -> &'static str {
         "commandcode"
+    }
+
+    fn headers(&self, _request: &CanonicalRequest, secret: Option<&str>) -> Vec<(String, String)> {
+        // The upstream identifies its CLI client from this group; the reference
+        // sends all three on every request.
+        let _ = secret;
+        vec![
+            ("user-agent".to_owned(), CLI_USER_AGENT.to_owned()),
+            (
+                "x-command-code-version".to_owned(),
+                PROTOCOL_VERSION.to_owned(),
+            ),
+            ("x-cli-environment".to_owned(), CLI_ENVIRONMENT.to_owned()),
+        ]
     }
 
     fn extra_content_types(&self) -> &'static [&'static str] {
@@ -39,9 +70,16 @@ impl PlatformAdapter for CommandCode {
     fn build(
         &self,
         request: &CanonicalRequest,
-        _secret: Option<&str>,
+        secret: Option<&str>,
         _prepared: Option<&Value>,
     ) -> Result<Value, String> {
+        // Fail before the request leaves: a wrongly shaped key would come back
+        // as an opaque 401 that reads like an expired login.
+        if let Some(key) = secret.filter(|value| !value.is_empty()) {
+            if !key_shape_ok(key) {
+                return Err("COMMANDCODE_KEY_SHAPE_INVALID".to_owned());
+            }
+        }
         let mut params = serde_json::Map::new();
         params.insert("model".into(), json!(request.model));
         // The platform treats `system` as a separate field and requires it to

@@ -16,6 +16,8 @@ use super::{ExtractRule, Frame, PlatformAdapter, PrepareMethod, PrepareRequest};
 use gateway_domain::{CanonicalRequest, MessageContent};
 use serde_json::{json, Value};
 
+const UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36";
+
 pub struct Qwen;
 
 /// Split one credential into its bearer token and cookie transcript.
@@ -103,7 +105,34 @@ impl PlatformAdapter for Qwen {
         let Ok((token, cookies)) = parse_credential(secret) else {
             return Vec::new();
         };
-        let mut headers = vec![("Authorization".to_owned(), format!("Bearer {token}"))];
+        // The web client's browser identity group is required, including the
+        // `bx-v` risk-control marker and the client-chrome hints; the reference
+        // records that a request missing them is rejected.
+        let mut headers = vec![
+            ("accept".to_owned(), "application/json".to_owned()),
+            ("accept-language".to_owned(), "zh-CN,zh;q=0.9".to_owned()),
+            ("content-type".to_owned(), "application/json".to_owned()),
+            ("source".to_owned(), "web".to_owned()),
+            ("user-agent".to_owned(), UA.to_owned()),
+            (
+                "sec-ch-ua".to_owned(),
+                r#""Not:A-Brand";v="99", "Google Chrome";v="145", "Chromium";v="145""#.to_owned(),
+            ),
+            ("sec-ch-ua-mobile".to_owned(), "?0".to_owned()),
+            ("sec-ch-ua-platform".to_owned(), r#""macOS""#.to_owned()),
+            ("sec-fetch-dest".to_owned(), "empty".to_owned()),
+            ("sec-fetch-mode".to_owned(), "cors".to_owned()),
+            ("sec-fetch-site".to_owned(), "same-origin".to_owned()),
+            ("bx-v".to_owned(), "2.5.36".to_owned()),
+            ("version".to_owned(), "0.2.7".to_owned()),
+            (
+                "timezone".to_owned(),
+                "Mon Feb 23 2026 22:06:02 GMT+0800".to_owned(),
+            ),
+            ("origin".to_owned(), "https://chat.qwen.ai".to_owned()),
+            ("x-request-id".to_owned(), crate::adapters::random_hex(32)),
+            ("Authorization".to_owned(), format!("Bearer {token}")),
+        ];
         if !cookies.is_empty() {
             headers.push(("Cookie".to_owned(), cookies));
         }

@@ -20,6 +20,8 @@ use super::{Frame, PlatformAdapter};
 use gateway_domain::{CanonicalRequest, MessageContent, Usage};
 use serde_json::{json, Value};
 
+const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36";
+
 pub struct Coze;
 
 /// The event name of a frame, whether it arrived as an SSE `event:` line folded
@@ -51,10 +53,14 @@ impl PlatformAdapter for Coze {
     }
 
     fn headers(&self, _request: &CanonicalRequest, _secret: Option<&str>) -> Vec<(String, String)> {
-        // The token is added by the relay's bearer placement, so no extra header
-        // is needed here. This override exists only to make that explicit: a
-        // future change must not silently add a second Authorization.
-        Vec::new()
+        // The token comes from the relay's bearer placement, so it is not repeated
+        // here. The client must still identify itself and ask for a stream: the
+        // upstream serves SSE only when Accept says so.
+        vec![
+            ("content-type".to_owned(), "application/json".to_owned()),
+            ("accept".to_owned(), "text/event-stream".to_owned()),
+            ("user-agent".to_owned(), UA.to_owned()),
+        ]
     }
 
     fn build(

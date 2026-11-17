@@ -16,7 +16,9 @@ let checks = 0;
 const pass = name => { checks++; console.log(`PASS ${name}`); };
 
 const NL = String.fromCharCode(10);
-const TOKEN = 'cmd-tok-' + randomBytes(6).toString('hex');
+// The platform's keys are `user_` prefixed; the adapter rejects any other shape
+// before sending, so the fixture must use the real shape.
+const TOKEN = 'user_' + randomBytes(8).toString('hex');
 let seen = {};
 let mode = 'ok';
 
