@@ -28,6 +28,7 @@ base64 = "0.22"
 aes-gcm = "0.10"
 zeroize = "1"
 subtle = "2"
+wasmi = "0.31"
 clap = { version = "4", features = ["derive", "env"] }
 rust-embed = { version = "8", features = ["debug-embed"] }
 mime_guess = "2"

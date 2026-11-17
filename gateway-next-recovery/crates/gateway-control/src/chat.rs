@@ -239,6 +239,25 @@ async fn execute_attributed(
             }
         }
     }
+    // DeepSeek web owns its whole HTTP sequence (token/session/PoW/patch).
+    // Like a task it returns one assembled JSON, never a replayable stream.
+    if adapter.is_some_and(|adapter| adapter.id() == "deepseek") {
+        let bound = subscriptions::bound_credential(&state, &source.id, revision).await?;
+        match state
+            .relay
+            .run_deepseek(&source, &request, bound.secret.as_deref())
+            .await
+        {
+            Ok(value) => {
+                journal.finish("success", 200, None);
+                return Ok(json_response(value, &request_id));
+            }
+            Err(error) => {
+                journal.finish("error", error.status, Some(&error.code));
+                return Err(ApiError::from(error).request(&request_id));
+            }
+        }
+    }
     // At most one authenticated retry, and only for sources backed by a
     // subscription account whose token expired mid-flight: a 401 proves the
     // upstream did not execute the request (no double billing), and nothing
@@ -575,6 +594,19 @@ async fn execute_attributed(
         .headers_mut()
         .insert("x-gateway-request-id", request_id.parse().unwrap());
     Ok(response)
+}
+
+/// Serialize an already-assembled completion value with standard response headers.
+fn json_response(value: Value, request_id: &str) -> Response {
+    let mut response =
+        Body::from(serde_json::to_vec(&value).unwrap_or_else(|_| b"{}".to_vec())).into_response();
+    response
+        .headers_mut()
+        .insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
+    response
+        .headers_mut()
+        .insert("x-gateway-request-id", request_id.parse().unwrap());
+    response
 }
 
 /// A task's final text in the shape the caller asked for.

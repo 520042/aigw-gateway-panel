@@ -17,7 +17,8 @@ hmac.workspace = true
 base64.workspace = true
 serde.workspace = true
 rand.workspace = true
+wasmi.workspace = true
+futures-util.workspace = true
 
 [dev-dependencies]
 axum.workspace = true
-futures-util.workspace = true

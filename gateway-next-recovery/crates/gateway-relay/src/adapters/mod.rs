@@ -36,6 +36,9 @@ pub mod accio;
 pub mod cloudcode;
 pub mod commandcode;
 pub mod coze;
+pub mod deepseek;
+pub mod deepseek_patch;
+pub mod deepseek_pow;
 pub mod devin;
 pub mod glm;
 pub mod kiro;
@@ -357,6 +360,7 @@ pub fn builtin(id: &str) -> Option<&'static dyn PlatformAdapter> {
         &crate::adapters::trae::Trae,
         &crate::adapters::commandcode::CommandCode,
         &crate::adapters::devin::Devin,
+        &crate::adapters::deepseek::DeepSeek,
         &crate::adapters::cloudcode::CloudCode,
         &crate::adapters::kiro::Kiro,
     ];
@@ -376,6 +380,7 @@ pub fn builtin_ids() -> Vec<&'static str> {
         crate::adapters::trae::Trae.id(),
         crate::adapters::commandcode::CommandCode.id(),
         crate::adapters::devin::Devin.id(),
+        crate::adapters::deepseek::DeepSeek.id(),
         crate::adapters::cloudcode::CloudCode.id(),
         crate::adapters::kiro::Kiro.id(),
     ]

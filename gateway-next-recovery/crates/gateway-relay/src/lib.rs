@@ -562,6 +562,225 @@ impl OpenAiRelay {
         }
     }
 
+    /// DeepSeek web: token refresh -> session -> PoW -> object-patch completion.
+    ///
+    /// The whole chain is a single relay call so the guarded client (network
+    /// policy, no redirects, bounded bodies) applies to every hop, and the
+    /// CPU-heavy PoW solve runs on a blocking thread instead of a tokio worker.
+    /// Returns an already-assembled chat.completion; there is no stream to
+    /// replay, because each PoW challenge and session is single-use.
+    pub async fn run_deepseek(
+        &self,
+        source: &Source,
+        request: &CanonicalRequest,
+        secret: Option<&str>,
+    ) -> Result<Value, RelayError> {
+        use crate::adapters::deepseek as ds;
+        use futures_util::StreamExt;
+
+        let raw = secret
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| RelayError::new("source_secret_missing", 503, false))?;
+        let credential = ds::parse_credential(raw)
+            .map_err(|_| RelayError::new("source_secret_invalid", 400, false))?;
+        let base = if source.base_url.trim().is_empty() {
+            ds::DEFAULT_BASE.to_owned()
+        } else {
+            source.base_url.trim().trim_end_matches('/').to_owned()
+        };
+        let client = self.client(source);
+        let base_url = |path: &str| -> Result<url::Url, RelayError> {
+            let joined = format!("{base}/{path}");
+            url::Url::parse(&joined).map_err(|_| RelayError::new("invalid_source_url", 400, false))
+        };
+        let send_json = |url: url::Url, headers: &[(String, String)], body: Value| {
+            let mut builder = client.post(url);
+            for (name, value) in headers {
+                builder = builder.header(name.as_str(), value.as_str());
+            }
+            builder.json(&body).timeout(MODELS_TIMEOUT).send()
+        };
+
+        // 1. Refreshed access token (the web endpoint rotates it periodically).
+        let token_url = base_url("v0/users/current")?;
+        let mut token_request = client.get(token_url);
+        for (name, value) in ds::headers(&credential.token) {
+            token_request = token_request.header(name.as_str(), value.as_str());
+        }
+        let response = token_request
+            .timeout(MODELS_TIMEOUT)
+            .send()
+            .await
+            .map_err(RelayError::from_transport)?;
+        let status = response.status().as_u16();
+        if !(200..300).contains(&status) {
+            return Err(RelayError::new(
+                "upstream_authentication_failed",
+                401,
+                false,
+            ));
+        }
+        let bytes = read_bounded(response, MAX_MODELS_BYTES).await?;
+        let value: Value =
+            serde_json::from_slice(&bytes).map_err(|_| RelayError::invalid_response())?;
+        if ds::api_code(&value) != 0 {
+            return Err(RelayError::new(
+                "upstream_authentication_failed",
+                401,
+                false,
+            ));
+        }
+        let token = ds::biz_data(&value)
+            .and_then(|data| data.get("token"))
+            .and_then(Value::as_str)
+            .filter(|token| !token.is_empty())
+            .unwrap_or(&credential.token)
+            .to_owned();
+        let headers = ds::headers(&token);
+
+        // 2. Fresh chat session. Every PoW challenge is bound to one session.
+        let response = send_json(
+            base_url("v0/chat_session/create")?,
+            &headers,
+            serde_json::json!({}),
+        )
+        .await
+        .map_err(RelayError::from_transport)?;
+        let status = response.status().as_u16();
+        let bytes = read_bounded(response, MAX_MODELS_BYTES).await?;
+        if !(200..300).contains(&status) {
+            return Err(RelayError::new("upstream_request_rejected", 400, false));
+        }
+        let value: Value =
+            serde_json::from_slice(&bytes).map_err(|_| RelayError::invalid_response())?;
+        if ds::api_code(&value) != 0 {
+            return Err(RelayError::new("upstream_request_rejected", 400, false));
+        }
+        let session_id = ds::biz_data(&value)
+            .and_then(|data| data.get("id"))
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty() && id.len() <= 512)
+            .ok_or_else(|| RelayError::new("upstream_invalid_response", 502, false))?
+            .to_owned();
+
+        // 3. PoW challenge (retried: a challenge can expire while being solved).
+        let mut pow = String::new();
+        let mut last_error = false;
+        for _ in 0..3 {
+            let response = send_json(
+                base_url("v0/chat/create_pow_challenge")?,
+                &headers,
+                serde_json::json!({"target_path": "/api/v0/chat/completion"}),
+            )
+            .await
+            .map_err(RelayError::from_transport)?;
+            let status = response.status().as_u16();
+            let bytes = read_bounded(response, MAX_MODELS_BYTES).await?;
+            if !(200..300).contains(&status) {
+                return Err(RelayError::new("upstream_request_rejected", 400, false));
+            }
+            let value: Value =
+                serde_json::from_slice(&bytes).map_err(|_| RelayError::invalid_response())?;
+            if ds::api_code(&value) != 0 {
+                return Err(RelayError::new("upstream_request_rejected", 400, false));
+            }
+            let challenge = ds::biz_data(&value)
+                .and_then(|data| data.get("challenge"))
+                .cloned()
+                .ok_or_else(|| RelayError::new("upstream_invalid_response", 502, false))?;
+            let solved = tokio::task::spawn_blocking(move || {
+                crate::adapters::deepseek_pow::pow_header(&challenge)
+            })
+            .await
+            .map_err(|_| RelayError::new("upstream_pow_failed", 502, false))?;
+            match solved {
+                Ok(header) => {
+                    pow = header;
+                    last_error = false;
+                    break;
+                }
+                Err(_) => last_error = true,
+            }
+        }
+        if last_error {
+            // An unsolved PoW is not a transient fault: the challenge was
+            // rejected three times, and replaying would burn more challenges.
+            return Err(RelayError::new("upstream_pow_failed", 502, false));
+        }
+
+        // 4. Completion: SSE frames are object patches, aggregated here.
+        let prompt = ds::flatten(request);
+        if prompt.trim().is_empty() {
+            return Err(RelayError::new("empty_prompt", 400, false));
+        }
+        let mut completion_headers = headers.clone();
+        completion_headers.push(("x-ds-pow-response".to_owned(), pow));
+        let response = send_json(
+            base_url("v0/chat/completion")?,
+            &completion_headers,
+            ds::completion_body(&session_id, request, &prompt),
+        )
+        .await
+        .map_err(RelayError::from_transport)?;
+        let status = response.status().as_u16();
+        if status != 200 {
+            let _ = read_bounded(response, MAX_MODELS_BYTES).await?;
+            return Err(RelayError::new("upstream_request_rejected", 400, false));
+        }
+        let mut stream = response.bytes_stream();
+        let mut decoder = SseDecoder::new();
+        let mut patch_buffer = Vec::new();
+        let mut content = String::new();
+        let mut saw_finished = false;
+        let mut saw_frame = false;
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.map_err(RelayError::from_transport)?;
+            for (frame, _) in decoder
+                .push_with_event(&chunk)
+                .map_err(|_| RelayError::invalid_response())?
+            {
+                if frame == "[DONE]" {
+                    saw_finished = true;
+                    continue;
+                }
+                // FINISHED patches carry no text; feed them to keep state.
+                let value: Value = serde_json::from_str(&frame).unwrap_or(Value::Null);
+                if value.get("p").and_then(Value::as_str) == Some("response")
+                    && value.get("o").and_then(Value::as_str) == Some("BATCH")
+                {
+                    let mut patch_state =
+                        crate::adapters::deepseek_patch::PatchState::from_wire(&patch_buffer);
+                    crate::adapters::deepseek_patch::apply_frame(&mut patch_state, &frame);
+                    patch_buffer = patch_state.to_wire();
+                    let state = patch_state;
+                    saw_finished |= state.finished;
+                    continue;
+                }
+                if let Some(frame) = ds::decode_patch(&mut patch_buffer, &frame)
+                    .map_err(|_| RelayError::invalid_response())?
+                {
+                    if let Some(text) = frame.text {
+                        content.push_str(&text);
+                        saw_frame = true;
+                    }
+                }
+            }
+        }
+        let state = crate::adapters::deepseek_patch::PatchState::from_wire(&patch_buffer);
+        saw_finished |= state.finished;
+        if !saw_frame || !saw_finished {
+            return Err(RelayError::new("upstream_response_timeout", 502, false));
+        }
+        Ok(serde_json::json!({
+            "id": format!("chatcmpl-{}", crate::adapters::random_hex(12)),
+            "object": "chat.completion",
+            "created": 0,
+            "model": request.model,
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": content}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
+        }))
+    }
+
     /// A JSON endpoint the gateway calls as part of a *login* exchange, not as
     /// chat traffic.
     ///
