@@ -111,7 +111,7 @@ export function SourceForm({ source, onClose, onSaved }: SourceFormProps) {
         }} />
         {source?.has_secret && <label className="check-label span-all"><input type="checkbox" checked={clearSecret} disabled={pluginChanged} onChange={event => { setClearSecret(event.target.checked); if (event.target.checked) setSecret(''); }} />{t('clearSecret')}</label>}
         <div className="span-all"><Field label={t('manualModels')} hint={t('modelsHint')}><textarea data-testid="source-models" rows={3} value={models} onChange={event => setModels(event.target.value)} placeholder="gpt-4o-mini" spellCheck={false} /></Field></div>
-        <div className="span-all stack"><h3>{t('verificationTitle')}</h3><p className="notice notice-warning">{t('verificationCost')}</p>
+        <div className="span-all stack"><h3>{t('verificationTitle')}</h3><p className="hint">{t('verificationCost')}</p>
           {verificationQuery.error && <ErrorNotice error={verificationQuery.error} />}
           <label className="check-label"><input type="checkbox" checked={verification.enabled && !source?.is_demo} disabled={Boolean(source?.is_demo || (source && !verificationQuery.data))} onChange={event => setVerificationEdit({ ...verification, enabled: event.target.checked })} />{t('verificationAutomatic')}</label>
           <ModelSelection models={modelList} selected={verification.models} disabled={Boolean(source?.is_demo || (source && !verificationQuery.data))} onChange={models => setVerificationEdit({ ...verification, models })} />

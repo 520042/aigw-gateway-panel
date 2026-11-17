@@ -83,6 +83,7 @@ export const en = {
   statusReady: 'Ready', statusVerified: 'Verified', statusUnverified: 'Not tested', statusError: 'Error',
   statusReachable: 'Reachable', statusPathError: 'Models path error', statusUnreachable: 'Unreachable',
   statusActive: 'Active', statusExpiring: 'Expiring soon', statusExpired: 'Expired', statusInvalid: 'Re-login required', statusUnknown: 'Unverified',
+  sourceAdvanced: 'Models and verification',
   subscriptionsGenericOnly: 'Subscriptions: generic OAuth2, static credentials, and Claude Code / WorkBuddy / Cline connectors (mechanics verified only; no real platform authorization performed).',
   subscriptions: 'Subscriptions',
   subscriptionsDesc: 'Manage subscription accounts: authorization, credential renewal and source linkage. Credentials only enter the encrypted vault and are never echoed back.',

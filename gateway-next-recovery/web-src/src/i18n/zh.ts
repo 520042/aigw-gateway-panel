@@ -84,6 +84,7 @@ export const zh: Dictionary = {
   statusReady: '就绪', statusVerified: '已验证', statusUnverified: '未测试', statusError: '异常',
   statusReachable: '可达', statusPathError: '模型清单路径异常', statusUnreachable: '不可达',
   statusActive: '正常', statusExpiring: '即将过期', statusExpired: '已过期', statusInvalid: '需重新登录', statusUnknown: '未验证',
+  sourceAdvanced: '模型与验证设置',
   subscriptionsGenericOnly: '订阅支持：通用 OAuth2、静态凭据，以及 Claude Code / WorkBuddy / Cline 三类平台连接器（仅机制验证，未做真实平台授权）。',
   subscriptions: '订阅账号',
   subscriptionsDesc: '管理订阅账号的授权、凭据续期与来源关联。凭据只进加密保险库，接口永不回显。',

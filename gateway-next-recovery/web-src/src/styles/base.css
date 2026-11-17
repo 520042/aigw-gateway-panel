@@ -83,7 +83,7 @@ summary:hover { color: var(--accent-text); }
 .copy-row textarea { flex: 1; background: var(--code); font: 12px/1.7 "Cascadia Code", Consolas, monospace; }
 .copy-row .button { flex-shrink: 0; }
 .modal { width: min(480px, calc(100vw - 32px)); max-height: calc(100dvh - 40px); margin: auto; border: 1px solid var(--border-strong); border-radius: 14px; padding: 0; background: var(--surface); color: var(--text); box-shadow: var(--modal-shadow); background-image: radial-gradient(circle at 100% 0, var(--accent-soft), transparent 38%); }
-.modal-wide { width: min(600px, calc(100vw - 32px)); }
+.modal-wide { width: min(720px, calc(100vw - 32px)); }
 .modal::backdrop { background: var(--backdrop); backdrop-filter: blur(3px); }
 .modal-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 16px 20px; border-bottom: 1px solid var(--border); }
 .modal-header h2 { font-size: 16px; }
@@ -96,3 +96,12 @@ summary:hover { color: var(--accent-text); }
 .spin { animation: spin 1s linear infinite; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }
 @media (max-width: 480px) { .form-grid { grid-template-columns: minmax(0, 1fr); } .modal-body { padding: 16px; } .notice { flex-wrap: wrap; } }
+
+/* A single collapsed row for setup details that most operators set once.
+   Keeps the four required connection fields visible without hiding the rest. */
+.disclosure { display: flex; align-items: center; gap: 8px; width: 100%; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2); color: var(--text); font-size: 13px; cursor: pointer; text-align: left; }
+.disclosure:hover { border-color: var(--border-strong); }
+.disclosure svg { transition: transform 140ms ease; flex: none; }
+.disclosure svg.disclosure-open { transform: rotate(90deg); }
+.disclosure-summary { margin-left: auto; font-size: 12px; color: var(--muted); }
+.disclosure-summary + .disclosure-summary { margin-left: 12px; }
