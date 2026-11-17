@@ -49,6 +49,8 @@ pub mod md5;
 pub mod metaso;
 pub mod mimo;
 pub mod orcaterm;
+pub mod qoder;
+pub mod qoder_cosy;
 pub mod qwen;
 pub mod trae;
 pub mod yuanbao;
@@ -396,6 +398,7 @@ pub fn builtin(id: &str) -> Option<&'static dyn PlatformAdapter> {
         &crate::adapters::coze::Coze,
         &crate::adapters::metaso::Metaso,
         &crate::adapters::mimo::Mimo,
+        &crate::adapters::qoder::Qoder,
         &crate::adapters::qwen::Qwen,
         &crate::adapters::orcaterm::Orcaterm,
         &crate::adapters::glm::Glm,
@@ -421,6 +424,7 @@ pub fn builtin_ids() -> Vec<&'static str> {
         crate::adapters::coze::Coze.id(),
         crate::adapters::metaso::Metaso.id(),
         crate::adapters::mimo::Mimo.id(),
+        crate::adapters::qoder::Qoder.id(),
         crate::adapters::qwen::Qwen.id(),
         crate::adapters::orcaterm::Orcaterm.id(),
         crate::adapters::glm::Glm.id(),

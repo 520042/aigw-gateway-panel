@@ -98,7 +98,7 @@
 | wb-gateway（设备授权 `18e1eeab…`） | token(JWT) | active | ✅ 验活通过 → **已接入网关并完成真实验收**（见 3b） |
 | wb-gateway（`4b2e003c…`） | token(JWT) | unknown | ❌ 上游 401（凭据已失效） |
 | apk-raccoon | cookie | active | ✅ 已接入（`raccoon` manifest，固定客户端头）；原凭据 401 已过期，**未做真实调用验收** |
-| apk-qoder | cookie | active | ❌ 上游拒绝该凭据 |
+| apk-qoder | cookie | active | ✅ 已接入（`qoder` adapter：COSY 签名 + 信封 SSE）；原凭据被上游拒绝，**需新凭据才能验收** |
 | apk-doubao / apk-yuanbao | cookie | unknown/active | ✅ 已接入（`doubao` / `yuanbao` adapter，模拟端到端 5+5 项）；**未做真实调用验收** |
 | apk-wps / apk-orcaterm | cookie | unknown/active | `orcaterm` 已接入；`apk-wps` 无对话接口，不做 |
 | anon-zen | token | unknown | ❌ 上游 403 FreeTierError（车道级封锁，主项目注释亦如此记载） |

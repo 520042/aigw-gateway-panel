@@ -1009,6 +1009,134 @@ impl OpenAiRelay {
         }))
     }
 
+    /// Qoder: identity hop, then a COSY-signed request whose reply is an
+    /// envelope SSE stream.
+    ///
+    /// The uid needed for the signature comes from an identity endpoint, so the
+    /// signature cannot be built before that hop. Both hops use the guarded
+    /// client, and the signed path is the compiled-in chat path.
+    pub async fn run_qoder(
+        &self,
+        source: &Source,
+        request: &CanonicalRequest,
+        secret: Option<&str>,
+    ) -> Result<Value, RelayError> {
+        use crate::adapters::qoder;
+        use futures_util::StreamExt;
+
+        let token = secret
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| RelayError::new("source_secret_missing", 503, false))?;
+        let client = self.client(source);
+
+        let userinfo_url = security::endpoint_with_path(source, "api/v1/userinfo")?;
+        let response = client
+            .get(userinfo_url)
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .timeout(MODELS_TIMEOUT)
+            .send()
+            .await
+            .map_err(RelayError::from_transport)?;
+        let status = response.status().as_u16();
+        if status == 401 || status == 403 {
+            return Err(RelayError::new(
+                "upstream_authentication_failed",
+                401,
+                false,
+            ));
+        }
+        let bytes = read_bounded(response, MAX_MODELS_BYTES).await?;
+        let value: Value =
+            serde_json::from_slice(&bytes).map_err(|_| RelayError::invalid_response())?;
+        let uid = value
+            .get("uid")
+            .or_else(|| value.get("data").and_then(|data| data.get("uid")))
+            .and_then(Value::as_str)
+            .filter(|uid| !uid.is_empty() && uid.len() <= 128)
+            .ok_or_else(|| RelayError::new("upstream_invalid_response", 502, false))?
+            .to_owned();
+
+        let prepared = qoder::Qoder::prepare(request, &uid, token)
+            .map_err(|_| RelayError::new("upstream_protocol_unsupported", 400, false))?;
+        // The platform's chat path carries its own query string; the host accepts
+        // only a relative path, so the query is appended separately (still from
+        // a compiled-in constant, never from the request).
+        let (chat_path, chat_query) = qoder::CHAT_PATH
+            .split_once('?')
+            .unwrap_or((qoder::CHAT_PATH, ""));
+        let mut chat_url = security::endpoint_with_path(source, chat_path)?;
+        if !chat_query.is_empty() {
+            chat_url
+                .query_pairs_mut()
+                .extend_pairs(url::form_urlencoded::parse(chat_query.as_bytes()).into_owned());
+        }
+        let signed = prepared
+            .cosy
+            .headers(&prepared.body, chat_url.as_str(), &prepared.model_key);
+        let mut outbound = client
+            .post(chat_url)
+            .timeout(MODELS_TIMEOUT)
+            .body(prepared.body.clone());
+        for (name, value) in &signed {
+            outbound = outbound.header(name.as_str(), value.as_str());
+        }
+        let response = outbound.send().await.map_err(RelayError::from_transport)?;
+        let status = response.status().as_u16();
+        if status != 200 {
+            let _ = read_bounded(response, MAX_MODELS_BYTES).await?;
+            return Err(RelayError::new("upstream_request_rejected", 400, false));
+        }
+
+        let mut stream = response.bytes_stream();
+        let mut decoder = SseDecoder::new();
+        let mut content = String::new();
+        let mut saw_done = false;
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.map_err(RelayError::from_transport)?;
+            for (frame, _) in decoder
+                .push_with_event(&chunk)
+                .map_err(|_| RelayError::invalid_response())?
+            {
+                if frame.trim() == "[DONE]" {
+                    saw_done = true;
+                    continue;
+                }
+                let Ok(value) = serde_json::from_str::<Value>(&frame) else {
+                    continue;
+                };
+                if qoder::read_envelope_status(&value).is_err() {
+                    return Err(RelayError::new("upstream_error", 502, false));
+                }
+                if let Some(text) = qoder::read_envelope_text(&value) {
+                    content.push_str(&text);
+                }
+                // The envelope marks its own end explicitly.
+                if value
+                    .get("body")
+                    .and_then(Value::as_str)
+                    .is_some_and(|body| body.trim() == "[DONE]")
+                {
+                    saw_done = true;
+                }
+            }
+        }
+        // Without the envelope's own end marker the stream is incomplete.
+        if !saw_done || content.trim().is_empty() {
+            return Err(RelayError::new("upstream_response_timeout", 502, false));
+        }
+        Ok(serde_json::json!({
+            "id": format!("chatcmpl-{}", crate::adapters::random_hex(12)),
+            "object": "chat.completion",
+            "created": 0,
+            "model": request.model,
+            "choices": [{
+                "index": 0,
+                "message": {"role": "assistant", "content": content},
+                "finish_reason": "stop",
+            }],
+        }))
+    }
+
     /// A JSON endpoint the gateway calls as part of a *login* exchange, not as
     /// chat traffic.
     ///

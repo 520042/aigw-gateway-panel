@@ -1,0 +1,68 @@
+# Qoder（QoderWork / Qoder CLI）—— COSY 签名 + 信封 SSE
+#
+# 来源：主项目 `aigw2/providers/apk-qoder.toml` +
+# `aigw2/crates/aigw-relay/src/qoder.rs` + `aigw2/crates/aigw-crypto/src/qoder.rs`。
+#
+# 三层链路：
+#   1. GET /api/v1/userinfo（纯 Bearer）拿 uid；
+#   2. POST /algo/api/v2/service/pro/sse/agent_chat_generation，body 是官方
+#      baseprompt 模板经 Qoder 自定义 base64 编码的字节，头组由 COSY 签名生成
+#      （RSA 包裹会话密钥 + AES-128-CBC 身份体 + 五段 MD5 签名）；
+#   3. 响应是**信封 SSE**：`{"headers":…,"body":"<内层 OpenAI chunk>","statusCodeValue":200}`，
+#      `{"body":"[DONE]"}` 结束；statusCodeValue != 200 时 body 是错误详情。
+#
+# 边界：COSY 签名是平台特化实现（`qoder_cosy`），无法用声明式签名表达；
+# baseprompt 模板来自官方客户端（59 KB），随本仓库编译。**未做真实调用验收**。
+id = "qoder"
+version = "1.0.0"
+api_version = 1
+adapter_kind = "builtin"
+
+name = { default = "Qoder", translations = { "zh-CN" = "Qoder" } }
+description = { default = "COSY-signed Qoder gateway with envelope SSE. Live acceptance pending.", translations = { "zh-CN" = "COSY 签名 + 信封 SSE 的 Qoder 通道。尚未完成真实验收。" } }
+
+log_fields = ["request_id", "model", "status_code", "duration_ms"]
+
+[capabilities]
+chat = true
+streaming = true
+streaming_only = true
+tool_calling = false
+embeddings = false
+vision = false
+reranking = false
+logs_sensitive_data = false
+
+[[auth_schema.fields]]
+id = "api_key"
+label = { default = "access token", translations = { "zh-CN" = "访问令牌" } }
+kind = "secret"
+required = true
+sensitive = true
+description = { default = "Qoder access token (dt- prefix).", translations = { "zh-CN" = "Qoder 访问令牌（dt- 前缀）。" } }
+
+[[source_schema.fields]]
+id = "base_url"
+label = { default = "API origin", translations = { "zh-CN" = "API 根地址" } }
+kind = "url"
+required = true
+sensitive = false
+description = { default = "https://api1.qoder.sh", translations = { "zh-CN" = "https://api1.qoder.sh" } }
+
+[[source_schema.fields]]
+id = "allow_private"
+label = { default = "Allow private network", translations = { "zh-CN" = "允许内网地址" } }
+kind = "boolean"
+required = false
+sensitive = false
+
+[model_policy]
+allow_custom = true
+models = []
+
+[protocol_profile]
+builtin_id = "qoder"
+# Both the identity hop and the signed chat path are constants in the runner.
+chat_path = "algo/api/v2/service/pro/sse/agent_chat_generation"
+models_path = "api/v1/userinfo"
+auth_placement = "none"
