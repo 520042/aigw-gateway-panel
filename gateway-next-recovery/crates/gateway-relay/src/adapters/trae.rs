@@ -22,6 +22,74 @@ pub struct Trae;
 
 const FUNCTION: &str = "solo_work_lite";
 const DEFAULT_MODEL: &str = "GLM-5.3";
+const APP_ID: &str = "6eefa01c-1036-4c7e-9ca5-d891f63bfcd8";
+const IDE_VERSION: &str = "0.1.52";
+const IDE_VERSION_CODE: &str = "20260811";
+
+/// What a Trae export can tell us about the client identity.
+///
+/// Three shapes are accepted: a nested `{"auth":…,"account":…}` export (the
+/// client's own storage), a flat object, and a bare token.
+#[derive(Debug, Default)]
+struct Credential {
+    token: String,
+    uid: String,
+    machine_id: String,
+    device_id: String,
+}
+
+impl Credential {
+    fn parse(secret: &str) -> Self {
+        let trimmed = secret.trim();
+        let stripped = trimmed
+            .strip_prefix("Cloud-IDE-JWT ")
+            .or_else(|| trimmed.strip_prefix("cloud-ide-jwt "))
+            .unwrap_or(trimmed)
+            .trim();
+        if !stripped.starts_with('{') {
+            return Self {
+                token: stripped.to_owned(),
+                ..Self::default()
+            };
+        }
+        let Ok(value) = serde_json::from_str::<Value>(stripped) else {
+            return Self {
+                token: stripped.to_owned(),
+                ..Self::default()
+            };
+        };
+        let auth = value
+            .get("auth")
+            .filter(|auth| auth.is_object())
+            .unwrap_or(&value);
+        let account = value.get("account").filter(|account| account.is_object());
+        let pick = |object: &Value, keys: &[&str]| -> String {
+            keys.iter()
+                .find_map(|key| object.get(*key).and_then(Value::as_str))
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .unwrap_or("")
+                .to_owned()
+        };
+        let mut credential = Self {
+            token: pick(auth, &["accessToken", "access_token", "token"]),
+            uid: pick(auth, &["uid", "user_id", "userId", "UserID"]),
+            machine_id: pick(auth, &["machineId", "machine_id"]),
+            device_id: pick(auth, &["deviceId", "device_id"]),
+        };
+        if credential.uid.is_empty() {
+            if let Some(account) = account {
+                credential.uid = pick(account, &["uid", "userId", "UserID"]);
+            }
+        }
+        if credential.token.is_empty() {
+            // A JSON export without a token is not usable; keep the raw value so
+            // the request fails with an auth error rather than sending nothing.
+            credential.token = stripped.to_owned();
+        }
+        credential
+    }
+}
 
 impl PlatformAdapter for Trae {
     fn id(&self) -> &'static str {
@@ -30,23 +98,44 @@ impl PlatformAdapter for Trae {
 
     fn headers(&self, _request: &CanonicalRequest, secret: Option<&str>) -> Vec<(String, String)> {
         // Trae does not use Bearer: the platform rejects it with a 401 that does
-        // not say the scheme was wrong. The host passes the same vault-resolved
-        // credential to the adapter, which emits the exact header it expects.
+        // not say the scheme was wrong. Beyond the auth header the upstream gates
+        // on a whole official-client identity group (app id, IDE version, device
+        // identity); the reference records that any missing header is a 4xx, so
+        // the group is emitted in full rather than minimised.
         let Some(secret) = secret.filter(|value| !value.is_empty()) else {
             return Vec::new();
         };
-        let token = if secret
-            .trim_start()
-            .to_ascii_lowercase()
-            .starts_with("cloud-ide-jwt ")
-        {
-            // Tolerate the value already carrying its scheme, so a token copied
-            // from a request dump still works.
-            secret.trim().to_owned()
-        } else {
-            format!("Cloud-IDE-JWT {}", secret.trim())
-        };
-        vec![("Authorization".to_owned(), token)]
+        let credential = Credential::parse(secret);
+        let token = credential.token;
+        let mut headers = vec![
+            ("content-type".to_owned(), "application/json".to_owned()),
+            ("user-agent".to_owned(), format!("Trae/{IDE_VERSION}")),
+            ("authorization".to_owned(), format!("Cloud-IDE-JWT {token}")),
+            ("x-cloudide-token".to_owned(), token.clone()),
+            ("x-ide-token".to_owned(), token.clone()),
+            ("x-app-id".to_owned(), APP_ID.to_owned()),
+            ("x-app-version".to_owned(), "default".to_owned()),
+            ("x-ide-version".to_owned(), IDE_VERSION.to_owned()),
+            ("x-ide-version-code".to_owned(), IDE_VERSION_CODE.to_owned()),
+            ("x-app-version-code".to_owned(), IDE_VERSION_CODE.to_owned()),
+            ("x-ide-version-type".to_owned(), "stable".to_owned()),
+            ("x-device-type".to_owned(), "macos".to_owned()),
+            ("x-os-version".to_owned(), "macOS 15.7.4".to_owned()),
+            ("x-device-brand".to_owned(), "Apple".to_owned()),
+            ("request-traffic-type".to_owned(), "prod".to_owned()),
+        ];
+        // Identity fields are optional: a bare token still works, but when the
+        // export carries them the platform checks they match the credential.
+        for (name, value) in [
+            ("x-uid", credential.uid),
+            ("x-machine-id", credential.machine_id),
+            ("x-device-id", credential.device_id),
+        ] {
+            if !value.is_empty() {
+                headers.push((name.to_owned(), value));
+            }
+        }
+        headers
     }
 
     fn build(

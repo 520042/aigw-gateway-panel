@@ -24,6 +24,25 @@ pub(crate) const CHAT_PATH: &str =
 const BASE_PROMPT: &str = include_str!("qoder_baseprompt.json");
 const USER_TYPE: &str = "personal_professional_trial";
 
+/// A v4-shaped UUID: hyphens plus the mandated version and variant bits.
+fn uuid_v4() -> String {
+    let raw = crate::adapters::random_hex(32);
+    let mut bytes: Vec<u8> = (0..16)
+        .filter_map(|index| u8::from_str_radix(&raw[index * 2..index * 2 + 2], 16).ok())
+        .collect();
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    format!(
+        "{}-{}-{}-{}-{}",
+        &hex[0..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..32]
+    )
+}
+
 fn base_prompt() -> Value {
     serde_json::from_str(BASE_PROMPT).unwrap_or_else(|_| json!({}))
 }
@@ -88,11 +107,14 @@ pub fn build_body(request: &CanonicalRequest, model_key: &str) -> Value {
         })
         .unwrap_or_default();
 
-    let id = crate::adapters::random_hex(32);
+    // These are UUIDs on the wire, not bare hex: the reference mints them with the
+    // v4 shape (hyphens plus the version/variant bits). A 32-character hex run is
+    // a different identifier shape and the upstream may reject it.
+    let id = uuid_v4();
     body["request_id"] = json!(id);
     body["chat_record_id"] = json!(id);
-    body["request_set_id"] = json!(crate::adapters::random_hex(32));
-    body["session_id"] = json!(crate::adapters::random_hex(32));
+    body["request_set_id"] = json!(uuid_v4());
+    body["session_id"] = json!(uuid_v4());
     body["stream"] = json!(true);
     body["agent_id"] = json!("agent_common");
     body["aliyun_user_type"] = json!(USER_TYPE);
@@ -273,6 +295,35 @@ mod tests {
         let messages = body["messages"].as_array().unwrap();
         assert_eq!(messages[0]["role"], "system", "template base must survive");
         assert_eq!(messages.last().unwrap()["content"], "hello");
+    }
+
+    #[test]
+    fn the_body_identifiers_have_the_uuid_shape() {
+        // The reference mints v4 UUIDs; a bare 32-char hex run is a different
+        // identifier shape, so this guards against regressing to one.
+        let body = build_body(&request(), "qmodel-preview");
+        for field in [
+            "request_id",
+            "chat_record_id",
+            "request_set_id",
+            "session_id",
+        ] {
+            let value = body[field].as_str().unwrap_or("");
+            assert_eq!(value.len(), 36, "{field}: {value}");
+            let parts: Vec<&str> = value.split('-').collect();
+            assert_eq!(parts.len(), 5, "{field}: {value}");
+            assert_eq!(parts[2].len(), 4, "{field}: {value}");
+            assert!(parts[2].starts_with('4'), "{field} must be v4: {value}");
+            assert!(
+                matches!(parts[3].chars().next(), Some('8' | '9' | 'a' | 'b')),
+                "{field} variant bits: {value}"
+            );
+        }
+        assert_eq!(
+            body["request_id"], body["chat_record_id"],
+            "these two are one id"
+        );
+        assert_ne!(body["request_id"], body["request_set_id"]);
     }
 
     #[test]

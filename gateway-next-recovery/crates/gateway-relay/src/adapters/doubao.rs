@@ -22,6 +22,14 @@ const BOT_ID: &str = "7338286299411103781";
 const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 /// Stable 19-digit client identity derived from the credential.
+/// Nanoseconds since the epoch, the clock the reference's local ids come from.
+fn nanos() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_nanos())
+        .unwrap_or(0)
+}
+
 fn device_ids(secret: &str) -> (String, String) {
     let mut hasher = Sha256::new();
     hasher.update(format!("doubao{secret}").as_bytes());
@@ -203,8 +211,12 @@ impl PlatformAdapter for Doubao {
                 "use_deep_think": flag("use_deep_think"),
             },
             "conversation_id": "0",
-            "local_conversation_id": format!("local_{}", random_hex(16)),
-            "local_message_id": random_hex(16),
+            // These two are client-side correlation ids, and the reference derives
+            // them from the clock: the conversation id is a decimal nanosecond
+            // value, the message id its hex form. Random values have a different
+            // shape and the platform may validate it.
+            "local_conversation_id": format!("local_{}", nanos() % 100_000_000_000_000_000),
+            "local_message_id": format!("{:x}", nanos()),
             "messages": [{
                 "content": json!({"text": prompt}).to_string(),
                 "content_type": 2001,

@@ -68,8 +68,9 @@ models_path = "api/agent/v3/llm_utils_chat"
 # The adapter emits the scheme-specific Authorization header itself.
 auth_placement = "none"
 
+# Everything that depends on the credential or names the official client is
+# emitted by the adapter (see its `headers`), not here: a fixed value would
+# either shadow the real token or claim the wrong app id. Only headers that are
+# genuinely constant and credential-independent stay in the manifest.
 [protocol_profile.fixed_headers]
-"X-Cloudide-Token" = "trae-gateway"
-"X-Ide-Token" = "trae-gateway"
-"X-App-Id" = "trae"
 "X-Request-Platform" = "ide"

@@ -27,6 +27,7 @@ const upstream = createServer((req, res) => {
     seen = {
       path: req.url,
       auth: req.headers.authorization ?? null,
+      headers: req.headers,
       body: raw ? JSON.parse(raw) : null,
     };
     // Business errors are delivered with HTTP 200, so the status is useless.
@@ -113,6 +114,23 @@ try {
   assert.equal(seen.auth, `Cloud-IDE-JWT ${JWT}`);
   assert.equal(seen.path, '/api/agent/v3/llm_utils_chat');
   pass('the custom auth scheme and SOLO envelope are placed correctly');
+
+  // The upstream gates on a whole official-client identity group. Checking only
+  // the auth header would pass while a real call fails, so every header the
+  // reference records as required is asserted here.
+  const header = name => seen.headers[name];
+  assert.equal(header('x-cloudide-token'), JWT);
+  assert.equal(header('x-ide-token'), JWT);
+  assert.equal(header('x-app-id'), '6eefa01c-1036-4c7e-9ca5-d891f63bfcd8');
+  assert.equal(header('x-ide-version'), '0.1.52');
+  assert.equal(header('x-ide-version-code'), '20260811');
+  assert.equal(header('x-app-version-code'), '20260811');
+  assert.equal(header('x-ide-version-type'), 'stable');
+  assert.equal(header('x-device-type'), 'macos');
+  assert.equal(header('x-device-brand'), 'Apple');
+  assert.equal(header('request-traffic-type'), 'prod');
+  assert.ok(header('user-agent').startsWith('Trae/0.1.52'), header('user-agent'));
+  pass('the full official-client header group is sent, not just the auth header');
 
   const parsed = JSON.parse(body);
   assert.equal(parsed.choices[0].message.content, 'Hello', body);

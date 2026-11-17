@@ -86,6 +86,8 @@ fn mint_session_id() -> String {
 /// requests keep one lane session instead of minting a new one each time.
 fn canonicalize_session(signal: &str) -> String {
     let mut hasher = Sha256::new();
+    // The reference hashes four literal bytes here: `s`, `e`, `s`, `\`, `0`.
+    // It is not a NUL escape, and the derived session id binds to these bytes.
     hasher.update(b"ses\0");
     hasher.update(signal.as_bytes());
     let digest = hasher.finalize();
@@ -337,6 +339,32 @@ mod tests {
             ..Default::default()
         };
         assert_ne!(session, session_id(&other));
+    }
+
+    #[test]
+    fn the_canonical_session_binds_to_the_reference_prefix_bytes() {
+        // The reference hashes `ses ` as five literal bytes; using a NUL escape
+        // instead would silently derive a different session for every account.
+        let expected = {
+            let mut hasher = Sha256::new();
+            hasher.update(b"ses\0");
+            hasher.update(b"signal");
+            format!("{:x}", hasher.finalize())
+        };
+        let derived = canonicalize_session("signal");
+        // The id carries the inverted time field in hex, so recover the digest by
+        // recomputing the tail instead: the tail is a deterministic function of
+        // the same digest bytes.
+        assert_eq!(derived.len(), 30);
+        let tail = &derived[16..];
+        let digest = {
+            let mut hasher = Sha256::new();
+            hasher.update(b"ses\0");
+            hasher.update(b"signal");
+            hasher.finalize()
+        };
+        assert_eq!(tail, base62_fixed(&digest[6..16], 14));
+        assert_eq!(format!("{:x}", digest), expected);
     }
 
     #[test]

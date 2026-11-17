@@ -34,16 +34,19 @@ fn rand_alnum(count: usize) -> String {
     out
 }
 
+/// A v4-shaped but *hyphen-free* 32-hex id.
+///
+/// The reference sets the version and variant bits and then hex-encodes all 16
+/// bytes, so there are no hyphens. The shape matters because the platform
+/// prefixes these values with `temp-` and may validate the remainder.
 fn temp_uuid() -> String {
     let raw = random_hex(32);
-    format!(
-        "{}-{}-4{}-a{}-{}",
-        &raw[0..8],
-        &raw[8..12],
-        &raw[13..16],
-        &raw[17..20],
-        &raw[20..32]
-    )
+    let mut bytes: Vec<u8> = (0..16)
+        .filter_map(|index| u8::from_str_radix(&raw[index * 2..index * 2 + 2], 16).ok())
+        .collect();
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// Login cookie fragment, or empty for anonymous use.
