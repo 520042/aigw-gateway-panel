@@ -85,6 +85,8 @@
 |---|---|
 | `raccoon` | 两个固定客户端头（`X-Client-Platform` / `X-Client-Version`），缺了上游按未授权处理 |
 | `lobster` | Bearer + 代理前缀；模型名必须精确小写，混排会被判「不支持的模型」 |
+| `codex` | 纯标准透传（用户自有 Key），无平台特化 |
+| `cline` | Cline register 换码后的 token 直接 Bearer；`/models` 公开，不能当验活依据（本仓库验活本就是对话探测） |
 
 复用的宿主能力：`build(request, secret, prepared)`、`read(frame)`、
 `headers(request, secret)`、`prepare()`、SSE event 名、增量/快照两种帧语义、
@@ -93,7 +95,7 @@
 **项目号探测钩子（`ProjectProbe`：复合凭据取 token + 项目探测/onboarding 轮询）**、
 **adapter 派生查询串（`query()`）、URL 路径 id 替换（`id_in_path`）、
 GET 预备请求与 HTML `<meta>` 提取（`PrepareMethod` / `ExtractRule`）、
-多跳 runner（`run_deepseek` / `run_kuku`：凭据解析 + 多跳 + 单次聚合）**。
+多跳 runner（`run_deepseek` / `run_kuku` / `run_qoder`：凭据解析 + 多跳 + 单次聚合）**。
 
 注：`deepseek` 的 PoW 求解 wasm 复制自参考项目（`deepseek_sha3.wasm`，26 KB，无 import），
 字节码未经独立审计；wasmi 为解释执行。**合成挑战不可解，真机挑战未取得，故 PoW 求解与完整链路未完成真实验收**；
@@ -108,7 +110,6 @@ GET 预备请求与 HTML `<meta>` 提取（`PrepareMethod` / `ExtractRule`）、
 | 机制 | 影响来源 | 为什么没并入现有抽象 |
 |---|---|---|
 | **WebSocket 任务流** | `web-monkeycode`（×2） | 一次对话 = 建任务 + 挂 WS + 等上行事件；只在 WS 上一条流式会话，无 HTTP 响应体可读。**本次尝试未完成**：`tokio-tungstenite 0.21` 的 TLS 特性要求 rustls 0.22 / webpki 0.102，本机缓存只有 0.23 / 0.103，且当前无网络无法下载；去掉 TLS 特性只能走明文 ws://，不可接受 |
-| 客户端协议透传（ACP） | `codex` / `cline` / `opencode` | 上游是客户端自己的协议（非 HTTP 对话接口），需按其客户端形态代理 |
 
 `raccoon` / `lobster` 已接入（只需 manifest，属 OpenAI 兼容透传，见 §二点五）。
 `qoder` 也已接入（COSY 签名 + 信封 SSE）；其原凭据在主线记录里被上游拒绝，

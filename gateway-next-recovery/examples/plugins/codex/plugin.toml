@@ -1,0 +1,58 @@
+# Codex / 自有 OpenAI 兼容上游
+#
+# 来源：主项目 `aigw2/providers/codex.toml`。
+#
+# 标准 OpenAI 透传（Bearer），没有任何平台特化：路径就是 /v1 下的
+# chat/completions 与 models。凭据是用户自己的 API Key，无免费额度。
+# 因此这里只是一个 manifest，不需要 adapter。
+id = "codex"
+version = "1.0.0"
+api_version = 1
+adapter_kind = "openai_compatible"
+
+name = { default = "Codex (own key)", translations = { "zh-CN" = "Codex（自有 Key）" } }
+description = { default = "Standard OpenAI-compatible passthrough with your own key.", translations = { "zh-CN" = "标准 OpenAI 兼容透传，使用自有密钥。" } }
+
+log_fields = ["request_id", "model", "status_code", "duration_ms"]
+
+[capabilities]
+chat = true
+streaming = true
+streaming_only = false
+tool_calling = true
+embeddings = false
+vision = false
+reranking = false
+logs_sensitive_data = false
+
+[[auth_schema.fields]]
+id = "api_key"
+label = { default = "API key", translations = { "zh-CN" = "API 密钥" } }
+kind = "secret"
+required = true
+sensitive = true
+description = { default = "Your own upstream API key.", translations = { "zh-CN" = "你自己的上游 API 密钥。" } }
+
+[[source_schema.fields]]
+id = "base_url"
+label = { default = "API origin", translations = { "zh-CN" = "API 根地址" } }
+kind = "url"
+required = true
+sensitive = false
+description = { default = "https://api.openai.com/v1", translations = { "zh-CN" = "https://api.openai.com/v1" } }
+
+[[source_schema.fields]]
+id = "allow_private"
+label = { default = "Allow private network", translations = { "zh-CN" = "允许内网地址" } }
+kind = "boolean"
+required = false
+sensitive = false
+
+[model_policy]
+allow_custom = true
+models = ["gpt-5.1", "gpt-5.1-mini"]
+
+[protocol_profile]
+chat_path = "chat/completions"
+models_path = "models"
+auth_placement = "bearer"
