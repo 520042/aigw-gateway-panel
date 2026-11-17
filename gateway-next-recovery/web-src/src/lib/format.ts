@@ -10,6 +10,23 @@ export function sanitize(value: string): string {
 export function numberOrUnknown(value: number | null | undefined, unknown: string): string {
   return value == null || !Number.isFinite(value) ? unknown : value.toLocaleString();
 }
+/**
+ * The token figure shown in the activity table.
+ *
+ * Several upstreams report only the input/output pair and omit a total, so a
+ * missing total is summed from the parts instead of being shown as unknown: the
+ * counts are known, only the sum was never sent.
+ */
+export function usageTotal(
+  usage: { input_tokens?: number | null; output_tokens?: number | null; total_tokens?: number | null } | null | undefined,
+  unknown: string,
+): string {
+  if (!usage) return unknown;
+  if (usage.total_tokens != null && Number.isFinite(usage.total_tokens)) return usage.total_tokens.toLocaleString();
+  const known = [usage.input_tokens, usage.output_tokens].some(part => part != null && Number.isFinite(part));
+  if (!known) return unknown;
+  return ((usage.input_tokens ?? 0) + (usage.output_tokens ?? 0)).toLocaleString();
+}
 export function milliseconds(value: number | null | undefined, unknown: string): string {
   return value == null || !Number.isFinite(value) ? unknown : `${Math.round(value).toLocaleString()} ms`;
 }

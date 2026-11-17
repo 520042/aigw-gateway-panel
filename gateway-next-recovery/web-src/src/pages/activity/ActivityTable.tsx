@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { RequestRecord, Source } from '../../lib/types';
-import { formatDate, milliseconds, numberOrUnknown, sanitize } from '../../lib/format';
+import { formatDate, milliseconds, numberOrUnknown, sanitize, usageTotal } from '../../lib/format';
 import { usePreferences } from '../../components/Preferences';
 import { Badge, StatusBadge } from '../../components/UI';
 import { Modal } from '../../components/Modal';
@@ -17,7 +17,7 @@ export function ActivityTable({ records, sources, compact = false }: ActivityTab
   </tr></thead><tbody>{records.map(record => <tr key={record.id}>
     <td data-column="request-id" data-label={t('requestId')}><code className="request-id" title={sanitize(record.id)}>{sanitize(record.id)}</code></td><td data-column="model" data-label={t('model')}><strong className="table-model">{sanitize(record.model)}</strong><span className="table-sub">{sanitize(sourceName(record.source_id))}</span>{isDemo(record.source_id) && <Badge tone="warning">{t('demo')}</Badge>}</td>
     <td data-column="status" data-label={t('status')}><StatusBadge status={record.status} /><span className="table-sub">{record.status_code || t('unknown')}</span></td><td className="numeric" data-column="duration" data-label={t('duration')}>{milliseconds(record.duration_ms, t('unknown'))}</td>
-    {!compact && <><td className="numeric" data-column="ttfb" data-label={t('ttfb')}>{milliseconds(record.ttfb_ms, t('unknown'))}</td><td className="numeric" data-column="usage" data-label={t('usage')}>{numberOrUnknown(record.usage.total_tokens, t('unknown'))}</td></>}
+    {!compact && <><td className="numeric" data-column="ttfb" data-label={t('ttfb')}>{milliseconds(record.ttfb_ms, t('unknown'))}</td><td className="numeric" data-column="usage" data-label={t('usage')}>{usageTotal(record.usage, t('unknown'))}</td></>}
     <td className="date-cell" data-column="created" data-label={t('created')}>{formatDate(record.created_at, language, t('unknown'))}</td><td data-column="actions" data-label={t('actions')}><button className="button button-small" onClick={() => setSelected(record)} aria-label={`${t('requestDetails')} ${sanitize(record.id)}`}>{t('showDetails')}</button></td>
   </tr>)}</tbody></table></div>{selected && <RequestDetails record={selected} onClose={() => setSelected(null)} />}</>;
 }
@@ -33,7 +33,7 @@ function RequestDetails({ record, onClose }: RequestDetailsProps) {
     [t('duration'), milliseconds(record.duration_ms, t('unknown'))],
     [t('inputTokens'), numberOrUnknown(record.usage.input_tokens, t('unknown'))],
     [t('outputTokens'), numberOrUnknown(record.usage.output_tokens, t('unknown'))],
-    [t('totalTokens'), numberOrUnknown(record.usage.total_tokens, t('unknown'))],
+    [t('totalTokens'), usageTotal(record.usage, t('unknown'))],
     [t('created'), formatDate(record.created_at, language, t('unknown'))],
   ];
   return <Modal title={t('requestDetails')} onClose={onClose}><div className="modal-body stack"><CopyValue value={sanitize(record.id)} label={t('requestId')} />
