@@ -7,6 +7,9 @@ use axum::{
     Router,
 };
 use rust_embed::RustEmbed;
+// The console bundle is embedded at compile time. Cargo does not watch the
+// assets, so after `vite build` this derive must be re-expanded: touch this file
+// (or clean) or the binary keeps serving the previous bundle.
 #[derive(RustEmbed)]
 #[folder = "../../web-dist/"]
 struct Assets;

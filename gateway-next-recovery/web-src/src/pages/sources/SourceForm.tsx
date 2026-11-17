@@ -11,7 +11,7 @@ import { usePreferences } from '../../components/Preferences';
 import { Modal } from '../../components/Modal';
 import { ErrorNotice, Field } from '../../components/UI';
 import { PluginFields } from '../../components/PluginFields';
-import { pluginFields, pluginRunnable, pluginSchemaSupported, pluginText, validatePluginFields } from '../../lib/pluginFields';
+import { fieldBinding, pluginFields, pluginRunnable, pluginSchemaSupported, pluginText, validatePluginFields } from '../../lib/pluginFields';
 import { sanitize } from '../../lib/format';
 
 export interface SourceFormProps { source?: Source; onClose: () => void; onSaved: () => void }
@@ -45,12 +45,22 @@ export function SourceForm({ source, onClose, onSaved }: SourceFormProps) {
   const retainSecret = Boolean(source?.has_secret && !clearSecret && !pluginChanged);
   const values = { base_url: url, secret, allow_private: allowPrivate };
   const placement = descriptor?.protocol_profile?.auth_placement ?? 'bearer';
+  // A built-in adapter places the credential itself, so `auth_placement = none`
+  // means "the host must not add a header", not "this source needs no
+  // credential". Switch the selector to "no auth" only when the schema really
+  // declares no required secret; otherwise the form would demand a key it had
+  // just disabled.
+  const adapterOwnsCredential = descriptor?.adapter_kind === 'builtin'
+    && (descriptor?.auth_schema?.fields ?? []).some(field => fieldBinding(field) === 'secret' && field.required);
   const authHint = placement === 'header' ? t('pluginHeaderAuth', { header: sanitize(descriptor?.protocol_profile?.auth_header ?? '') })
-    : t(placement === 'none' ? 'pluginNoAuth' : 'pluginBearerAuth');
+    : t(placement === 'none' && !adapterOwnsCredential ? 'pluginNoAuth' : 'pluginBearerAuth');
   function changePlugin(id: string) {
     setPluginId(id); setSecret(''); setPluginChanged(true); setClearSecret(Boolean(source?.has_secret));
     const next = availablePlugins.find(plugin => plugin.id === id);
-    if (next?.protocol_profile) setAuth(next.protocol_profile.auth_placement === 'none' ? 'none' : 'bearer');
+    const nextFields = next?.auth_schema?.fields ?? [];
+    const nextNeedsSecret = nextFields.some(field => fieldBinding(field) === 'secret' && field.required);
+    const nextOwns = next?.adapter_kind === 'builtin' && nextNeedsSecret;
+    if (next?.protocol_profile) setAuth(next.protocol_profile.auth_placement === 'none' && !nextOwns ? 'none' : 'bearer');
   }
   const [validation, setValidation] = useState<MessageKey | null>(null);
   const mutation = useMutation({
@@ -65,7 +75,10 @@ export function SourceForm({ source, onClose, onSaved }: SourceFormProps) {
     if (!name.trim()) { setValidation('pluginRequiredFields'); return; }
     const fieldError = validatePluginFields(fields, values, auth, retainSecret);
     if (fieldError) { setValidation(fieldError); return; }
-    if (placement === 'none' && auth !== 'none') { setValidation('pluginNoAuth'); return; }
+    // "none" placement only means the host adds no header; an adapter that sends
+    // the credential itself still needs it, so the selector must stay on bearer
+    // for those and the no-auth rule applies only to credential-free profiles.
+    if (placement === 'none' && !adapterOwnsCredential && auth !== 'none') { setValidation('pluginNoAuth'); return; }
     const modelList = parseModels(models);
     if (modelList.some(model => model.includes('@'))) { setValidation('invalidModel'); return; }
     if (verification.enabled && (source?.is_demo || !validVerificationSelection(verification.models, modelList))) { setValidation('verificationInvalid'); return; }

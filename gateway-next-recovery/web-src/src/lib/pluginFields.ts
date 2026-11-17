@@ -37,17 +37,38 @@ export function unsupportedFields(fields: PluginField[]): PluginField[] {
 export function pluginSchemaSupported(plugin: Plugin | undefined, fields: PluginField[]): boolean {
   const secret = fields.some(field => fieldBinding(field) === 'secret');
   const placement = plugin?.protocol_profile?.auth_placement ?? 'bearer';
+  // A built-in adapter owns its own credential placement: `none` means "the host
+  // must not add a header", not "no credential". Requiring the absence of a
+  // required secret there rejected every adapter that authenticates itself
+  // (COSY signing, cookie injection, compound JSON tokens…) and made them
+  // unsavable from the console.
+  const adapterOwnsCredential = plugin?.adapter_kind === 'builtin';
   return !unsupportedFields(fields).length && fields.some(field => fieldBinding(field) === 'base_url') &&
-    (placement === 'none' ? !fields.some(field => fieldBinding(field) === 'secret' && field.required) : secret);
+    (placement === 'none' && !adapterOwnsCredential
+      ? !fields.some(field => fieldBinding(field) === 'secret' && field.required)
+      : secret);
 }
+/**
+ * Whether the host can actually run this plugin.
+ *
+ * Trust the host's own verdict (`runnable`) instead of re-deriving it from
+ * `adapter_kind`. A built-in adapter is runnable precisely because its
+ * implementation is compiled into the binary; filtering on the declarative kind
+ * hid all twenty of them from the console, so an operator could not add a
+ * client-reverse-proxy source at all.
+ */
 export function pluginRunnable(plugin: Plugin): boolean {
-  return plugin.chat && plugin.runnable !== false && plugin.adapter_kind === 'openai_compatible';
+  return plugin.chat && plugin.runnable !== false;
 }
 export interface HostFieldValues { base_url: string; secret: string; allow_private: boolean }
-export function validatePluginFields(fields: PluginField[], values: HostFieldValues, auth: AuthKind, retainSecret: boolean): MessageKey | null {
+export function validatePluginFields(fields: PluginField[], values: HostFieldValues, _auth: AuthKind, retainSecret: boolean): MessageKey | null {
   if (unsupportedFields(fields).length) return 'pluginUnsupportedFields';
   const secretRequired = fields.some(field => fieldBinding(field) === 'secret' && field.required);
-  if ((auth === 'bearer' || secretRequired) && (!values.secret.trim() && !retainSecret || auth === 'none' && secretRequired)) return 'sourceSecretRequired';
+  // A required secret must always be supplied, whatever the placement: that
+  // column only tells the host where to put the credential, and "none" exists
+  // because the adapter sends it itself. An optional secret may be left blank.
+  const secretMissing = !values.secret.trim() && !retainSecret;
+  if (secretRequired && secretMissing) return 'sourceSecretRequired';
   // A valid destination is host-owned and required even when omitted by a schema.
   let parsed: URL;
   try { parsed = new URL(values.base_url.trim()); } catch { return 'invalidUrl'; }
