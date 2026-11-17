@@ -118,6 +118,13 @@ impl PlatformAdapter for Glm {
         "glm"
     }
 
+    fn eof_completes_stream(&self) -> bool {
+        // The wire format is GLM snapshot frames, not OpenAI chunks. Forwarding it verbatim would hand the
+        // caller frames it cannot parse, so every request goes through the
+        // adapter's read path and is re-emitted as OpenAI frames.
+        true
+    }
+
     fn headers(&self, _request: &CanonicalRequest, _secret: Option<&str>) -> Vec<(String, String)> {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)

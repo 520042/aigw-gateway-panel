@@ -92,6 +92,13 @@ impl PlatformAdapter for Coze {
         "coze"
     }
 
+    fn eof_completes_stream(&self) -> bool {
+        // The wire format is Coze conversation events, not OpenAI chunks. Forwarding it verbatim would hand the
+        // caller frames it cannot parse, so every request goes through the
+        // adapter's read path and is re-emitted as OpenAI frames.
+        true
+    }
+
     fn headers(&self, _request: &CanonicalRequest, _secret: Option<&str>) -> Vec<(String, String)> {
         // The token comes from the relay's bearer placement, so it is not repeated
         // here. The client must still identify itself and ask for a stream: the

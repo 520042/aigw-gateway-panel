@@ -46,6 +46,13 @@ impl PlatformAdapter for Orcaterm {
         "orcaterm"
     }
 
+    fn eof_completes_stream(&self) -> bool {
+        // The wire format is OrcaTerm agent frames, not OpenAI chunks. Forwarding it verbatim would hand the
+        // caller frames it cannot parse, so every request goes through the
+        // adapter's read path and is re-emitted as OpenAI frames.
+        true
+    }
+
     fn prepare(&self, _request: &CanonicalRequest) -> Option<PrepareRequest> {
         Some(PrepareRequest {
             // The platform's gateway query is fixed protocol metadata, not a

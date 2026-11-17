@@ -100,6 +100,13 @@ impl PlatformAdapter for Accio {
         "accio"
     }
 
+    fn eof_completes_stream(&self) -> bool {
+        // The wire format is ADK `parts` frames, not OpenAI chunks. Forwarding it verbatim would hand the
+        // caller frames it cannot parse, so every request goes through the
+        // adapter's read path and is re-emitted as OpenAI frames.
+        true
+    }
+
     fn query(&self, request: &CanonicalRequest, _secret: Option<&str>) -> Vec<(String, String)> {
         // The gateway signs nothing here: the platform only wants a query value
         // derived from the request id it will also see in the body.

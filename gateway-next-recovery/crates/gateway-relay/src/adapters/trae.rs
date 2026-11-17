@@ -97,6 +97,14 @@ impl PlatformAdapter for Trae {
         "trae"
     }
 
+    fn eof_completes_stream(&self) -> bool {
+        // The stream uses SOLO's own event names (`output`, `token_usage`,
+        // `done`), not OpenAI chunks. Forwarding it verbatim would hand the
+        // caller frames it cannot parse, so every request goes through the
+        // adapter's read path and is re-emitted as OpenAI frames.
+        true
+    }
+
     fn headers(&self, _request: &CanonicalRequest, secret: Option<&str>) -> Vec<(String, String)> {
         // Trae does not use Bearer: the platform rejects it with a 401 that does
         // not say the scheme was wrong. Beyond the auth header the upstream gates
@@ -217,9 +225,12 @@ impl PlatformAdapter for Trae {
                     let _ = reasoning;
                     return Ok(None);
                 }
+                // `response` is the whole answer so far, not a delta: the
+                // reference assigns it over the accumulated text. Treating it as
+                // a delta would repeat the answer once per frame.
                 return Ok(Some(Frame {
                     text: Some(text.to_owned()),
-                    cumulative: false,
+                    cumulative: true,
                     ..Frame::default()
                 }));
             }
@@ -295,7 +306,9 @@ mod tests {
         let output = json!({"__event": "output", "response": "Hel", "reasoning_content": "think"});
         let read = Trae.read(&output).unwrap().unwrap();
         assert_eq!(read.text.as_deref(), Some("Hel"));
-        assert!(!read.cumulative);
+        // `response` is the whole answer so far, not a delta, so the caller must
+        // replace rather than append.
+        assert!(read.cumulative);
 
         // A reasoning-only frame contributes no answer text.
         let reasoning = json!({"__event": "output", "reasoning_content": "think"});

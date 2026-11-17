@@ -45,6 +45,13 @@ impl PlatformAdapter for CommandCode {
         "commandcode"
     }
 
+    fn eof_completes_stream(&self) -> bool {
+        // The wire format is AI SDK NDJSON events, not OpenAI chunks. Forwarding it verbatim would hand the
+        // caller frames it cannot parse, so every request goes through the
+        // adapter's read path and is re-emitted as OpenAI frames.
+        true
+    }
+
     fn headers(&self, _request: &CanonicalRequest, secret: Option<&str>) -> Vec<(String, String)> {
         // The upstream identifies its CLI client from this group; the reference
         // sends all three on every request.

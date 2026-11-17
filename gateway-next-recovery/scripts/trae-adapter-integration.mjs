@@ -41,8 +41,11 @@ const upstream = createServer((req, res) => {
     const event = (name, payload) => {
       out += 'event: ' + name + NL + 'data: ' + JSON.stringify(payload) + NL + NL;
     };
+    // `response` is the whole answer so far, not a delta: the reference assigns
+    // it over the accumulated text. A fixture that sends deltas would let a
+    // delta-concatenating implementation pass while real traffic repeats itself.
     event('output', { response: 'Hel', reasoning_content: 'think' });
-    event('output', { response: 'lo' });
+    event('output', { response: 'Hello' });
     event('token_usage', { usage: { prompt_tokens: 12, output_tokens: 3 } });
     event('done', { finish_reason: 'stop' });
     res.end(out);
