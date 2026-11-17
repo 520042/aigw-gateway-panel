@@ -105,3 +105,8 @@ summary:hover { color: var(--accent-text); }
 .disclosure svg.disclosure-open { transform: rotate(90deg); }
 .disclosure-summary { margin-left: auto; font-size: 12px; color: var(--muted); }
 .disclosure-summary + .disclosure-summary { margin-left: 12px; }
+
+/* A profile that needs no credential: state it instead of showing a disabled box. */
+.field-note { padding: 10px 12px; border: 1px dashed var(--border); border-radius: var(--radius); }
+.field-note strong { display: block; font-size: 12px; margin-bottom: 4px; }
+.field-note .hint { margin: 0; }

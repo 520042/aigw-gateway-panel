@@ -104,7 +104,7 @@ export function SourceForm({ source, onClose, onSaved }: SourceFormProps) {
           {schemaUnsupported && <p role="alert" className="notice notice-error">{t('pluginUnsupportedFields')}</p>}
           {descriptor?.unavailable_reason && <p className="notice notice-warning">{sanitize(descriptor.unavailable_reason)}</p>}
         </div>
-        <PluginFields fields={fields} values={values} auth={auth} hasStoredSecret={retainSecret} onChange={(binding, value) => {
+        <PluginFields fields={fields} values={values} auth={auth} hasStoredSecret={retainSecret} pluginId={selectedPlugin} plugin={descriptor} onChange={(binding, value) => {
           if (binding === 'base_url') setUrl(String(value));
           else if (binding === 'allow_private') setAllowPrivate(Boolean(value));
           else { setSecret(String(value)); if (value) setClearSecret(false); }

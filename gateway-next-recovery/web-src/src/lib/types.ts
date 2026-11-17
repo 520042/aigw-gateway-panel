@@ -21,7 +21,7 @@ export interface PluginField {
 }
 export interface PluginSchema { fields: PluginField[] }
 export interface ProtocolProfile {
-  chat_path: string; models_path: string; auth_placement: 'bearer' | 'header' | 'none';
+  chat_path: string; models_path: string; auth_placement: 'bearer' | 'header' | 'cookie' | 'basic' | 'none';
   auth_header?: string | null; api_version_header?: string | null; api_version?: string | null;
 }
 /** A registered adapter descriptor. Describes fields; never carries a credential. */

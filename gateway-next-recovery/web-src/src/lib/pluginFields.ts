@@ -75,3 +75,41 @@ export function validatePluginFields(fields: PluginField[], values: HostFieldVal
   if (!['https:', 'http:'].includes(parsed.protocol) || parsed.username || parsed.password || parsed.search || parsed.hash) return 'invalidUrl';
   return null;
 }
+
+/**
+ * How a source's credential has to be typed in.
+ *
+ * Reading all 38 manifests side by side shows four shapes that a single-line
+ * password box cannot express: some sources need no credential at all, several
+ * take a whole Cookie header, several take a compound JSON blob (a token plus an
+ * account id, or two cookies that must travel together), and one takes a
+ * key/secret pair. Pasting a JSON blob into a field labelled like a token is a
+ * silent setup error, so the control changes with the shape.
+ *
+ * The mapping is explicit because the manifest contract has no field kind for
+ * "compound credential"; inferring from description prose would break as soon as
+ * someone rewords a hint.
+ */
+export type CredentialShape = 'none' | 'optional' | 'cookie' | 'json' | 'pair' | 'token';
+
+/** Needs no credential: the lane is anonymous. */
+const ANONYMOUS = new Set(['kilo-gateway', 'ovh-anon', 'pollinations']);
+/** Works anonymously but accepts a login pair for a higher quota. */
+const OPTIONAL = new Set(['metaso', 'opencode']);
+/** A whole Cookie header. */
+const COOKIE = new Set(['doubao', 'mimo', 'web-glm', 'yuanbao', 'kuku', 'monkeycode']);
+/** A JSON blob: token plus account id, or token plus cookies. */
+const JSON_BLOB = new Set(['kiro', 'web-qwen', 'cloudcode', 'joycode', 'deepseek']);
+/** A key/secret pair sent as HTTP Basic. */
+const PAIR = new Set(['officeace']);
+
+export function credentialShape(pluginId: string, plugin: Plugin | undefined): CredentialShape {
+  if (ANONYMOUS.has(pluginId)) return 'none';
+  if (OPTIONAL.has(pluginId)) return 'optional';
+  if (COOKIE.has(pluginId)) return 'cookie';
+  if (JSON_BLOB.has(pluginId)) return 'json';
+  if (PAIR.has(pluginId)) return 'pair';
+  const hasSecret = (plugin?.auth_schema?.fields ?? []).some(field => fieldBinding(field) === 'secret');
+  // A profile with no secret field is anonymous whatever its id.
+  return hasSecret ? 'token' : 'none';
+}
