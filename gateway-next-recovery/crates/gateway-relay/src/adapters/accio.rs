@@ -36,6 +36,38 @@ pub struct Accio;
 ///
 /// An assistant turn becomes `model`; everything else becomes `user`, so a system
 /// message travels as the leading user turn instead of disappearing.
+/// The request id, derived from the conversation so the `sg_k` query parameter
+/// and the body always agree.
+///
+/// The host calls `query` and `build` separately, so a random id could differ
+/// between them; the platform signs the id in the URL and also receives it in the
+/// body, so a mismatch is a request it cannot verify.
+pub fn request_id(request: &CanonicalRequest) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(request.model.as_bytes());
+    for message in &request.messages {
+        hasher.update([0]);
+        hasher.update(message.role.as_bytes());
+        hasher.update([0]);
+        if let gateway_domain::MessageContent::Text(text) = &message.content {
+            hasher.update(text.as_bytes());
+        }
+    }
+    // Truncated to 32 characters: the platform's id field is a 32-hex value, and
+    // the query parameter is derived from whatever is in the body.
+    let digest = format!("{:x}", hasher.finalize());
+    digest[..32].to_owned()
+}
+
+/// `sg_k` is md5(request id) as lowercase hex.
+fn sg_k(request_id: &str) -> String {
+    use md5::{Digest as _, Md5};
+    let mut hasher = Md5::new();
+    hasher.update(request_id.as_bytes());
+    format!("{:x}", hasher.finalize())
+}
+
 pub fn build_contents(request: &CanonicalRequest) -> Vec<Value> {
     let mut out: Vec<Value> = Vec::new();
     for message in &request.messages {
@@ -68,6 +100,12 @@ impl PlatformAdapter for Accio {
         "accio"
     }
 
+    fn query(&self, request: &CanonicalRequest, _secret: Option<&str>) -> Vec<(String, String)> {
+        // The gateway signs nothing here: the platform only wants a query value
+        // derived from the request id it will also see in the body.
+        vec![("sg_k".to_owned(), sg_k(&request_id(request)))]
+    }
+
     fn headers(&self, _request: &CanonicalRequest, _secret: Option<&str>) -> Vec<(String, String)> {
         // The desktop client stamps its version twice (two different header
         // names) and declares a package region; the reference sends all of them.
@@ -96,7 +134,7 @@ impl PlatformAdapter for Accio {
             "iai_tag": IAI_TAG,
             // A fresh id per request: the platform uses it to correlate and to
             // sign the query string, so a repeat would look like a replay.
-            "request_id": super::random_hex(32),
+            "request_id": request_id(request),
             "token": token,
             "contents": build_contents(request),
         }))
@@ -150,6 +188,23 @@ impl PlatformAdapter for Accio {
 mod tests {
     use super::*;
     use gateway_domain::{ChatMessage, MessageContent};
+
+    #[test]
+    fn the_query_parameter_signs_the_same_request_id_as_the_body() {
+        let built = request(vec![("user", "hi")]);
+        let query = Accio.query(&built, None);
+        let sent = query
+            .iter()
+            .find(|(name, _)| name == "sg_k")
+            .map(|(_, value)| value.clone())
+            .expect("sg_k must be sent");
+        let body = Accio.build(&built, Some("tok"), None).unwrap();
+        let sent_id = body["request_id"].as_str().unwrap();
+        assert_eq!(sent, sg_k(sent_id), "the query must sign the body's id");
+        // Deterministic: the same conversation yields the same id on both hops.
+        assert_eq!(sent_id, request_id(&built));
+        assert_eq!(sent.len(), 32);
+    }
 
     fn request(messages: Vec<(&str, &str)>) -> CanonicalRequest {
         CanonicalRequest {

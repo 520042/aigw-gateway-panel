@@ -37,13 +37,53 @@ fn event_name(value: &Value) -> &str {
 
 /// Split `token[:user_id]`; the second half is optional because some PATs already
 /// identify the user upstream.
-fn credential(secret: Option<&str>) -> (&str, &str) {
-    let Some(secret) = secret else {
-        return ("", "");
+/// What a Coze credential can carry, beyond the token itself.
+#[derive(Debug, Default)]
+struct Credential {
+    token: String,
+    user_id: String,
+    bot_id: String,
+}
+
+/// Parse either `<pat>`, `<pat>:<user_id>`, or the JSON export
+/// `{"token":…,"user_id":…,"bot_id":…}`.
+///
+/// The JSON form is what the platform's own tooling produces and it may name the
+/// bot explicitly; without that, a caller has to encode the bot in the model
+/// name instead.
+fn parse_credential(secret: Option<&str>) -> Credential {
+    let Some(secret) = secret.filter(|value| !value.trim().is_empty()) else {
+        return Credential::default();
     };
-    match secret.split_once(':') {
-        Some((token, user)) => (token, user),
-        None => (secret, "default"),
+    let trimmed = secret.trim();
+    if trimmed.starts_with('{') {
+        if let Ok(value) = serde_json::from_str::<Value>(trimmed) {
+            let pick = |keys: &[&str]| -> String {
+                keys.iter()
+                    .find_map(|key| value.get(*key).and_then(Value::as_str))
+                    .map(str::trim)
+                    .filter(|text| !text.is_empty())
+                    .unwrap_or("")
+                    .to_owned()
+            };
+            return Credential {
+                token: pick(&["token", "access_token", "pat"]),
+                user_id: pick(&["user_id", "userId", "uid"]),
+                bot_id: pick(&["bot_id", "botId", "bot"]),
+            };
+        }
+    }
+    match trimmed.split_once(':') {
+        Some((token, user)) => Credential {
+            token: token.to_owned(),
+            user_id: user.to_owned(),
+            bot_id: String::new(),
+        },
+        None => Credential {
+            token: trimmed.to_owned(),
+            user_id: "default".to_owned(),
+            bot_id: String::new(),
+        },
     }
 }
 
@@ -69,7 +109,8 @@ impl PlatformAdapter for Coze {
         secret: Option<&str>,
         _prepared: Option<&Value>,
     ) -> Result<Value, String> {
-        let (token, user_id) = credential(secret);
+        let credential = parse_credential(secret);
+        let token = credential.token.as_str();
         // Without a token the request would be refused upstream with a 4xxx
         // business error delivered as HTTP 200, which is much harder to spot.
         if token.is_empty() {
@@ -88,15 +129,22 @@ impl PlatformAdapter for Coze {
                 _ => None,
             })
             .ok_or("EMPTY_PROMPT")?;
-        // `bot:<id>` is accepted so an operator can say which field a name means.
+        // Precedence: an explicit `bot:` in the model name, then a bot_id in the
+        // credential, then the model name itself (which is a bot id upstream).
         let bot = request
             .model
             .strip_prefix("bot:")
-            .unwrap_or(&request.model)
-            .to_owned();
+            .map(str::to_owned)
+            .or_else(|| (!credential.bot_id.is_empty()).then(|| credential.bot_id.clone()))
+            .unwrap_or_else(|| request.model.clone());
         if bot.is_empty() {
             return Err("EMPTY_BOT_ID".into());
         }
+        let user_id = if credential.user_id.is_empty() {
+            "default"
+        } else {
+            credential.user_id.as_str()
+        };
         Ok(json!({
             "bot_id": bot,
             "user_id": user_id,
@@ -183,6 +231,34 @@ mod tests {
             }],
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_json_credential_can_name_the_bot_and_user() {
+        // The platform's own export shape: without it a caller must encode the
+        // bot in the model name, which is easy to get wrong.
+        let secret = json!({"token": "pat-1", "user_id": "user-7", "bot_id": "999"}).to_string();
+        let body = Coze
+            .build(&request("ignored-model", "hi"), Some(&secret), None)
+            .unwrap();
+        assert_eq!(
+            body["bot_id"], "999",
+            "credential bot id wins over the model name"
+        );
+        assert_eq!(body["user_id"], "user-7");
+
+        // An explicit bot: prefix still wins over the credential.
+        let body = Coze
+            .build(&request("bot:12345", "hi"), Some(&secret), None)
+            .unwrap();
+        assert_eq!(body["bot_id"], "12345");
+
+        // The user id falls back rather than being sent empty.
+        let bare = json!({"token": "pat-1"}).to_string();
+        let body = Coze
+            .build(&request("12345", "hi"), Some(&bare), None)
+            .unwrap();
+        assert_eq!(body["user_id"], "default");
     }
 
     #[test]
