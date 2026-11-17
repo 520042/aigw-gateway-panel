@@ -1,0 +1,119 @@
+# WorkBuddy 国际站（workbuddy.ai）—— 与国内站同一中继，靠 X-Domain 区分
+#
+# 来源：主项目 `aigw2/providers/wb-gateway-intl.toml`。
+#
+# 上游端点与国内站相同（copilot.tencent.com/v2/chat/completions），**靠 X-Domain
+# 头判定站点**：缺了它国际版账号会被判「未授权」。因此本 manifest 与
+# `wb-gateway` 的唯一实质差异就是 `X-Domain` 与 Origin/Referer。
+# 登录走 workbuddy.ai 的设备授权页，与本仓库已有的 workbuddy 登录流程同源。
+#
+# 国际站**没有**真实账号，未做真实验收；这里只是把已验证的国内站形态按主项目的
+# 站点判定规则派生一份。
+#
+# 上游按**官方客户端特征**做风控，缺任一关键头会回 400 或错误码 11-128
+# （「可能不是官方客户端发出的」）。因此这里声明了整族客户端头。
+#
+# ## 头族的三种取值，全部用占位符表达
+#
+# 1. **每请求必须换新**：消息 id、请求 id、B3 trace、traceparent。
+#    `X-Conversation-ID` 例外，见下。
+# 2. **必须按凭据稳定**：`X-User-Id`、`X-Machine-ID`。
+#    每请求都变的身份值本身就是网关指纹，反而更像异常。
+# 3. **固定协议常量**：UA、版本号、产品名、Accept-Language。
+#
+# ## X-Conversation-ID 必须按对话恒定
+#
+# 上游用这个值给**提示词缓存分桶**。每请求换 id 会让长对话的前缀缓存命中率归零，
+# 积分多花约 3 倍（主项目引用了对 CodeBuddy 的实测）。
+#
+# 因此它是 `${conversation_id}`：由 system 指令 + **第一条** user 消息派生，
+# 后续轮次不参与——参与的话 id 会每轮变，正是要避免的失败。
+id = "wb-gateway-intl"
+version = "1.0.0"
+api_version = 1
+adapter_kind = "openai_compatible"
+
+name = { default = "WorkBuddy (International)", translations = { "zh-CN" = "WorkBuddy 国际站" } }
+description = { default = "WorkBuddy international site: same relay, distinguished by X-Domain.", translations = { "zh-CN" = "WorkBuddy 国际站：同一中继，靠 X-Domain 区分站点。" } }
+
+log_fields = ["request_id", "model", "status_code", "duration_ms"]
+
+[capabilities]
+chat = true
+streaming = true
+# The upstream refuses non-streaming requests outright.
+streaming_only = true
+tool_calling = true
+embeddings = false
+vision = false
+reranking = false
+logs_sensitive_data = false
+
+[[auth_schema.fields]]
+id = "api_key"
+label = { default = "Device-authorization token", translations = { "zh-CN" = "设备授权令牌" } }
+kind = "secret"
+required = true
+sensitive = true
+description = { default = "The accessToken from the device-authorization flow (~27 days). Use the console's login flow rather than pasting one by hand.", translations = { "zh-CN" = "设备授权流程签发的 accessToken（约 27 天）。建议用控制台的登录流程获取，不要手工粘贴。" } }
+
+[[source_schema.fields]]
+id = "base_url"
+label = { default = "Relay origin", translations = { "zh-CN" = "反代根地址" } }
+kind = "url"
+required = true
+sensitive = false
+description = { default = "copilot.tencent.com; the /v2 path below is appended to it.", translations = { "zh-CN" = "copilot.tencent.com；下方 /v2 路径会拼接在其后。" } }
+
+[[source_schema.fields]]
+id = "allow_private"
+label = { default = "Allow private network", translations = { "zh-CN" = "允许内网地址" } }
+kind = "boolean"
+required = false
+sensitive = false
+
+[model_policy]
+allow_custom = true
+models = [
+    "auto", "hy4-preview", "hy3", "hy3-x",
+    "deepseek-v4.1-flash", "deepseek-v4-pro", "deepseek-v4-flash",
+    "glm-5.3", "glm-5.3-flash", "glm-5.2", "glm-5.1", "glm-5v-turbo",
+    "kimi-k3-1", "kimi-k2.8-preview", "kimi-k2.7", "kimi-k2.6",
+    "minimax-m3",
+]
+
+[protocol_profile]
+chat_path = "v2/chat/completions"
+models_path = "v2/user_info"
+auth_placement = "bearer"
+
+[protocol_profile.fixed_headers]
+"User-Agent" = "WorkBuddy/5.5.4 WorkBuddy/5.5.4 CLI/2.137.1"
+"X-IDE-Name" = "WorkBuddy"
+"X-IDE-Type" = "WorkBuddy"
+"X-IDE-Version" = "5.5.4"
+"X-Product" = "SaaS"
+"X-CodeBuddy-Request" = "1"
+"X-Requested-With" = "XMLHttpRequest"
+"Accept-Language" = "zh-CN"
+"X-Private-Data" = "true"
+"X-Agent-Intent" = "craft"
+"X-Agent-Purpose" = "conversation"
+"X-Agent-Type" = "main"
+# The same endpoint serves both sites; this header selects the international one.
+"X-Domain" = "www.workbuddy.ai"
+"Origin" = "https://www.workbuddy.ai"
+"Referer" = "https://www.workbuddy.ai/"
+# Identity derived from the credential: stable per account, by design.
+"X-User-Id" = "${secret_hash:16}"
+"X-Machine-ID" = "${secret_hash:36}"
+# Per-request values.
+"X-Conversation-ID" = "${conversation_id}"
+"X-Conversation-Request-ID" = "${random:32}"
+"X-Root-Request-ID" = "${random:32}"
+"X-Conversation-Message-ID" = "${random:32}"
+"X-Request-ID" = "${random:32}"
+"X-B3-TraceId" = "${random:32}"
+"X-B3-SpanId" = "${random:16}"
+"X-B3-Sampled" = "1"
+"X-Trace-ID" = "${random:32}"
