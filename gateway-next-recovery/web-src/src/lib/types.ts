@@ -210,3 +210,12 @@ export interface Provider {
 export interface SkippedProvider { manifest: string; code: string }
 export interface ProviderList { providers: Provider[]; skipped: SkippedProvider[] }
 export interface ProviderGroupCount { group: ProviderGroup; count: number }
+
+/** One per-source request adjustment. Declarative: delete, set or rename one
+ *  canonical field. Never a general transformation. */
+export interface AdjustmentRule {
+  field: string;
+  mode: 'delete' | 'set' | 'rename';
+  value?: unknown;
+  to?: string | null;
+}

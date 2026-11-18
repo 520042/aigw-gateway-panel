@@ -5,12 +5,13 @@ import { refreshSources, refreshVerification, usePlugins, useVerification } from
 import { ModelSelection } from '../../components/Verification';
 import { parseModels, validVerificationSelection } from '../../lib/verification';
 import type { VerificationSettings } from '../../lib/types';
-import type { Source, SourceInput } from '../../lib/types';
+import type { AdjustmentRule, Source, SourceInput } from '../../lib/types';
 import type { MessageKey } from '../../i18n';
 import { usePreferences } from '../../components/Preferences';
 import { Modal } from '../../components/Modal';
 import { ErrorNotice, Field } from '../../components/UI';
 import { PluginFields } from '../../components/PluginFields';
+import { AdjustmentEditor } from './AdjustmentEditor';
 import {
   authKindFor, defaultBaseUrl, fieldBinding, fixedModels, pluginFields, pluginRunnable,
   pluginSchemaSupported, pluginText, validatePluginFields,
@@ -36,7 +37,22 @@ export function SourceForm({ source, preset, onClose, onSaved }: SourceFormProps
   const [enabled, setEnabled] = useState(source?.enabled ?? true);
   const [allowPrivate, setAllowPrivate] = useState(source?.allow_private ?? false);
   const [clearSecret, setClearSecret] = useState(false);
+  // Read back rather than carried on `Source`: the rules are configuration the
+  // operator edits, and folding them into every source response would send a rule
+  // list nobody asked for.
+  const [adjustments, setAdjustments] = useState<AdjustmentRule[] | null>(null);
   const verificationQuery = useVerification(source?.id, false);
+  useEffect(() => {
+    if (!source) return;
+    let cancelled = false;
+    void api.sourceAdjustments(source.id)
+      .then(result => { if (!cancelled) setAdjustments(result.adjustments); })
+      // A read failure leaves the editor empty rather than blocking the form: the
+      // stored rules are still applied server-side, and refusing to edit a source
+      // because a diagnostic read failed would be worse.
+      .catch(() => { if (!cancelled) setAdjustments([]); });
+    return () => { cancelled = true; };
+  }, [source?.id]);
   const [verificationEdit, setVerificationEdit] = useState<VerificationSettings | null>(null);
   const settings = verificationEdit ?? verificationQuery.data?.settings ?? { enabled: false, models: [] };
   const modelList = parseModels(models);
@@ -115,6 +131,7 @@ export function SourceForm({ source, preset, onClose, onSaved }: SourceFormProps
       ...(source ? {} : { provider_id: preset?.id ?? null }),
       enabled, allow_private: allowPrivate,
       models: modelList, secret: secret.trim() || undefined, clear_secret: clearSecret,
+      ...(adjustments ? { adjustments } : {}),
       ...(!source || verificationEdit || verificationQuery.data ? { verification: savedVerification } : {}) });
   }
   return <Modal title={t(source ? 'editSource' : 'addSource')} onClose={onClose} busy={mutation.isPending} wide>
@@ -160,6 +177,7 @@ export function SourceForm({ source, preset, onClose, onSaved }: SourceFormProps
           <details className="span-all advanced"><summary>{t('advancedOptions')}</summary>
             <label className="check-label"><input data-testid="source-private" type="checkbox" checked={allowPrivate} onChange={event => setAllowPrivate(event.target.checked)} />{t('privateNetwork')}</label>
             <p className="hint">{t('privateHint')}</p>
+            <AdjustmentEditor rules={adjustments ?? []} onChange={setAdjustments} />
           </details>
         )}
       </fieldset>

@@ -603,6 +603,28 @@ pub async fn test(
     ))
 }
 
+/// The per-source request adjustments currently stored.
+///
+/// Read separately from `Source` because they are configuration the operator
+/// edits, not a property of the row: folding them into the source DTO would make
+/// every source response carry a rule list nobody asked for. `SourceInput` still
+/// accepts them on write, so this is the read half of the same field.
+pub async fn adjustments(
+    State(state): State<GatewayContext>,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    if state
+        .store
+        .source(&id)
+        .map_err(ApiError::storage)?
+        .is_none()
+    {
+        return Err(ApiError::new(404, "SOURCE_NOT_FOUND"));
+    }
+    let rules = crate::adjust::rules_for(&state, &id);
+    Ok(Json(json!({ "adjustments": rules })))
+}
+
 pub async fn models(State(state): State<GatewayContext>) -> Result<Json<Value>, ApiError> {
     let sources = state.store.sources().map_err(ApiError::storage)?;
     let mut data = Vec::new();

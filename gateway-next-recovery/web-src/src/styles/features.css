@@ -172,3 +172,16 @@ tbody tr:last-child td { border-bottom: 0; }
    target is obvious. */
 .login-qr { display: flex; flex-direction: column; align-items: center; gap: 8px; }
 .login-qr img { border-radius: 10px; background: #fff; padding: 8px; image-rendering: pixelated; }
+
+/* Adjustment rules: a one-line builder plus the resulting list. The builder is a
+   row because the three modes share the same first field, and a form that changes
+   shape per mode is harder to read than one that grows a column. */
+.adjustment-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.adjustment-form input { flex: 1 1 180px; min-width: 0; }
+.adjustment-form select { flex: 0 0 auto; width: auto; }
+.adjustment-form .button { flex: 0 0 auto; }
+.advanced .adjustment-form input,
+.advanced .adjustment-form select { font-size: 12px; }
+.adjustment-list { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.adjustment-list li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-subtle); }
+.adjustment-list code { font-size: 11px; word-break: break-all; }

@@ -2315,6 +2315,96 @@
           }
         ]
       }
+    },
+    "/api/v1/sources/{id}/adjustments": {
+      "get": {
+        "operationId": "getSourceAdjustments",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Per-source request adjustments",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "adjustments"
+                  ],
+                  "properties": {
+                    "adjustments": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "field",
+                          "mode"
+                        ],
+                        "properties": {
+                          "field": {
+                            "type": "string",
+                            "description": "Canonical request field the rule acts on"
+                          },
+                          "mode": {
+                            "enum": [
+                              "delete",
+                              "set",
+                              "rename"
+                            ]
+                          },
+                          "value": {
+                            "description": "Value for mode=set"
+                          },
+                          "to": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "description": "Target name for mode=rename"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Gateway error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ]
+      },
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
     }
   },
   "components": {

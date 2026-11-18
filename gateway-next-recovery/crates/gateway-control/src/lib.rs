@@ -69,6 +69,7 @@ pub fn router(state: GatewayContext) -> Router {
         )
         .route("/api/v1/sources/:id/sync", post(sources::sync_models))
         .route("/api/v1/sources/:id/probe", post(sources::probe_endpoint))
+        .route("/api/v1/sources/:id/adjustments", get(sources::adjustments))
         .route("/api/v1/sources/:id/test", post(sources::test))
         .route(
             "/api/v1/sources/:id/subscription",
