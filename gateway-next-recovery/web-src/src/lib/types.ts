@@ -169,3 +169,26 @@ export interface LoginPoll {
   account?: SubscriptionAccount;
 }
 export interface PresetStart { authorization_id: string; authorization_url: string; expires_in: number; redirect_uri: string; manual_code: boolean }
+
+/** Where a source's credential comes from. Mirrors the provider catalogue. */
+export type ProviderGroup = 'official' | 'sub' | 'client' | 'free' | 'custom';
+/** Whether the gateway can obtain the credential itself. */
+export type LoginKind = 'one_click' | 'qr' | 'device' | 'oauth' | 'manual' | 'none';
+/** How a device flow answers "not yet". Qoder says 404, MiniMax says 400. */
+export type DevicePending = 'status200' | 'status404' | 'status400_pending';
+export interface ProviderLoginParams {
+  client_id?: string | null; scopes?: string | null;
+  device_authorization_endpoint?: string | null; token_endpoint?: string | null;
+  pending?: DevicePending; poll_headers?: string[];
+  redirect_uri?: string | null; token_direct_callback?: boolean;
+}
+/** A catalogue row: which platform this is, never a stored credential. */
+export interface Provider {
+  id: string; name: LocalizedText; group: ProviderGroup; login: LoginKind;
+  base_url: string; login_url?: string | null; plugin_id: string;
+  login_params?: ProviderLoginParams | null;
+  models?: string[]; note?: LocalizedText | null;
+}
+export interface SkippedProvider { manifest: string; code: string }
+export interface ProviderList { providers: Provider[]; skipped: SkippedProvider[] }
+export interface ProviderGroupCount { group: ProviderGroup; count: number }

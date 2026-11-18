@@ -17,13 +17,20 @@ import {
 } from '../../lib/pluginFields';
 import { sanitize } from '../../lib/format';
 
-export interface SourceFormProps { source?: Source; onClose: () => void; onSaved: () => void }
-export function SourceForm({ source, onClose, onSaved }: SourceFormProps) {
+/** A catalogue entry to start from. Pre-fills the fields the platform already
+ *  knows, so adding a source is "pick the platform, paste the credential". */
+export interface SourcePreset {
+  id: string; name: string; base_url: string; plugin_id: string; models?: string[];
+}
+export interface SourceFormProps { source?: Source; preset?: SourcePreset; onClose: () => void; onSaved: () => void }
+export function SourceForm({ source, preset, onClose, onSaved }: SourceFormProps) {
   const { t, language } = usePreferences();
   const plugins = usePlugins();
-  const [name, setName] = useState(source?.name ?? '');
-  const [url, setUrl] = useState(source?.base_url ?? '');
-  const [pluginId, setPluginId] = useState(source?.plugin_id ?? '');
+  // A preset seeds the draft but never overrides an existing source: editing must
+  // show what is stored, not what the catalogue suggests.
+  const [name, setName] = useState(source?.name ?? preset?.name ?? '');
+  const [url, setUrl] = useState(source?.base_url ?? preset?.base_url ?? '');
+  const [pluginId, setPluginId] = useState(source?.plugin_id ?? preset?.plugin_id ?? '');
   const [secret, setSecret] = useState('');
   const [models, setModels] = useState(source?.models.join('\n') ?? '');
   const [enabled, setEnabled] = useState(source?.enabled ?? true);

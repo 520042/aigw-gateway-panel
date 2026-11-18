@@ -1,5 +1,5 @@
 import { adminToken, notifyAuthRequired } from './auth';
-import type { AccessKey, DevicePoll, DeviceStart, DeviceStartInput, EndpointProbe, Health, KeyCreated, ModelRoute, PkceStart, PkceStartInput, LoginPoll, LoginPlatform, LoginStart, PluginList, PresetPlatform, PresetStart, RequestRecord, Source, SourceInput, SourceTest, SubscriptionAccount, SubscriptionInput, SubscriptionRefreshOutcome, VerificationState, VerificationBatch, VerificationSettings } from './types';
+import type { AccessKey, DevicePoll, DeviceStart, DeviceStartInput, EndpointProbe, Health, KeyCreated, ModelRoute, PkceStart, PkceStartInput, ProviderGroupCount, ProviderList, LoginPoll, LoginPlatform, LoginStart, PluginList, PresetPlatform, PresetStart, RequestRecord, Source, SourceInput, SourceTest, SubscriptionAccount, SubscriptionInput, SubscriptionRefreshOutcome, VerificationState, VerificationBatch, VerificationSettings } from './types';
 import type { MessageKey } from '../i18n';
 
 export class ApiError extends Error {
@@ -73,6 +73,8 @@ export const api = {
   startPlatformLogin: (input: { platform: LoginPlatform; name: string }) => json<LoginStart>('/subscriptions/login', { method: 'POST', body: body(input) }),
   pollPlatformLogin: (id: string) => json<LoginPoll>(`/subscriptions/login/${encodeURIComponent(id)}`),
   cancelPlatformLogin: (id: string) => json<void>(`/subscriptions/login/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  providers: (signal?: AbortSignal) => json<ProviderList>('/providers', { signal }),
+  providerGroups: (signal?: AbortSignal) => json<ProviderGroupCount[]>('/providers/groups', { signal }),
   routes: (signal?: AbortSignal) => json<ModelRoute[]>('/routes', { signal }),
   saveRoute: (input: { alias: string; source_id: string; model: string }) => json<ModelRoute>('/routes', { method: 'PUT', body: body(input) }),
   deleteRoute: (alias: string) => json<void>(idPath('routes', alias), { method: 'DELETE' }),

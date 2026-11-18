@@ -23,6 +23,11 @@ beforeEach(() => {
     automatic_attempts_today: 0, daily_limit: 20,
   });
   vi.spyOn(api, 'plugins').mockResolvedValue({ plugins: [], skipped: [] });
+  // The page now also renders the platform catalogue. Without a stub the real
+  // fetch fails and its error banner becomes the only alert, hiding the delete
+  // failure this test is about.
+  vi.spyOn(api, 'providers').mockResolvedValue({ providers: [], skipped: [] });
+  vi.spyOn(api, 'providerGroups').mockResolvedValue([]);
   const values = new Map<string, string>();
   const storage = {
     getItem: (key: string) => values.get(key) ?? null,

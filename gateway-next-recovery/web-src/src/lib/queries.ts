@@ -1,7 +1,7 @@
 import { QueryClient, useQuery } from '@tanstack/react-query';
 import { usePageVisible } from '../components/PageVisibility';
 import { api, ApiError } from './api';
-export const queryKeys = { health: ['health'], sources: ['sources'], keys: ['keys'], requests: ['requests'], plugins: ['plugins'], subscriptions: ['subscriptions'], routes: ['routes'] } as const;
+export const queryKeys = { health: ['health'], sources: ['sources'], keys: ['keys'], requests: ['requests'], plugins: ['plugins'], subscriptions: ['subscriptions'], routes: ['routes'], providers: ['providers'], providerGroups: ['providerGroups'] } as const;
 export const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
@@ -35,6 +35,19 @@ export const usePlugins = () => useQuery({ queryKey: queryKeys.plugins, queryFn:
   }
   return data;
 } });
+export const useProviders = () => useQuery({ queryKey: queryKeys.providers, queryFn: async ({ signal }) => {
+  const data = await api.providers(signal);
+  // A malformed catalogue is not an empty catalogue: rendering it as "no
+  // platforms" would tell the operator there is nothing to add.
+  if (!data || !Array.isArray(data.providers) || !Array.isArray(data.skipped) || data.providers.some(provider =>
+    !provider || typeof provider.id !== 'string' || typeof provider.group !== 'string' ||
+    typeof provider.login !== 'string' || typeof provider.base_url !== 'string' ||
+    typeof provider.plugin_id !== 'string' || typeof provider.name?.default !== 'string')) {
+    throw new ApiError(200, 'INVALID_PROVIDER_CATALOG', '', 'unexpectedResponse');
+  }
+  return data;
+} });
+export const useProviderGroups = () => useQuery({ queryKey: queryKeys.providerGroups, queryFn: ({ signal }) => api.providerGroups(signal) });
 import type { VerificationState } from './types';
 export function hasActiveVerification(state?: VerificationState): boolean {
   return Boolean(state?.batches.some(batch => batch.queued > 0 || batch.running > 0 || batch.jobs.some(job => job.status === 'queued' || job.status === 'running')));

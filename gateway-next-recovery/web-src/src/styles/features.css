@@ -142,3 +142,19 @@ tbody tr:last-child td { border-bottom: 0; }
 .category-chevron { color: var(--muted); transition: transform 140ms ease; }
 .category-chevron.open { transform: rotate(90deg); }
 @media (max-width: 760px) { .category-toggle { flex-wrap: wrap; } .category-toggle .category-hint { margin-left: 26px; max-width: 100%; text-align: left; } }
+
+/* Platform catalogue: the KPI row and the per-group card grid. */
+.provider-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+.provider-kpis > div { display: flex; flex-direction: column; gap: 2px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--gradient-surface); }
+.provider-kpis strong { font-size: 22px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.provider-kpis span { font-size: 11px; color: var(--muted); }
+/* Cards, not rows: a platform is chosen by scanning names, and a two-column grid
+   reads faster than a list when the names carry the decision. */
+.provider-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 12px; }
+.provider-card { display: flex; flex-direction: column; gap: 8px; padding: 14px; }
+.provider-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; min-width: 0; }
+.provider-identity { min-width: 0; }
+.provider-identity h3 { margin-bottom: 2px; }
+.provider-identity code { font-size: 10px; color: var(--muted); }
+.provider-url { font-size: 10px; word-break: break-all; margin: 0; }
+.provider-card .actions { margin-top: auto; padding-top: 4px; }
