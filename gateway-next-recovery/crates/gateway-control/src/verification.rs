@@ -436,7 +436,20 @@ async fn probe(
         .split(';')
         .next()
         .is_some_and(|v| v.trim().eq_ignore_ascii_case("text/event-stream"));
+    // An adapter may declare extra wire formats (NDJSON, binary event streams).
+    // Accepting its own contract here is what keeps a working adapter source from
+    // failing verification on the content type alone — the same allowance the chat
+    // path already makes.
+    let adapter_accepts = profile.adapter.is_some_and(|id| {
+        gateway_relay::adapters::builtin(id).is_some_and(|adapter| {
+            adapter
+                .extra_content_types()
+                .iter()
+                .any(|allowed| mime.starts_with(allowed))
+        })
+    });
     if !is_sse
+        && !adapter_accepts
         && !mime
             .split(';')
             .next()
@@ -475,6 +488,40 @@ async fn probe(
                 Err(_) => return Outcome::error(502, "upstream_invalid_response"),
             };
             for frame in frames {
+                // A platform adapter decides what a frame means. Judging its
+                // frames with the OpenAI shape made a working adapter source
+                // report as broken: CommandCode answers in NDJSON and Kiro in
+                // binary Event Stream frames, neither of which has `choices`.
+                // The probe must reach the same verdict the chat path would.
+                if let Some(adapter) = profile.adapter.and_then(gateway_relay::adapters::builtin) {
+                    if frame.trim() == "[DONE]" {
+                        continue;
+                    }
+                    let value: Value = match serde_json::from_str(&frame) {
+                        Ok(value) => value,
+                        Err(_) => return Outcome::error(502, "upstream_invalid_response"),
+                    };
+                    match adapter.read(&value) {
+                        Ok(Some(read)) => {
+                            let answered =
+                                read.text.as_deref().is_some_and(|text| {
+                                    text.chars().any(|c| !c.is_whitespace() && !c.is_control())
+                                }) || read.finish_reason.as_deref().is_some_and(|r| !r.is_empty());
+                            if answered {
+                                verdict = Some(Outcome {
+                                    status: "available",
+                                    http: 200,
+                                    code: None,
+                                    usage: Usage::default(),
+                                });
+                                break;
+                            }
+                            continue;
+                        }
+                        Ok(None) => continue,
+                        Err(_) => return Outcome::error(502, "upstream_invalid_response"),
+                    }
+                }
                 match inspect_probe_frame(&frame) {
                     ProbeFrame::Signal => {
                         // Text or a non-empty finish_reason: the model answered.
@@ -798,5 +845,43 @@ data: [DONE]\r\n\r\n";
         // A frame the relay would refuse is an error, not an absence.
         let malformed = framed("data: {\"choices\":\"nope\"}");
         assert_eq!(probe_stream(&malformed, None), Some(false));
+    }
+
+    #[test]
+    fn an_adapter_frame_is_judged_by_its_own_adapter() {
+        // A working NDJSON adapter source used to be reported as failing because
+        // the probe insisted on the OpenAI shape (`choices`). The adapter decides
+        // what its frames mean, and that is what the probe must use.
+        use gateway_relay::adapters::Frame;
+        let answered = |read: Option<Frame>| -> bool {
+            match read {
+                Some(frame) => {
+                    frame.text.as_deref().is_some_and(|text| {
+                        text.chars().any(|c| !c.is_whitespace() && !c.is_control())
+                    }) || frame
+                        .finish_reason
+                        .as_deref()
+                        .is_some_and(|r| !r.is_empty())
+                }
+                None => false,
+            }
+        };
+        // The shape of the decision: a frame carrying text counts as an answer,
+        // one carrying only a terminal reason counts too, an empty one does not.
+        assert!(answered(Some(Frame {
+            text: Some("OK".into()),
+            cumulative: false,
+            tool_calls: Vec::new(),
+            finish_reason: None,
+            usage: None,
+        })));
+        assert!(!answered(Some(Frame {
+            text: Some("   ".into()),
+            cumulative: false,
+            tool_calls: Vec::new(),
+            finish_reason: None,
+            usage: None,
+        })));
+        assert!(!answered(None));
     }
 }

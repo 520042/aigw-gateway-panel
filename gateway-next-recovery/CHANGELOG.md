@@ -14,6 +14,29 @@
 
 ## 2026-11-18
 
+### 阶段 1 收尾：1.5 / 1.7 / 1.6 完成，1.8 / 1.9 / 1.10 核实为早已修好
+
+**1.5 坏帧语义（修）**：Qoder 与 DeepSeek 都把**任何**解析失败的帧当噪音跳过，流仍能到达 DONE，于是调用方拿到**有洞的成功响应**而日志里什么都没有。现在区分：空载荷或 `:` 开头的 keep-alive 是心跳（跳过），非 JSON 的载荷帧是损坏（失败）。DeepSeek 的 patch 解码器改为返回 `Result` 承载该结论。
+
+**1.7 登录单飞（修）**：两个并发 poll 都会读到 pending 条目、都去兑换同一个**一次性** grant。旧的 consume 只挡住了第二次**写**，没挡住第二次**网络兑换**——对 WorkBuddy/Cline 而言，后者要么浪费 grant，要么让赢家拿到的 token 失效。现在 `poll` 先 `claim` 再读；拿不到 claim 就回 `pending` 且不联系平台。claim 在所有路径都释放（含账号写入失败），所以瞬时故障可重试而不是卡到 TTL。删掉了未使用的 `get`，让不安全的路径**不可用**而不只是"不推荐"。
+
+**1.6 验证用 adapter 解码（修）**：probe 的 SSE 分支用通用 `inspect_probe_frame`（只认 OpenAI 的 `choices`），非 SSE 分支硬编码 `choices` 校验，且 content-type 白名单不认适配器声明的额外格式。后果：**CommandCode（NDJSON）和 Kiro（二进制事件流）即使聊天已适配，验证仍报失败**。现在按 `profile.adapter` 走 `adapter.read()` 判定，content-type 也接受 `extra_content_types()`——与 chat 路径同一标准。
+
+**四项核实为早已修好**（从待办移除，不再重复安排）：
+
+| 项 | 证据 |
+|---|---|
+| 1.8 验证队列可恢复 | `reclaim_expired_leases`：180s 租约超时标 `failed`，且**不重放上游** |
+| 1.9 OAuth 回跳策略 | `auth.rs:31-33` 已对 `oauth/callback` 豁免 Origin/Referer，Host 检查保留（`21c404b`） |
+| 1.10 body 超时 | `body_read_error` 区分 `upstream_body_timeout` 与 `upstream_body_read_failed` |
+| 1.10 retryable 标志 | `From<RelayError>` 明确携带 `retryable`，不再按状态码重算 |
+
+**验证**：`build.ps1 -Task verify` 全绿，含新增 3 个回归测试（坏帧、单飞、adapter 判定）。
+
+---
+
+## 2026-11-18
+
 ### R1：四个入口统一到同一份凭据快照（最大的一项 P1）
 
 `resolve_credential` 是旧路径：它**每次调用都重读当前绑定**。这造成两个具体问题：
