@@ -1,6 +1,6 @@
 import type { MessageKey, Translator } from '../i18n';
 import { sanitize } from './format';
-import type { AuthKind, HostBinding, LocalizedText, Plugin, PluginField } from './types';
+import type { AuthKind, HostBinding, LocalizedText, Plugin, PluginCategory, PluginField } from './types';
 
 export function pluginText(text: LocalizedText | null | undefined, language: string, fallback = ''): string {
   const locale = language === 'zh' ? 'zh-CN' : 'en';
@@ -167,4 +167,17 @@ export function credentialShape(pluginId: string, plugin: Plugin | undefined): C
   // "anonymous" while the form still showed a password box.
   const hasSecret = pluginFields(plugin, () => '').some(field => fieldBinding(field) === 'secret');
   return hasSecret ? 'token' : 'none';
+}
+
+/**
+ * The capability lane an adapter belongs to.
+ *
+ * Reads the manifest's own `category` and falls back to `chat` for a payload
+ * from an older build. The grouping exists so the plugins page can state what
+ * the inventory actually contains: today every manifest is a chat relay, but a
+ * credential refresher or an embeddings provider must not be filed under the
+ * same undifferentiated heading.
+ */
+export function pluginCategory(plugin: Plugin): PluginCategory {
+  return plugin.category ?? 'chat';
 }

@@ -17,6 +17,7 @@ id = "loomy"
 version = "1.0.0"
 api_version = 1
 adapter_kind = "openai_compatible"
+category = "chat"
 
 name = { default = "Loomy (iFlytek Spark)", translations = { "zh-CN" = "Loomy（讯飞星火）" } }
 description = { default = "Loomy desktop app upstream: bearer credential plus fixed client headers.", translations = { "zh-CN" = "Loomy 桌面端上游：Bearer 凭据加固定客户端头。" } }

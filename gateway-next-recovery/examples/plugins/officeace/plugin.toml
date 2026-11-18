@@ -15,6 +15,7 @@ id = "officeace"
 version = "1.0.0"
 api_version = 1
 adapter_kind = "openai_compatible"
+category = "chat"
 
 name = { default = "OfficeAce (Huawei Cloud)", translations = { "zh-CN" = "OfficeAce（华为云果办）" } }
 description = { default = "OfficeAce model gateway: Basic auth over the key:secret pair, /v2 paths, streaming only.", translations = { "zh-CN" = "OfficeAce 模型网关：key:secret 组成 Basic 凭据，/v2 路径，仅支持流式。" } }

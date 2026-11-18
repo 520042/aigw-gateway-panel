@@ -18,6 +18,7 @@ id = "mimo"
 version = "1.0.0"
 api_version = 1
 adapter_kind = "builtin"
+category = "chat"
 
 name = { default = "MiMo (Xiaomi AI Studio)", translations = { "zh-CN" = "MiMo（小米 AI Studio）" } }
 description = { default = "Two-step private web protocol with a login-state query parameter.", translations = { "zh-CN" = "两步私有网页协议：登录态的一项作为查询参数。" } }

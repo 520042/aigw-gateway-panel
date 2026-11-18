@@ -16,6 +16,7 @@ id = "coze"
 version = "1.0.0"
 api_version = 1
 adapter_kind = "builtin"
+category = "chat"
 
 name = { default = "Coze (bot)", translations = { "zh-CN" = "扣子 Coze（自建 bot）" } }
 description = { default = "Coze v3 chat: the model name is a bot id; business errors arrive inside a 200 stream.", translations = { "zh-CN" = "扣子 v3 chat：模型名即 bot_id；业务错误藏在 200 响应流里。" } }

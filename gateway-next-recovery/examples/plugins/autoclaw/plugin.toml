@@ -16,6 +16,7 @@ id = "autoclaw"
 version = "1.0.0"
 api_version = 1
 adapter_kind = "builtin"
+category = "chat"
 
 name = { default = "AutoClaw", translations = { "zh-CN" = "AutoClaw" } }
 description = { default = "OpenAI-shaped upstream with identity and max_tokens gates.", translations = { "zh-CN" = "OpenAI 形状，但带身份句与 max_tokens 闸门的上游。" } }

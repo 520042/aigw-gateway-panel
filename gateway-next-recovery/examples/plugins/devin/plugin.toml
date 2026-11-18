@@ -10,6 +10,7 @@ id = "devin"
 version = "1.0.0"
 api_version = 1
 adapter_kind = "builtin"
+category = "chat"
 
 name = { default = "Devin (Cognition)", translations = { "zh-CN" = "Devin（Cognition）" } }
 description = { default = "Session-based agent: one call creates a billable Devin session and polls for its reply.", translations = { "zh-CN" = "会话型 Agent：一次调用会新建计费的 Devin 会话并轮询取回复。" } }

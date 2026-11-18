@@ -32,6 +32,7 @@ id = "wb-gateway-intl"
 version = "1.0.0"
 api_version = 1
 adapter_kind = "openai_compatible"
+category = "chat"
 
 name = { default = "WorkBuddy (International)", translations = { "zh-CN" = "WorkBuddy 国际站" } }
 description = { default = "WorkBuddy international site: same relay, distinguished by X-Domain.", translations = { "zh-CN" = "WorkBuddy 国际站：同一中继，靠 X-Domain 区分站点。" } }

@@ -10,6 +10,7 @@ id = "gemini-aistudio"
 version = "1.0.0"
 api_version = 1
 adapter_kind = "openai_compatible"
+category = "chat"
 
 name = { default = "Google Gemini（AI Studio）", translations = { "zh-CN" = "Google Gemini（AI Studio）" } }
 description = { default = "Gemini's OpenAI-compatible endpoint. The base URL has no /v1 prefix.", translations = { "zh-CN" = "Gemini 的 OpenAI 兼容端点；根地址不带 /v1 前缀。" } }

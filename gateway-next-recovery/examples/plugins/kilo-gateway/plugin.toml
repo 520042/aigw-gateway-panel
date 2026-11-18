@@ -10,6 +10,7 @@ id = "kilo-gateway"
 version = "1.0.0"
 api_version = 1
 adapter_kind = "openai_compatible"
+category = "chat"
 
 name = { default = "Kilo Gateway (free pool)", translations = { "zh-CN" = "Kilo Gateway（免凭据免费池）" } }
 description = { default = "Kilo free pool, no credential required.", translations = { "zh-CN" = "Kilo 免费池，无需凭据。" } }

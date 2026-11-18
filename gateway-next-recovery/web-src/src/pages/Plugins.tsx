@@ -1,13 +1,14 @@
-import { Boxes, FileCode2, PackageCheck } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { Boxes, ChevronRight, FileCode2, PackageCheck, Search } from 'lucide-react';
 import { usePlugins } from '../lib/queries';
 import { usePreferences } from '../components/Preferences';
 import { Badge, EmptyState, ErrorNotice, Loading, PageHeading, RefreshButton } from '../components/UI';
 import { describeErrorCode } from '../i18n/errors';
 import { sanitize } from '../lib/format';
 import type { MessageKey } from '../i18n';
-import type { Plugin } from '../lib/types';
+import type { Plugin, PluginCategory } from '../lib/types';
 
-import { pluginFields, pluginRunnable, pluginSchemaSupported, pluginText } from '../lib/pluginFields';
+import { pluginCategory, pluginFields, pluginRunnable, pluginSchemaSupported, pluginText } from '../lib/pluginFields';
 
 /** Manifest claims, not a promise that each transport is executed. */
 const capabilities: { key: 'chat' | 'streaming' | 'tool_calling' | 'embeddings' | 'vision'; label: MessageKey }[] = [
@@ -18,11 +19,50 @@ const capabilities: { key: 'chat' | 'streaming' | 'tool_calling' | 'embeddings' 
   { key: 'vision', label: 'pluginVision' },
 ];
 
+/** Display order: the lane this gateway exists for first, then adjacent abilities. */
+const CATEGORY_ORDER: PluginCategory[] = ['chat', 'credential', 'embedding', 'retrieval', 'other'];
+const CATEGORY_LABEL: Record<PluginCategory, MessageKey> = {
+  chat: 'pluginCatChat',
+  credential: 'pluginCatCredential',
+  embedding: 'pluginCatEmbedding',
+  retrieval: 'pluginCatRetrieval',
+  other: 'pluginCatOther',
+};
+const CATEGORY_HINT: Record<PluginCategory, MessageKey> = {
+  chat: 'pluginCatChatHint',
+  credential: 'pluginCatCredentialHint',
+  embedding: 'pluginCatEmbeddingHint',
+  retrieval: 'pluginCatRetrievalHint',
+  other: 'pluginCatOtherHint',
+};
+
 export function PluginsPage() {
   const { t, language } = usePreferences();
   const query = usePlugins();
   const plugins = query.data?.plugins ?? [];
   const skipped = query.data?.skipped ?? [];
+  const [search, setSearch] = useState('');
+  // Which categories the operator collapsed. `null` means "no choice made yet",
+  // and the first populated category opens while the rest close — the page then
+  // reads as an overview of lanes rather than 39 equal cards.
+  const [expanded, setExpanded] = useState<Set<string> | null>(null);
+  const needle = search.trim().toLowerCase();
+  const matches = useMemo(() => plugins.filter(plugin => !needle
+    || plugin.id.toLowerCase().includes(needle)
+    || plugin.name.toLowerCase().includes(needle)
+    || pluginText(plugin.name_i18n, language, plugin.name).toLowerCase().includes(needle)), [plugins, needle, language]);
+  const groups = useMemo(() => CATEGORY_ORDER
+    .map(category => ({ category, items: matches.filter(plugin => pluginCategory(plugin) === category) }))
+    .filter(group => group.items.length > 0), [matches]);
+  const openSet = expanded ?? new Set([groups[0]?.category].filter(Boolean) as PluginCategory[]);
+  function toggle(category: PluginCategory) {
+    setExpanded(() => {
+      const next = new Set(openSet);
+      if (next.has(category)) next.delete(category);
+      else next.add(category);
+      return next;
+    });
+  }
   return <div className="page stack">
     <PageHeading title={t('plugins')} description={t('pluginsDesc')}>
       <RefreshButton refresh={() => { void query.refetch(); }} busy={query.isFetching} />
@@ -30,7 +70,29 @@ export function PluginsPage() {
     {query.error && <ErrorNotice error={query.error} retry={() => { void query.refetch(); }} />}
     {query.isPending ? <Loading /> : !plugins.length && !query.error
       ? <section className="panel"><EmptyState title={t('pluginsNone')} description={t('pluginsDesc')} /></section>
-      : <div className="plugin-grid">{plugins.map(plugin => <PluginCard key={plugin.id} plugin={plugin} />)}</div>}
+      : <>
+        <section className="panel"><label className="search-field"><Search size={16} />
+          <input aria-label={t('pluginsSearch')} placeholder={t('pluginsSearch')} value={search} onChange={event => setSearch(event.target.value)} />
+        </label>
+          <p className="hint" role="status">{t('pluginResults', { shown: matches.length, total: plugins.length })}</p>
+        </section>
+        {!matches.length && <section className="panel"><EmptyState title={t('noPluginMatches')}><button className="button" onClick={() => setSearch('')}>{t('clearFilter')}</button></EmptyState></section>}
+        {groups.map(({ category, items }) => {
+          // A search hit must be visible, or the box would hide its own results.
+          const open = needle.length > 0 || openSet.has(category);
+          return <section className="panel category-panel" key={category} data-testid={`plugin-category-${category}`}>
+            {/* A category is a disclosure, not a page tab: the operator sees how
+                many lanes exist without paging, and only the active one expands. */}
+            <button type="button" className="category-toggle" aria-expanded={open} onClick={() => toggle(category)}>
+              <ChevronRight size={16} className={open ? 'category-chevron open' : 'category-chevron'} />
+              <h2>{t(CATEGORY_LABEL[category])}</h2>
+              <Badge tone="neutral">{t('pluginCategoryCount', { count: items.length })}</Badge>
+              <span className="hint category-hint">{t(CATEGORY_HINT[category])}</span>
+            </button>
+            {open && <div className="plugin-grid">{items.map(plugin => <PluginCard key={plugin.id} plugin={plugin} />)}</div>}
+          </section>;
+        })}
+      </>}
     {skipped.length > 0 && <section className="panel">
       <div className="section-heading"><h2>{t('pluginsSkipped', { count: skipped.length })}</h2><Badge tone="warning">{t('pluginSource')}</Badge></div>
       <p className="hint">{t('pluginsSkippedHint')}</p>

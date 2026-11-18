@@ -8,7 +8,7 @@ import { SourceCard } from '../src/pages/sources/SourceCard';
 import { SourceForm } from '../src/pages/sources/SourceForm';
 import { api } from '../src/lib/api';
 import type { Plugin, PluginField, PluginList, Source } from '../src/lib/types';
-import { authKindFor, defaultBaseUrl, fieldBinding, fixedModels, pluginFields, pluginSchemaSupported, validatePluginFields } from '../src/lib/pluginFields';
+import { authKindFor, defaultBaseUrl, fieldBinding, fixedModels, pluginCategory, pluginFields, pluginSchemaSupported, validatePluginFields } from '../src/lib/pluginFields';
 import { translate } from '../src/i18n';
 
 beforeAll(() => {
@@ -301,7 +301,11 @@ describe('bounded dynamic plugin fields', () => {
     expect(screen.getByText('messages')).toBeTruthy(); expect(screen.getByText('catalog')).toBeTruthy();
     expect(screen.getByText('header · x-api-key')).toBeTruthy();
     expect(screen.getByRole('heading', { name: '声明的能力' })).toBeTruthy();
-    expect(screen.queryByRole('textbox')).toBeNull();
+    // The page carries a filter box now, so assert the card itself has no input
+    // rather than the whole page.
+    const card = screen.getByTestId('plugin-openai-compatible');
+    expect(card.querySelector('input')).toBeNull();
+    expect(screen.getByRole('textbox', { name: '搜索插件 ID 或名称' })).toBeTruthy();
   });
 });
 
@@ -367,5 +371,40 @@ describe('derived authentication kind', () => {
     // An open policy keeps the free-text box: any name is allowed.
     expect(fixedModels(plugin({ model_policy: { allow_custom: true, models: ['x'] } }))).toEqual([]);
     expect(defaultBaseUrl(plugin())).toBe('');
+  });
+});
+
+describe('plugin categories', () => {
+  const chat = plugin({ id: 'chat-one', name: 'Chat one', category: 'chat' });
+  const credential = plugin({ id: 'checkin-one', name: 'Check-in', category: 'credential' });
+  it('groups the inventory by lane and opens only the first populated one', async () => {
+    vi.spyOn(api, 'plugins').mockResolvedValue({ plugins: [chat, credential], skipped: [] });
+    mount(<PluginsPage />);
+    await screen.findByRole('heading', { name: '对话能力' });
+    // Both lanes are named up front, so the page states what it holds.
+    expect(screen.getByRole('heading', { name: '凭据能力' })).toBeTruthy();
+    // Chat opens by default; the other lane is a collapsed disclosure.
+    expect(screen.getByTestId('plugin-chat-one')).toBeTruthy();
+    expect(screen.queryByTestId('plugin-checkin-one')).toBeNull();
+    expect(screen.getByRole('button', { name: /凭据能力/ }).getAttribute('aria-expanded')).toBe('false');
+  });
+  it('opens a collapsed lane on demand and always opens one that matches a search', async () => {
+    vi.spyOn(api, 'plugins').mockResolvedValue({ plugins: [chat, credential], skipped: [] });
+    mount(<PluginsPage />);
+    await screen.findByRole('heading', { name: '对话能力' });
+    fireEvent.click(screen.getByRole('button', { name: /凭据能力/ }));
+    expect(await screen.findByTestId('plugin-checkin-one')).toBeTruthy();
+    // A search hit inside a collapsed lane must be visible, otherwise the box
+    // hides its own result.
+    fireEvent.click(screen.getByRole('button', { name: /凭据能力/ }));
+    fireEvent.change(screen.getByRole('textbox', { name: '搜索插件 ID 或名称' }), { target: { value: 'checkin' } });
+    expect(await screen.findByTestId('plugin-checkin-one')).toBeTruthy();
+    expect(screen.queryByTestId('plugin-chat-one')).toBeNull();
+  });
+  it('treats a payload without a category as chat, so an older build still groups', () => {
+    const legacy = plugin();
+    delete (legacy as { category?: unknown }).category;
+    expect(pluginCategory(legacy)).toBe('chat');
+    expect(pluginCategory(credential)).toBe('credential');
   });
 });

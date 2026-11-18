@@ -14,6 +14,7 @@ id = "doubao"
 version = "1.0.0"
 api_version = 1
 adapter_kind = "builtin"
+category = "chat"
 
 name = { default = "Doubao (samantha)", translations = { "zh-CN" = "豆包（samantha）" } }
 description = { default = "Doubao web protocol; credential is the login Cookie.", translations = { "zh-CN" = "豆包网页协议；凭据为登录 Cookie。" } }

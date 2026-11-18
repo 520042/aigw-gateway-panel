@@ -12,6 +12,7 @@ id = "raccoon"
 version = "1.0.0"
 api_version = 1
 adapter_kind = "openai_compatible"
+category = "chat"
 
 name = { default = "Raccoon (SenseTime web)", translations = { "zh-CN" = "小浣熊（商汤网页版）" } }
 description = { default = "OpenAI-compatible web endpoint with client headers.", translations = { "zh-CN" = "OpenAI 兼容的网页端点，需要客户端标识头。" } }

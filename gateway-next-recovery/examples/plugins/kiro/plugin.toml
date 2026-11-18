@@ -11,6 +11,7 @@ id = "kiro"
 version = "1.0.0"
 api_version = 1
 adapter_kind = "builtin"
+category = "chat"
 
 name = { default = "Kiro (CodeWhisperer)", translations = { "zh-CN" = "Kiro（CodeWhisperer）" } }
 description = { default = "AWS CodeWhisperer binary Event Stream protocol.", translations = { "zh-CN" = "AWS CodeWhisperer 二进制事件流协议。" } }

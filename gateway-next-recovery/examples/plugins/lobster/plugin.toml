@@ -12,6 +12,7 @@ id = "lobster"
 version = "1.0.0"
 api_version = 1
 adapter_kind = "openai_compatible"
+category = "chat"
 
 name = { default = "Lobster AI (NetEase Youdao)", translations = { "zh-CN" = "网易 Lobster AI（有道龙虾）" } }
 description = { default = "OpenAI-compatible relay over the Youdao proxy endpoint.", translations = { "zh-CN" = "有道代理端点上的 OpenAI 兼容中继。" } }

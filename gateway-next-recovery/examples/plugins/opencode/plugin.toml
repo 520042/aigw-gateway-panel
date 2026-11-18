@@ -18,6 +18,7 @@ id = "opencode"
 version = "1.0.0"
 api_version = 1
 adapter_kind = "builtin"
+category = "chat"
 
 name = { default = "OpenCode free lane", translations = { "zh-CN" = "OpenCode 免费车道" } }
 description = { default = "Credential-free lane gated on official-client fingerprint. Live acceptance pending.", translations = { "zh-CN" = "无凭据车道，按官方客户端指纹准入。尚未完成真实验收。" } }

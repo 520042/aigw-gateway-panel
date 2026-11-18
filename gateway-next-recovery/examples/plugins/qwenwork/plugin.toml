@@ -10,6 +10,7 @@ id = "qwenwork"
 version = "1.0.0"
 api_version = 1
 adapter_kind = "openai_compatible"
+category = "chat"
 
 name = { default = "QwenWork（Alibaba）", translations = { "zh-CN" = "千问办公 QwenWork（阿里）" } }
 description = { default = "QwenWork exposes OpenAI-compatible paths under /api/v1.", translations = { "zh-CN" = "千问办公在 /api/v1 下提供 OpenAI 兼容路径。" } }

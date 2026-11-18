@@ -131,3 +131,14 @@ tbody tr:last-child td { border-bottom: 0; }
   .activity-table .badge, .activity-table .button { min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
   .activity-table .button { min-height: 36px; }
 }
+
+/* Category disclosures on the plugins page. The inventory is grouped by lane so
+   the page states what it contains instead of printing one flat grid; only the
+   lane being worked on expands. */
+.category-panel { display: flex; flex-direction: column; gap: 14px; }
+.category-toggle { display: flex; align-items: center; gap: 10px; width: 100%; padding: 0; border: 0; background: none; color: var(--text); text-align: left; cursor: pointer; }
+.category-toggle:hover h2 { color: var(--accent-text); }
+.category-toggle .category-hint { margin-left: auto; font-size: 11px; text-align: right; max-width: 46ch; }
+.category-chevron { color: var(--muted); transition: transform 140ms ease; }
+.category-chevron.open { transform: rotate(90deg); }
+@media (max-width: 760px) { .category-toggle { flex-wrap: wrap; } .category-toggle .category-hint { margin-left: 26px; max-width: 100%; text-align: left; } }

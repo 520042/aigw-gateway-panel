@@ -116,6 +116,9 @@ pub struct PluginSummary {
     pub name: String,
     pub description: Option<String>,
     pub adapter_kind: String,
+    /// Which capability area this adapter serves, so the console can group the
+    /// inventory instead of printing one flat grid of every manifest.
+    pub category: String,
     pub chat: bool,
     pub embeddings: bool,
     pub streaming: bool,
@@ -510,6 +513,7 @@ fn plugin_summary(registration: &PluginRegistration) -> PluginSummary {
             gateway_plugin_api::AdapterKind::Trusted => "trusted".into(),
             gateway_plugin_api::AdapterKind::Sidecar => "sidecar".into(),
         },
+        category: descriptor.category.as_str().to_owned(),
         chat: capabilities.chat,
         embeddings: capabilities.embeddings,
         streaming: capabilities.streaming,

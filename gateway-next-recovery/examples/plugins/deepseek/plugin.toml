@@ -14,6 +14,7 @@ id = "deepseek"
 version = "1.0.0"
 api_version = 1
 adapter_kind = "builtin"
+category = "chat"
 
 name = { default = "DeepSeek Web", translations = { "zh-CN" = "DeepSeek 网页版" } }
 description = { default = "DeepSeek web private protocol with DeepSeekHashV1 proof-of-work. Live acceptance pending.", translations = { "zh-CN" = "DeepSeek 网页版私有协议，含 DeepSeekHashV1 工作量证明。尚未完成真实验收。" } }

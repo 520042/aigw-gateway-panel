@@ -14,6 +14,7 @@ id = "commandcode"
 version = "1.0.0"
 api_version = 1
 adapter_kind = "builtin"
+category = "chat"
 
 name = { default = "Command Code", translations = { "zh-CN" = "Command Code" } }
 description = { default = "AI SDK v5 style NDJSON upstream; errors arrive inside an HTTP 200 stream.", translations = { "zh-CN" = "AI SDK v5 风格 NDJSON 上游；错误藏在 HTTP 200 响应流里。" } }

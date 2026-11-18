@@ -17,6 +17,7 @@ id = "qoder"
 version = "1.0.0"
 api_version = 1
 adapter_kind = "builtin"
+category = "chat"
 
 name = { default = "Qoder", translations = { "zh-CN" = "Qoder" } }
 description = { default = "COSY-signed Qoder gateway with envelope SSE. Live acceptance pending.", translations = { "zh-CN" = "COSY 签名 + 信封 SSE 的 Qoder 通道。尚未完成真实验收。" } }

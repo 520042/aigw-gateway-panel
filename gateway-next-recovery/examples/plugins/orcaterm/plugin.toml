@@ -15,6 +15,7 @@ id = "orcaterm"
 version = "1.0.0"
 api_version = 1
 adapter_kind = "builtin"
+category = "chat"
 
 name = { default = "OrcaTerm (Tencent)", translations = { "zh-CN" = "OrcaTerm（腾讯遨驰）" } }
 description = { default = "Two-step agent protocol: create a conversation, then stream the answer.", translations = { "zh-CN" = "两步 agent 协议：先建会话，再流式取回答。" } }

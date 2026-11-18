@@ -9,6 +9,7 @@ id = "codex"
 version = "1.0.0"
 api_version = 1
 adapter_kind = "openai_compatible"
+category = "chat"
 
 name = { default = "Codex (own key)", translations = { "zh-CN" = "Codex（自有 Key）" } }
 description = { default = "Standard OpenAI-compatible passthrough with your own key.", translations = { "zh-CN" = "标准 OpenAI 兼容透传，使用自有密钥。" } }

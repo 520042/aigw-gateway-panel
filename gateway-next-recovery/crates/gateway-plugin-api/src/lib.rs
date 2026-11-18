@@ -721,6 +721,47 @@ impl ModelPolicy {
     }
 }
 
+/// What kind of thing an adapter connects the gateway to.
+///
+/// Without this the console can only flatten every manifest into one grid, and
+/// the page reads as "39 chat sources" even though the list is really an
+/// inventory of capabilities. A future sign-in/check-in adapter, an embeddings
+/// provider or a search backend has nowhere to go: it would sit in the same
+/// undifferentiated list as a chat relay.
+///
+/// Deliberately an enum rather than a free string. A typo in a manifest must
+/// fail at load time with a stable code, not produce a category nothing
+/// recognises; a new category is a contract change, which is the point.
+#[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PluginCategory {
+    /// Forwards chat completions, the original purpose of this gateway.
+    #[default]
+    Chat,
+    /// Produces or refreshes credentials for another lane: platform sign-in,
+    /// device authorization, daily check-in. Its output is a credential, not a
+    /// completion.
+    Credential,
+    /// Vector or document transforms.
+    Embedding,
+    /// Retrieval or search.
+    Retrieval,
+    /// Anything the gateway can proxy but cannot classify further.
+    Other,
+}
+
+impl PluginCategory {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Chat => "chat",
+            Self::Credential => "credential",
+            Self::Embedding => "embedding",
+            Self::Retrieval => "retrieval",
+            Self::Other => "other",
+        }
+    }
+}
+
 /// A descriptor is safe to exchange with a host before loading an adapter.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -732,6 +773,10 @@ pub struct PluginDescriptor {
     #[serde(default)]
     pub description: Option<LocalizedText>,
     pub adapter_kind: AdapterKind,
+    /// Which capability area this adapter belongs to. Defaults to `chat` so
+    /// every existing manifest keeps its meaning without an edit.
+    #[serde(default)]
+    pub category: PluginCategory,
     pub capabilities: PluginCapabilities,
     #[serde(default)]
     pub auth_schema: AuthSchema,
@@ -876,6 +921,13 @@ impl PluginDescriptor {
         self.capabilities.validate()?;
         self.auth_schema.validate()?;
         self.source_schema.validate()?;
+        // The category is a heading for the console, not a second capability
+        // check. `capabilities` remains the single authority for what an adapter
+        // can do, and `unavailable_reason` already rejects a chat adapter that
+        // cannot chat. Duplicating that here would reject a manifest during
+        // registration instead of letting it register as unrunnable, which is
+        // the path every other unsupported combination takes — and it would make
+        // the failure impossible to inspect from the console.
         let mut ids = BTreeSet::new();
         for field in self
             .auth_schema
@@ -1203,6 +1255,7 @@ mod tests {
             name: LocalizedText::new("Demo"),
             description: None,
             adapter_kind: AdapterKind::OpenAiCompatible,
+            category: PluginCategory::Chat,
             capabilities: PluginCapabilities {
                 chat: true,
                 streaming: true,

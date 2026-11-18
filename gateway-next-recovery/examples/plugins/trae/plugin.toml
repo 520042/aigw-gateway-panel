@@ -17,6 +17,7 @@ id = "trae"
 version = "1.0.0"
 api_version = 1
 adapter_kind = "builtin"
+category = "chat"
 
 name = { default = "Trae SOLO", translations = { "zh-CN" = "Trae SOLO" } }
 description = { default = "Trae's official-client LLM relay: custom auth scheme, private envelope, custom SSE events.", translations = { "zh-CN" = "Trae 官方客户端 LLM 中继：自定义认证方案、私有信封、自定义 SSE 事件。" } }

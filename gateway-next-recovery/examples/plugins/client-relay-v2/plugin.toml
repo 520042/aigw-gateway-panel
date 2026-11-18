@@ -22,6 +22,7 @@ id = "client-relay-v2"
 version = "1.0.0"
 api_version = 1
 adapter_kind = "openai_compatible"
+category = "chat"
 
 name = { default = "Client-only upstream (WorkBuddy relay)", translations = { "zh-CN" = "客户端反代（WorkBuddy 中继）" } }
 description = { default = "An upstream that only serves its own client, proxied at /v2 with a login token. Streaming only; the gateway does not need that client installed.", translations = { "zh-CN" = "上游只服务自家客户端：/v2 路径 + 登录态令牌，仅支持流式。网关不需要安装那个客户端。" } }

@@ -16,6 +16,7 @@ id = "cline"
 version = "1.0.0"
 api_version = 1
 adapter_kind = "openai_compatible"
+category = "chat"
 
 name = { default = "Cline (WorkOS device login)", translations = { "zh-CN" = "Cline（WorkOS 设备码）" } }
 description = { default = "OpenAI-compatible endpoint backed by a Cline account.", translations = { "zh-CN" = "由 Cline 账号支撑的 OpenAI 兼容端点。" } }

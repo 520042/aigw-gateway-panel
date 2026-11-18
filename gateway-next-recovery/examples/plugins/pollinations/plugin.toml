@@ -10,6 +10,7 @@ id = "pollinations"
 version = "1.0.0"
 api_version = 1
 adapter_kind = "openai_compatible"
+category = "chat"
 
 name = { default = "Pollinations (no-key lane)", translations = { "zh-CN" = "Pollinations（免密车道）" } }
 description = { default = "Pollinations' OpenAI-shaped text endpoint.", translations = { "zh-CN" = "Pollinations 的 OpenAI 形状文本端点。" } }

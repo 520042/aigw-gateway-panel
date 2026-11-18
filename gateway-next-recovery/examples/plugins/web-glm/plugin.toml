@@ -18,6 +18,7 @@ id = "web-glm"
 version = "1.0.0"
 api_version = 1
 adapter_kind = "builtin"
+category = "chat"
 
 name = { default = "ZhiPu QingYan (web)", translations = { "zh-CN" = "智谱清言（网页版）" } }
 description = { default = "ZhiPu QingYan web protocol: private request body, signed headers, cumulative stream snapshots.", translations = { "zh-CN" = "智谱清言网页协议：私有请求体、签名头组、累积快照流。" } }

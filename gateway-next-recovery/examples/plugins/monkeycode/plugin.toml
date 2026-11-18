@@ -19,6 +19,7 @@ id = "monkeycode"
 version = "1.0.0"
 api_version = 1
 adapter_kind = "builtin"
+category = "chat"
 
 name = { default = "MonkeyCode", translations = { "zh-CN" = "MonkeyCode（长亭科技）" } }
 description = { default = "Task creation plus a WebSocket ACP event stream. Live acceptance pending.", translations = { "zh-CN" = "建任务 + WebSocket ACP 事件流。尚未完成真实验收。" } }

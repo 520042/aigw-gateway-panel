@@ -11,6 +11,7 @@ id = "metaso"
 version = "1.0.0"
 api_version = 1
 adapter_kind = "builtin"
+category = "chat"
 
 name = { default = "Metaso AI Search", translations = { "zh-CN" = "秘塔 AI 搜索" } }
 description = { default = "Metaso AI search; anonymous or uid/sid login.", translations = { "zh-CN" = "秘塔 AI 搜索；可匿名，也可用 uid/sid 登录额度。" } }

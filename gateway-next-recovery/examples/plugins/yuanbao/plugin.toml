@@ -11,6 +11,7 @@ id = "yuanbao"
 version = "1.0.0"
 api_version = 1
 adapter_kind = "builtin"
+category = "chat"
 
 name = { default = "Tencent Yuanbao", translations = { "zh-CN" = "腾讯元宝" } }
 description = { default = "Yuanbao two-hop Cookie protocol; conversation id is part of the URL.", translations = { "zh-CN" = "元宝两跳 Cookie 协议；会话号在 URL 路径里。" } }

@@ -10,6 +10,7 @@ id = "zcode-intl"
 version = "1.0.0"
 api_version = 1
 adapter_kind = "openai_compatible"
+category = "chat"
 
 name = { default = "ZCode（International）", translations = { "zh-CN" = "ZCode 国际站" } }
 description = { default = "ZCode subscription coding endpoint (international).", translations = { "zh-CN" = "ZCode 订阅制编码端点（国际站）。" } }

@@ -12,6 +12,7 @@ id = "cloudcode"
 version = "1.0.0"
 api_version = 1
 adapter_kind = "builtin"
+category = "chat"
 
 name = { default = "Cloud Code / Antigravity", translations = { "zh-CN" = "Cloud Code / Antigravity" } }
 description = { default = "Google Antigravity private Gemini protocol with GCP project discovery.", translations = { "zh-CN" = "Google Antigravity 私有 Gemini 协议，带 GCP 项目号探测。" } }

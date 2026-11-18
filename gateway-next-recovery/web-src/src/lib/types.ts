@@ -27,10 +27,14 @@ export interface ProtocolProfile {
   chat_path: string; models_path: string; auth_placement: 'bearer' | 'header' | 'cookie' | 'basic' | 'none';
   auth_header?: string | null; api_version_header?: string | null; api_version?: string | null;
 }
+/** Which capability area an adapter serves. Drives the console's grouping. */
+export type PluginCategory = 'chat' | 'credential' | 'embedding' | 'retrieval' | 'other';
 /** A registered adapter descriptor. Describes fields; never carries a credential. */
 export interface Plugin {
   id: string; version: string; api_version: number; name: string;
   description: string | null; adapter_kind: string;
+  /** Absent on older payloads; treated as `chat`. */
+  category?: PluginCategory;
   chat: boolean; embeddings: boolean; streaming: boolean; tool_calling: boolean; vision: boolean;
   built_in: boolean; manifest: string | null;
   name_i18n?: LocalizedText; description_i18n?: LocalizedText | null;

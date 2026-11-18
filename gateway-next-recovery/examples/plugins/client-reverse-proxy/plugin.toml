@@ -11,6 +11,7 @@ id = "client-reverse-proxy"
 version = "1.0.0"
 api_version = 1
 adapter_kind = "openai_compatible"
+category = "chat"
 
 name = { default = "Client reverse proxy", translations = { "zh-CN" = "客户端反代" } }
 description = { default = "Forwards text chat to an existing client-side reverse proxy exposing /api paths with a custom key header.", translations = { "zh-CN" = "把文本对话转发到你已有的客户端反代（/api 路径 + 自定义密钥头）。" } }

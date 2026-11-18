@@ -29,6 +29,7 @@ id = "wb-gateway"
 version = "1.0.0"
 api_version = 1
 adapter_kind = "openai_compatible"
+category = "chat"
 
 name = { default = "WorkBuddy (China)", translations = { "zh-CN" = "WorkBuddy 国内站" } }
 description = { default = "WorkBuddy client relay: official-client header family, streaming only. Use the login flow to authorize.", translations = { "zh-CN" = "WorkBuddy 客户端反代：官方客户端头族，仅流式。用登录流程授权。" } }

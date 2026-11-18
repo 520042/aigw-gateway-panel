@@ -15,6 +15,7 @@ id = "web-qwen"
 version = "1.0.0"
 api_version = 1
 adapter_kind = "builtin"
+category = "chat"
 
 name = { default = "Qwen AI (web)", translations = { "zh-CN" = "Qwen AI（网页版）" } }
 description = { default = "Two-step Qwen web protocol: chat creation, own envelope, phase-separated stream.", translations = { "zh-CN" = "两步 Qwen 网页协议：建会话、私有信封、按 phase 分流思考与正文。" } }

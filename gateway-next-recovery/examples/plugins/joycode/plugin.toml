@@ -15,6 +15,7 @@ id = "joycode"
 version = "1.0.0"
 api_version = 1
 adapter_kind = "openai_compatible"
+category = "chat"
 
 name = { default = "JoyCode (JD Cloud)", translations = { "zh-CN" = "JoyCode（京东云）" } }
 description = { default = "JD Cloud JoyCode: signed query-string gateway. The credential is a ptKey; the signature is derived per request.", translations = { "zh-CN" = "京东云 JoyCode：带签名查询串的网关。凭据是 ptKey，签名每次请求重算。" } }

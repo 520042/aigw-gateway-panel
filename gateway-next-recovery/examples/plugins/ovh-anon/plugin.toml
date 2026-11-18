@@ -10,6 +10,7 @@ id = "ovh-anon"
 version = "1.0.0"
 api_version = 1
 adapter_kind = "openai_compatible"
+category = "chat"
 
 name = { default = "OVHcloud AI Endpoints (anonymous)", translations = { "zh-CN" = "OVHcloud AI Endpoints（免 Key 匿名）" } }
 description = { default = "OVHcloud public trial lane. No credential; quota is per upstream IP.", translations = { "zh-CN" = "OVHcloud 公开试用车道。无需凭据，额度按上游 IP 控制。" } }
