@@ -71,6 +71,7 @@ fn seed(state: &GatewayContext, count: usize) -> Vec<String> {
         base_url: String::new(), // filled in by the caller via save
         auth_kind: AuthKind::Bearer,
         plugin_id: "openai-compatible".into(),
+        provider_id: None,
         enabled: true,
         allow_private: true,
         is_demo: false,

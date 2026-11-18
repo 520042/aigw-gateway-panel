@@ -44,6 +44,7 @@ fn seed_source(state: &GatewayContext, status: &str) -> Source {
         base_url: "https://alpha.example/v1".into(),
         auth_kind: AuthKind::None,
         plugin_id: "openai-compatible".into(),
+        provider_id: None,
         enabled: true,
         allow_private: false,
         is_demo: false,

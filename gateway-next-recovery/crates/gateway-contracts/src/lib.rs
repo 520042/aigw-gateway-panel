@@ -11,6 +11,14 @@ pub struct SourceInput {
     /// `openai-compatible` plugin, so existing clients keep working unchanged.
     #[serde(default)]
     pub plugin_id: Option<String>,
+    /// Catalogue entry the source is created from, when it came from one.
+    ///
+    /// Optional on purpose: a hand-typed endpoint is a valid source, and a client
+    /// that predates the catalogue must keep working. The host validates the id
+    /// against the loaded catalogue and ignores an unknown one rather than
+    /// rejecting the source — the address and plugin are what decide behaviour.
+    #[serde(default)]
+    pub provider_id: Option<String>,
     #[serde(default = "yes")]
     pub enabled: bool,
     #[serde(default)]

@@ -108,6 +108,7 @@ pub async fn create(
                 base_url: token_endpoint.clone(),
                 auth_kind: gateway_domain::AuthKind::None,
                 plugin_id: None,
+                provider_id: None,
                 enabled: true,
                 allow_private: input.allow_private,
                 models: vec![],

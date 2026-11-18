@@ -8,14 +8,22 @@ use rusqlite::{params, OptionalExtension, Row, TransactionBehavior};
 // crate; they are named so a future column cannot silently shift the ciphertext
 // slot (which would read the plugin id as a ciphertext).
 pub(crate) const SOURCE_COLUMNS: &str = "id, name, base_url, auth_kind, enabled, allow_private,
-    is_demo, models, encrypted_secret IS NOT NULL, status, last_error, updated_at, plugin_id";
+    is_demo, models, encrypted_secret IS NOT NULL, status, last_error, updated_at, plugin_id,
+    provider_id";
 
 /// `plugin_id` within `SOURCE_COLUMNS`.
 pub(crate) const PLUGIN_ID_INDEX: usize = 12;
+/// `provider_id` within `SOURCE_COLUMNS`.
+pub(crate) const PROVIDER_ID_INDEX: usize = 13;
 /// `encrypted_secret` in a query selecting `SOURCE_COLUMNS, encrypted_secret`.
-pub(crate) const ENCRYPTED_SECRET_INDEX: usize = 13;
+///
+/// One past the last `SOURCE_COLUMNS` entry. Adding a column shifted this and the
+/// constant below, and leaving them stale made every read of a source row fail as
+/// `STORAGE_ERROR` — the reason the trailing indexes are stated as offsets rather
+/// than as their own counters.
+pub(crate) const ENCRYPTED_SECRET_INDEX: usize = 14;
 /// `config_revision` in a query selecting `SOURCE_COLUMNS, encrypted_secret, config_revision`.
-pub(crate) const CONFIG_REVISION_INDEX: usize = 14;
+pub(crate) const CONFIG_REVISION_INDEX: usize = 15;
 
 impl Store {
     pub fn sources(&self) -> Result<Vec<Source>> {
@@ -235,15 +243,15 @@ fn write_source(
         AuthKind::Bearer => "bearer",
     };
     connection.execute(
-        "INSERT INTO sources (id, name, base_url, auth_kind, enabled, allow_private, is_demo, models, encrypted_secret, status, last_error, updated_at, plugin_id)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+        "INSERT INTO sources (id, name, base_url, auth_kind, enabled, allow_private, is_demo, models, encrypted_secret, status, last_error, updated_at, plugin_id, provider_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
          ON CONFLICT(id) DO UPDATE SET name = excluded.name, base_url = excluded.base_url,
          auth_kind = excluded.auth_kind, enabled = excluded.enabled, allow_private = excluded.allow_private,
          is_demo = excluded.is_demo, models = excluded.models, encrypted_secret = excluded.encrypted_secret,
          status = excluded.status, last_error = excluded.last_error, updated_at = excluded.updated_at,
-         plugin_id = excluded.plugin_id",
+         plugin_id = excluded.plugin_id, provider_id = excluded.provider_id",
         params![source.id, source.name, source.base_url, auth_kind, source.enabled, source.allow_private,
-            source.is_demo, models, encrypted_secret, source.status, source.last_error, source.updated_at, source.plugin_id]
+            source.is_demo, models, encrypted_secret, source.status, source.last_error, source.updated_at, source.plugin_id, source.provider_id]
     ).map_err(|_| anyhow!("source save failed"))?;
     Ok(())
 }
@@ -301,6 +309,7 @@ pub(crate) fn read_source(row: &Row<'_>) -> rusqlite::Result<Source> {
         last_error: row.get(10)?,
         updated_at: row.get(11)?,
         plugin_id: row.get(PLUGIN_ID_INDEX)?,
+        provider_id: row.get(PROVIDER_ID_INDEX)?,
     })
 }
 

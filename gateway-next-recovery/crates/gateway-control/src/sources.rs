@@ -165,6 +165,10 @@ fn save(
         base_url: input.base_url,
         auth_kind: input.auth_kind,
         plugin_id,
+        // Recorded when the source came from a catalogue entry. Not derived from
+        // the address: matching on base_url would attribute a hand-typed source
+        // to a platform its operator never picked.
+        provider_id: input.provider_id,
         enabled: input.enabled,
         allow_private: input.allow_private,
         is_demo: false,

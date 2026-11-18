@@ -10,6 +10,7 @@ fn source(id: &str, count: usize) -> Source {
         base_url: "https://example.invalid/v1".into(),
         auth_kind: AuthKind::Bearer,
         plugin_id: "openai-compatible".into(),
+        provider_id: None,
         enabled: true,
         allow_private: false,
         is_demo: false,
@@ -74,7 +75,7 @@ fn migration_from_v1_preserves_records_and_defaults_opt_out() -> Result<()> {
         store
             .connection()?
             .query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?,
-        13
+        14
     );
     seed(&store, "new", 1)?;
     assert_eq!(

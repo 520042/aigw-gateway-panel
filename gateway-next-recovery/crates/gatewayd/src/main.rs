@@ -94,6 +94,7 @@ async fn main() -> anyhow::Result<()> {
             base_url: format!("http://{address}/v1"),
             auth_kind: AuthKind::None,
             plugin_id: gateway_plugin_registry::default_plugin_id().into(),
+            provider_id: None,
             enabled: true,
             allow_private: true,
             is_demo: true,

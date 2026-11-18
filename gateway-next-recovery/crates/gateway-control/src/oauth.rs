@@ -135,6 +135,7 @@ fn validate_endpoint(endpoint: &str, allow_private: bool) -> Result<(), ApiError
         base_url: endpoint.to_owned(),
         auth_kind: gateway_domain::AuthKind::None,
         plugin_id: None,
+        provider_id: None,
         enabled: true,
         allow_private,
         models: vec![],

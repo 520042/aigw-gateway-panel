@@ -1,0 +1,11 @@
+-- Which catalogue entry a source was created from.
+--
+-- Additive and nullable: a source created before the catalogue existed has no
+-- provider, and that is a legitimate state (a hand-typed endpoint). The column
+-- exists so the console can show how many sources a platform already backs and
+-- so a catalogue entry can be renamed without losing the link.
+--
+-- No default and no backfill by guesswork: matching an old row to a provider by
+-- base_url would be a heuristic, and a wrong match would attribute a source to a
+-- platform the operator never chose.
+ALTER TABLE sources ADD COLUMN provider_id TEXT;

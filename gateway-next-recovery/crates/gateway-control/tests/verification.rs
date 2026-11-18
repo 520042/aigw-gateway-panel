@@ -127,6 +127,7 @@ fn source(ctx: &GatewayContext, server: &Mock, id: &str, models: &[&str]) {
                 base_url: format!("{}/{}", server.base, id),
                 auth_kind: AuthKind::None,
                 plugin_id: "openai-compatible".into(),
+                provider_id: None,
                 enabled: true,
                 allow_private: true,
                 is_demo: false,

@@ -39,6 +39,13 @@ pub struct Source {
     /// Adapter that handles this source. Defaults to the built-in
     /// `openai-compatible` plugin; the core never branches on it.
     pub plugin_id: String,
+    /// Catalogue entry this source was created from, when it came from one.
+    ///
+    /// Optional because a hand-typed endpoint is a legitimate source: "no
+    /// provider" means "not a known platform", not "incomplete". Never
+    /// back-filled by matching on `base_url`, which would attribute a source to a
+    /// platform its operator never chose.
+    pub provider_id: Option<String>,
     pub enabled: bool,
     pub allow_private: bool,
     pub is_demo: bool,

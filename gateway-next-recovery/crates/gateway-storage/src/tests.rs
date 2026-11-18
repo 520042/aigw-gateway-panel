@@ -13,6 +13,7 @@ fn source_fixture(id: &str) -> Source {
         base_url: "https://example.invalid/v1".into(),
         auth_kind: AuthKind::Bearer,
         plugin_id: "openai-compatible".into(),
+        provider_id: None,
         enabled: true,
         allow_private: false,
         is_demo: true,
@@ -57,7 +58,7 @@ fn opens_wal_versioned_database_and_restarts_without_reinitializing() -> Result<
     );
     assert_eq!(
         inspection.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))?,
-        13
+        14
     );
     assert_eq!(
         store
@@ -74,7 +75,7 @@ fn opens_wal_versioned_database_and_restarts_without_reinitializing() -> Result<
     assert_eq!(reopened.sources()?.len(), 1);
     assert_eq!(
         inspection.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))?,
-        13
+        14
     );
     assert!(Store::open(Path::new("")).is_err());
     assert!(Store::open(dir.path()).is_err());
@@ -801,7 +802,7 @@ fn withdrawn_key_limits_v5_database_is_repaired_forward() -> Result<()> {
     // the attribution gap that its same-numbered 005 left behind.
     assert_eq!(
         inspection.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))?,
-        13
+        14
     );
     let columns: Vec<String> = inspection
         .prepare("SELECT name FROM pragma_table_info('requests')")?

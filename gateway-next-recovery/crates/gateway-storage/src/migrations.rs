@@ -15,6 +15,8 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/011_source_account_pool.sql"),
     include_str!("../migrations/012_model_route_targets.sql"),
     include_str!("../migrations/013_source_adjustments.sql"),
+    // Additive: no rewrite of existing rows, no default, no heuristic backfill.
+    include_str!("../migrations/014_source_provider.sql"),
 ];
 
 pub fn apply(connection: &mut Connection) -> Result<()> {

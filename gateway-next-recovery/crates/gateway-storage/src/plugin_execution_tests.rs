@@ -11,6 +11,7 @@ fn source(id: &str, plugin: &str) -> Source {
         base_url: "https://example.invalid/v1".into(),
         auth_kind: AuthKind::None,
         plugin_id: plugin.into(),
+        provider_id: None,
         enabled: true,
         allow_private: false,
         is_demo: false,

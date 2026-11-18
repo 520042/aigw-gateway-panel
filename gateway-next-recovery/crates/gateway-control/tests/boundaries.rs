@@ -269,6 +269,7 @@ fn source_from_body() -> gateway_domain::Source {
         base_url: "https://example.example/v1".into(),
         auth_kind: gateway_domain::AuthKind::None,
         plugin_id: "openai-compatible".into(),
+        provider_id: None,
         enabled: true,
         allow_private: false,
         is_demo: false,
