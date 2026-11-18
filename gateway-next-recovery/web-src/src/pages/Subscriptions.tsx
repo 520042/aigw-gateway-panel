@@ -92,9 +92,14 @@ export function SubscriptionsPage() {
     if (!create.isPending) create.mutate(input);
   }
 
-  return <div className="page stack"><PageHeading title={t('subscriptions')} description={t('subscriptionsDesc')}>
+  return <div className="page stack"><PageHeading title={t('accountsPageTitle')} description={t('accountsPageDesc')}>
     <RefreshButton refresh={() => { void query.refetch(); }} busy={query.isFetching} />
   </PageHeading>
+    {/* The duties boundary, stated on the page itself: a credential is created by
+        authorizing a platform, not by filling a form here. Without this line an
+        operator reasonably expects to create one here, and then the page grows a
+        second creation path again. */}
+    <p className="hint" data-testid="accounts-duty-note">{t('accountsDutyNote')}</p>
     <p className="notice notice-warning">{t('subscriptionPlatformNotice')}</p>
     <section className="panel"><h2><UserCheck size={18} />{t('subscriptionCreate')}</h2>
       <form className="stack" onSubmit={submit}>

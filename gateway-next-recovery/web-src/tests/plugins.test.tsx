@@ -305,7 +305,7 @@ describe('bounded dynamic plugin fields', () => {
     // rather than the whole page.
     const card = screen.getByTestId('plugin-openai-compatible');
     expect(card.querySelector('input')).toBeNull();
-    expect(screen.getByRole('textbox', { name: '搜索插件 ID 或名称' })).toBeTruthy();
+    expect(screen.getByRole('textbox', { name: '搜索协议名称或适配类型' })).toBeTruthy();
   });
 });
 
@@ -397,7 +397,7 @@ describe('plugin categories', () => {
     // A search hit inside a collapsed lane must be visible, otherwise the box
     // hides its own result.
     fireEvent.click(screen.getByRole('button', { name: /凭据能力/ }));
-    fireEvent.change(screen.getByRole('textbox', { name: '搜索插件 ID 或名称' }), { target: { value: 'checkin' } });
+    fireEvent.change(screen.getByRole('textbox', { name: '搜索协议名称或适配类型' }), { target: { value: 'checkin' } });
     expect(await screen.findByTestId('plugin-checkin-one')).toBeTruthy();
     expect(screen.queryByTestId('plugin-chat-one')).toBeNull();
   });

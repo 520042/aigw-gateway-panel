@@ -44,6 +44,7 @@ export const zh: Dictionary = {
   authKind: '认证方式', bearer: 'Bearer 令牌', noAuth: '无需认证', secret: '上游 API 密钥',
   plugin: '适配插件', pluginHint: '决定这个上游由哪个适配器处理。网关不做隐式回退：插件不可用时会直接报错，不会改用其他适配器。',
   plugins: '适配插件', pluginsDesc: '已注册的适配器描述符。插件只声明字段与能力，不携带凭据，也不在本进程中执行插件代码。',
+  pluginsProtocolOnly: '网关支持的协议实现。接哪个平台不在这里，去「上游源」的平台目录。',
   pluginsBuiltIn: '内置', pluginsExternal: '本地清单', pluginChat: '对话', pluginStreaming: '流式',
   pluginToolCalling: '工具调用', pluginEmbeddings: '向量', pluginVision: '图片', pluginNotSupported: '不支持',
   pluginApiVersion: '契约版本', pluginAdapterKind: '适配类型', pluginSource: '来源',
@@ -95,6 +96,7 @@ export const zh: Dictionary = {
 
 
   pluginsSearch: '搜索插件 ID 或名称',
+  pluginsSearchProtocol: '搜索协议名称或适配类型',
   pluginResults: '显示 {shown} / {total} 个插件',
   noPluginMatches: '没有匹配的插件',
   pluginCategoryCount: '{count} 个',
@@ -159,6 +161,9 @@ export const zh: Dictionary = {
   subscriptions: '订阅账号',
   subscriptionsDesc: '管理订阅账号的授权、凭据续期与来源关联。凭据只进加密保险库，接口永不回显。',
   subscriptionPlatformNotice: '当前支持三类入口：通用 OAuth2（你显式提供令牌端点）、静态凭据，以及按平台实现的登录（WorkBuddy / Cline）。这三类的登录流程都只做过模拟验证，未经真实平台授权；标注为「未完成真实验收」的来源即指此。',
+  accountsPageTitle: '凭据与授权',
+  accountsPageDesc: '已授权的账号现在怎么样：续期、失效、关联了哪些上游。新账号从「上游源」的平台目录授权产生。',
+  accountsDutyNote: '此页只治理已有凭据。要接入新平台，去「上游源」的平台目录点登录。',
   subscriptionCreate: '添加订阅账号', subscriptionName: '账号名称', subscriptionNamePlaceholder: '例如：主力订阅',
   subscriptionPlatform: '连接器类型', subscriptionPlatformOauth: '通用 OAuth2（可自动续期）', subscriptionPlatformStatic: '静态凭据（不可续期）',
   subscriptionTokenEndpoint: '令牌端点', subscriptionTokenEndpointHint: 'OAuth2 端点完整 URL；私网地址需勾选下方允许项。',

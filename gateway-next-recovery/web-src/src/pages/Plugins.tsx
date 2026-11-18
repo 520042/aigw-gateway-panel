@@ -47,9 +47,13 @@ export function PluginsPage() {
   // reads as an overview of lanes rather than 39 equal cards.
   const [expanded, setExpanded] = useState<Set<string> | null>(null);
   const needle = search.trim().toLowerCase();
+  // Searched fields are the protocol surface only. A platform name must not be
+  // findable here: this page answers "which protocols exist", and a hit on a
+  // vendor name would make it a second source list.
   const matches = useMemo(() => plugins.filter(plugin => !needle
     || plugin.id.toLowerCase().includes(needle)
     || plugin.name.toLowerCase().includes(needle)
+    || plugin.adapter_kind.toLowerCase().includes(needle)
     || pluginText(plugin.name_i18n, language, plugin.name).toLowerCase().includes(needle)), [plugins, needle, language]);
   const groups = useMemo(() => CATEGORY_ORDER
     .map(category => ({ category, items: matches.filter(plugin => pluginCategory(plugin) === category) }))
@@ -64,7 +68,7 @@ export function PluginsPage() {
     });
   }
   return <div className="page stack">
-    <PageHeading title={t('plugins')} description={t('pluginsDesc')}>
+    <PageHeading title={t('plugins')} description={t('pluginsProtocolOnly')}>
       <RefreshButton refresh={() => { void query.refetch(); }} busy={query.isFetching} />
     </PageHeading>
     {query.error && <ErrorNotice error={query.error} retry={() => { void query.refetch(); }} />}
@@ -72,7 +76,7 @@ export function PluginsPage() {
       ? <section className="panel"><EmptyState title={t('pluginsNone')} description={t('pluginsDesc')} /></section>
       : <>
         <section className="panel"><label className="search-field"><Search size={16} />
-          <input aria-label={t('pluginsSearch')} placeholder={t('pluginsSearch')} value={search} onChange={event => setSearch(event.target.value)} />
+          <input aria-label={t('pluginsSearchProtocol')} placeholder={t('pluginsSearchProtocol')} value={search} onChange={event => setSearch(event.target.value)} />
         </label>
           <p className="hint" role="status">{t('pluginResults', { shown: matches.length, total: plugins.length })}</p>
         </section>

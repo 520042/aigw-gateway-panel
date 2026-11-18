@@ -191,7 +191,8 @@ export type LoginKind = 'one_click' | 'qr' | 'device' | 'oauth' | 'manual' | 'no
 export type DevicePending = 'status200' | 'status404' | 'status400_pending';
 export interface ProviderLoginParams {
   client_id?: string | null; scopes?: string | null;
-  device_authorization_endpoint?: string | null; token_endpoint?: string | null;
+  device_authorization_endpoint?: string | null; authorize_endpoint?: string | null;
+  token_endpoint?: string | null;
   pending?: DevicePending; poll_headers?: string[];
   redirect_uri?: string | null; token_direct_callback?: boolean;
 }

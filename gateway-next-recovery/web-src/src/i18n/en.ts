@@ -43,6 +43,7 @@ export const en = {
   authKind: 'Authentication', bearer: 'Bearer token', noAuth: 'None', secret: 'Upstream API secret',
   plugin: 'Adapter plugin', pluginHint: 'Selects the adapter that handles this upstream. There is no implicit fallback: an unavailable plugin fails the request instead of switching adapters.',
   plugins: 'Adapter plugins', pluginsDesc: 'Registered adapter descriptors. A plugin declares fields and capabilities only; it carries no credentials and its code never runs in this process.',
+  pluginsProtocolOnly: "The protocol implementations this gateway supports. Which platform to connect lives in the platform catalogue on Sources.",
   pluginsBuiltIn: 'Built in', pluginsExternal: 'Local manifest', pluginChat: 'Chat', pluginStreaming: 'Streaming',
   pluginToolCalling: 'Tool calling', pluginEmbeddings: 'Embeddings', pluginVision: 'Vision', pluginNotSupported: 'Not supported',
   pluginApiVersion: 'Contract version', pluginAdapterKind: 'Adapter kind', pluginSource: 'Source',
@@ -94,6 +95,7 @@ export const en = {
 
 
   pluginsSearch: 'Search plugin ID or name',
+  pluginsSearchProtocol: 'Search protocol name or adapter kind',
   pluginResults: 'Showing {shown} of {total} plugins',
   noPluginMatches: 'No plugin matches',
   pluginCategoryCount: '{count}',
@@ -158,6 +160,9 @@ export const en = {
   subscriptions: 'Subscriptions',
   subscriptionsDesc: 'Manage subscription accounts: authorization, credential renewal and source linkage. Credentials only enter the encrypted vault and are never echoed back.',
   subscriptionPlatformNotice: 'Three entry points are available: generic OAuth2 (you name the token endpoint explicitly), static credentials, and per-platform login (WorkBuddy / Cline). All three have only been exercised against simulations, never a real platform authorization; a source marked "not live-verified" means exactly that.',
+  accountsPageTitle: 'Credentials and authorization',
+  accountsPageDesc: 'The state of accounts you have already authorized: renewal, expiry, and which sources they back. New accounts come from a login in the platform catalogue on Sources.',
+  accountsDutyNote: "This page only manages existing credentials. To connect a new platform, log in from the catalogue on Sources.",
   subscriptionCreate: 'Add subscription account', subscriptionName: 'Account name', subscriptionNamePlaceholder: 'e.g. Main subscription',
   subscriptionPlatform: 'Connector', subscriptionPlatformOauth: 'Generic OAuth2 (auto-renewing)', subscriptionPlatformStatic: 'Static credential (no renewal)',
   subscriptionTokenEndpoint: 'Token endpoint', subscriptionTokenEndpointHint: 'Full OAuth2 endpoint URL; private addresses require the opt-in below.',
