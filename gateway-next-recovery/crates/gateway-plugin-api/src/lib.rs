@@ -464,6 +464,17 @@ pub struct ProtocolProfile {
     /// surface as a 401 that looks like an expired credential.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signing: Option<serde_json::Value>,
+    /// Whether this platform's remote agent may be told to proceed
+    /// automatically, without the caller deciding.
+    ///
+    /// Default false, and it must stay false unless an operator turns it on. A
+    /// platform whose task stream asks the *user* to approve a tool call is asking
+    /// a question this gateway has no business answering: replying "approve" on
+    /// their behalf is the gateway executing remote agent work, not relaying it.
+    /// Turning it on is therefore an explicit, per-source decision to accept that
+    /// the remote agent will act without confirmation.
+    #[serde(default)]
+    pub auto_approve_remote_actions: bool,
 }
 
 /// How canonical request fields are named in the upstream body.

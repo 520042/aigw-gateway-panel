@@ -514,6 +514,7 @@ pub fn transport_profile(
             gateway_plugin_registry::RelayAuth::None => gateway_relay::AuthPlacement::None,
         },
         adapter: profile.adapter,
+        auto_approve_remote_actions: profile.auto_approve_remote_actions,
         fixed_headers: profile.fixed_headers,
         api_version_header: profile.api_version_header,
         api_version: profile.api_version,

@@ -425,6 +425,8 @@ pub struct RelayProfile {
     /// checks that decide whether a scheme is usable have already run in the
     /// plugin contract, and the transport parses it when a request is sent.
     pub signing: Option<serde_json::Value>,
+    /// Whether this platform's remote agent may act without the caller deciding.
+    pub auto_approve_remote_actions: bool,
 }
 
 /// Renamed request slots, kept as plain strings so the relay stays independent.
@@ -479,6 +481,7 @@ impl From<&gateway_plugin_api::ProtocolProfile> for RelayProfile {
             // Passed through as declared; see the field's comment for why this
             // crate does not parse it.
             signing: profile.signing.clone(),
+            auto_approve_remote_actions: profile.auto_approve_remote_actions,
             request_fields: RelayRequestFields {
                 model: profile.request_fields.model.clone(),
                 messages: profile.request_fields.messages.clone(),

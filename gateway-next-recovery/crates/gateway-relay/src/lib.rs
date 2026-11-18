@@ -70,6 +70,9 @@ pub struct TransportProfile {
     /// Resolution happens at the point of use, and an unresolvable id is an error
     /// there rather than a silent passthrough.
     pub adapter: Option<&'static str>,
+    /// Whether this platform's remote agent may be told to proceed without the
+    /// caller deciding. False unless a manifest says otherwise.
+    pub auto_approve_remote_actions: bool,
 }
 
 /// Upstream names for canonical request fields, plus constant additions.
@@ -112,6 +115,7 @@ impl Default for TransportProfile {
             fixed_headers: std::collections::BTreeMap::new(),
             signing: None,
             adapter: None,
+            auto_approve_remote_actions: false,
         }
     }
 }
@@ -1233,7 +1237,7 @@ impl OpenAiRelay {
             .to_owned();
 
         // 3. The event stream, on the same host as the validated source.
-        self.monkeycode_stream(source, request, &cookie, &task_id)
+        self.monkeycode_stream(source, request, &cookie, &task_id, profile)
             .await
     }
 
@@ -1248,6 +1252,7 @@ impl OpenAiRelay {
         request: &CanonicalRequest,
         cookie: &str,
         task_id: &str,
+        profile: &TransportProfile,
     ) -> Result<Value, RelayError> {
         use crate::adapters::monkeycode as mc;
         use futures_util::{SinkExt, StreamExt};
@@ -1340,8 +1345,20 @@ impl OpenAiRelay {
             .map(|(socket, _)| socket)
             .map_err(|_| RelayError::new("upstream_unavailable", 502, true))?;
 
-        // Both frames are required before the platform starts: without
-        // auto-approve the task blocks on its first tool call forever.
+        // The platform waits for a decision frame before it starts, and its tool
+        // calls then proceed without asking the caller. Sending it unconditionally
+        // meant the gateway approved remote agent actions on the operator's behalf
+        // for every source — a decision this project has no business making by
+        // default (REQUIREMENTS puts orchestrating and executing remote agent work
+        // out of scope; the gateway relays tool calls, it does not make them
+        // happen).
+        //
+        // Now it is a per-source manifest opt-in. Without it the adapter refuses,
+        // so pointing at this platform yields a clear "needs approval" error
+        // instead of remote actions nobody agreed to.
+        if !profile.auto_approve_remote_actions {
+            return Err(RelayError::new("upstream_requires_user_input", 502, false));
+        }
         socket
             .send(Message::text("{\"type\":\"auto-approve\"}".to_owned()))
             .await
@@ -1412,14 +1429,24 @@ impl OpenAiRelay {
                     .await;
                 continue;
             }
-            // An agent question blocks the task until it is answered.
+            // An agent question blocks the task until it is answered. This
+            // gateway does not answer it, and it does not skip it either.
+            //
+            // It used to reply with `answers_json: ""` and `cancelled: false`,
+            // which is not a pass-through: it is the gateway answering a question
+            // the remote agent asked the *user*, choosing "proceed, no answer" on
+            // their behalf, and the task then continues acting on that. That is
+            // outside what this project is for — REQUIREMENTS puts orchestrating
+            // and executing remote agent work out of scope, and the boundary here
+            // exists so a relay cannot silently approve someone else's actions.
+            //
+            // So: stop, and report it as a failure the caller can see. The reply
+            // carries whatever the task produced up to this point so the failure
+            // is diagnosable, but it is an error, not a success.
             if kind == "task-running"
                 && frame.get("kind").and_then(Value::as_str) == Some("acp_ask_user_question")
             {
-                let _ = socket
-                    .send(Message::text(mc::reply_question_payload()))
-                    .await;
-                continue;
+                return Err(RelayError::new("upstream_requires_user_input", 502, false));
             }
             state.feed(&frame);
             if state.done {

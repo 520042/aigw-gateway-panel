@@ -112,9 +112,11 @@ pub(crate) fn user_input_payload(prompt: &str) -> String {
     json!({"content": encoded, "attachments": []}).to_string()
 }
 
-pub(crate) fn reply_question_payload() -> String {
-    json!({"type": "reply-question", "data": {"answers_json": "", "cancelled": false}}).to_string()
-}
+// `reply_question_payload` used to live here and answered the remote agent's
+// user question with `answers_json: ""` and `cancelled: false`. It was deleted
+// rather than left unused: that payload tells a remote agent "proceed, no answer
+// given", which is the gateway making the user's decision for them. A helper for
+// it sitting in the tree invites someone to wire it back in.
 
 /// Accumulated state of one ACP stream.
 #[derive(Debug, Default, Clone, PartialEq)]

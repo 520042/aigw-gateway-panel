@@ -14,6 +14,27 @@
 
 ## 2026-11-18
 
+### R4：不再替远端的 agent 批准动作（需求边界）
+
+这条不是普通 bug，是**越界**。`REQUIREMENTS.md:67` 写的是「网关不执行工具」，而 MonkeyCode 适配器做了两件代劳的事：
+
+1. 连上就无条件发 `auto-approve`，远端的工具调用随即**不再询问任何人**执行
+2. 远端 agent 提问时回 `answers_json: ""` + `cancelled: false`——这不是"转发"，是**代替用户回答"继续，不给答案"**
+
+改法：
+
+- `ProtocolProfile` 新增 `auto_approve_remote_actions`（默认 **false**）。不发这个帧就拒绝，返回 `upstream_requires_user_input`，让操作员看到明确的"这需要批准"，而不是远端动作悄悄发生。
+- 遇到 `acp_ask_user_question` **直接停止并报错**，不再代答。
+- 删掉 `reply_question_payload()`。留着未使用的辅助函数等于邀请下一个人把它接回去，函数位置留了注释说明为什么删。
+
+这是我这一轮唯一改动**契约**（`ProtocolProfile`）的地方，所以 `TransportProfile`、`RelayProfile` 与三处转换一并带上该字段；`monkeycode` manifest 未开启，保持默认拒绝。
+
+**验证**：`build.ps1 -Task verify` 全绿。
+
+---
+
+## 2026-11-18
+
 ### 阶段 1（部分）：R3 聚合计量、R2 WebSocket 守卫（2 项 P1）
 
 **R3 — 适配器路径绕过了响应上限**
