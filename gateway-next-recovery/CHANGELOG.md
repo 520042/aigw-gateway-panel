@@ -14,6 +14,34 @@
 
 ## 2026-11-18
 
+### 阶段 3.3 + 3.4：登录抽屉与 manifest 驱动的设备流程
+
+**后端**：新增 `device_flow.rs`，把设备授权拆成三件可声明的事——
+
+| 问题 | 由谁回答 |
+|---|---|
+| grant 从哪来 | `login_params.device_authorization_endpoint` |
+| “还没好”长什么样 | `login_params.pending`（`status200` / `status404` / `status400_pending`） |
+| 轮询要带什么 | `login_params.poll_headers` |
+
+`start` 现在**先查目录再回落到内置连接器**：任何 manifest 里 `login = "device"` 的平台都能走通用路径，不需要改代码。WorkBuddy 与 Cline 保留各自的编译实现，因为它们的特殊行为（只认 URL 里的 state、第二个交换主机）还没表达成参数。
+
+新增 `device_login_poll`：把非 2xx 状态码**交给调用方判断**，而不是一律当错误。Qoder 用 404 表示"继续等"，MiniMax 用 400 + `authorization_pending`——把这两个折叠成一个错误，会让正在等待的登录看起来像失败。
+
+**前端**：新增 `LoginDrawer`，生命周期显式化 `starting → waiting → authorized | failed`。
+
+**过程中修的三个真问题**：
+
+1. **`translate()` 遇到不存在的键会崩溃** —— `zh[key]` 是 `undefined` 然后调 `.replace`。后果是**渲染一条错误消息时把整个控制台打成白屏**。改为回落到键名本身：页面活着，缺口可见。这是本轮最有价值的意外发现。
+2. **登录成功永远不被察觉** —— `onAuthorized` 是父组件内联函数，每次渲染都是新引用，导致轮询 effect 被拆掉重建，正在跑的那次 poll 被取消。用 ref 持有回调，effect 依赖降到 `[phase, start]`。
+3. **轮询在抽屉卸载后继续** —— 只清 timer 不够：await 中的 fetch 仍会 resolve 并排下一次。加 generation 计数，卸载与取消都自增，所有回调先比对代次。
+
+**验证**：前端 **151 项**通过（新增 6 项登录抽屉测试：设备码与授权链接、成功后停止轮询、瞬时失败继续等、410 停止、关闭即取消、启动失败如实报告）。`build.ps1 -Task verify` 全绿。
+
+---
+
+## 2026-11-18
+
 ### 阶段 3.1 + 3.2：上游源页按类分组 + 每个平台带对应登录按钮
 
 **页面结构**（配置的源在上，平台目录在下）：

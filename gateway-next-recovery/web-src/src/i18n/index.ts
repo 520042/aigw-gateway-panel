@@ -5,7 +5,12 @@ export { en, zh };
 export type { MessageKey };
 export type Translator = (key: MessageKey, params?: Record<string, string | number>) => string;
 export function translate(language: Language, key: MessageKey, params: Record<string, string | number> = {}): string {
-  return (language === 'zh' ? zh[key] : en[key]).replace(/\{(\w+)\}/g, (match, name: string) => String(params[name] ?? match));
+  // A missing key used to throw, which turned any unexpected code into a blank
+  // console: the crash came from rendering a message, not from the failure being
+  // reported. Falling back to the key itself keeps the page alive and makes the
+  // gap visible instead of fatal.
+  const text = (language === 'zh' ? zh[key] : en[key]) ?? String(key ?? '');
+  return text.replace(/\{(\w+)\}/g, (match, name: string) => String(params[name] ?? match));
 }
 export function statusLabel(status: string, t: Translator): string {
   const keys: Record<string, MessageKey> = {

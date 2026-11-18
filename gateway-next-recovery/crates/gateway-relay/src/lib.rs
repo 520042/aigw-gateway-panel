@@ -1552,6 +1552,45 @@ impl OpenAiRelay {
         serde_json::from_slice(&bytes).map_err(|_| RelayError::invalid_response())
     }
 
+    /// The same request, but a non-2xx answer is returned to the caller instead of
+    /// becoming an error.
+    ///
+    /// Device authorization uses HTTP status as its "not yet" vocabulary: Qoder
+    /// answers 404, MiniMax answers 400 with `authorization_pending`. Collapsing
+    /// those into one error would make a login that is simply waiting look like a
+    /// failure, so the status and body are handed back for the caller to judge.
+    pub async fn device_login_poll(
+        &self,
+        url: &str,
+        headers: &[(&str, &str)],
+        body: &str,
+    ) -> Result<(u16, String), RelayError> {
+        let loopback_test = url.starts_with("http://127.0.0.1:")
+            || url.starts_with("http://localhost:")
+            || url.starts_with("https://127.0.0.1:");
+        if !loopback_test {
+            security::base_url(url, false)?;
+        }
+        let mut request = self
+            .public_client
+            .post(url)
+            .timeout(MODELS_TIMEOUT)
+            .header(header::CONTENT_TYPE, "application/json");
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        let response = request
+            .body(body.to_owned())
+            .send()
+            .await
+            .map_err(RelayError::from_transport)?;
+        let status = response.status().as_u16();
+        let bytes = read_bounded(response, MAX_MODELS_BYTES).await?;
+        // A body that is not JSON is not a failure here: a waiting answer may be
+        // empty. The caller decides what an unreadable body means.
+        Ok((status, String::from_utf8_lossy(&bytes).into_owned()))
+    }
+
     /// POST a form to an OAuth2 token endpoint the administrator configured,
     /// through the same guarded transport as chat traffic: private addresses
     /// need explicit opt-in, redirects are refused and the answer is bounded.

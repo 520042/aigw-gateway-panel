@@ -80,6 +80,16 @@ export const zh: Dictionary = {
   loginOauth: '跳转授权',
   loginManual: '手动填凭据',
   loginNone: '免凭据',
+  loginDrawerTitle: '登录 {name}',
+  loginDrawerHint: '网关会打开平台自己的授权页；你的密码不会经过网关。',
+  loginStarting: '正在申请授权…',
+  loginUserCode: '在授权页输入此代码',
+  loginOpenAuthorize: '打开授权页',
+  loginWaiting: '等待授权完成…',
+  loginAuthorized: '已授权，账号已创建。',
+  loginFailed: '登录未完成。',
+  loginTransient: '检查授权状态时出错，仍在等待；稍后会自动重试。',
+
 
   pluginsSearch: '搜索插件 ID 或名称',
   pluginResults: '显示 {shown} / {total} 个插件',

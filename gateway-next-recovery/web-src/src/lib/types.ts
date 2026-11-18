@@ -143,7 +143,15 @@ export interface ErrorBody { error: { code: string; message: string; request_id:
 export type PresetPlatform = 'claude_code';
 
 /** Platforms whose own device/redirect login this build implements. */
-export type LoginPlatform = 'workbuddy' | 'cline';
+export type ProviderLoginId = string;
+/**
+ * A platform id accepted by the login endpoint.
+ *
+ * The two compiled-in connectors plus any catalogue entry whose `login` is
+ * `device`: the backend checks the catalogue before falling back to a built-in
+ * connector, so naming a provider id here is the general path.
+ */
+export type LoginPlatform = 'workbuddy' | 'cline' | (string & {});
 
 export interface LoginStart {
   /** The flow id; poll and cancel address it. */

@@ -1,0 +1,165 @@
+import { useEffect, useRef, useState } from 'react';
+import { ExternalLink, LoaderCircle, X } from 'lucide-react';
+import { api } from '../../lib/api';
+import { usePreferences } from '../../components/Preferences';
+import { ErrorNotice } from '../../components/UI';
+import { sanitize } from '../../lib/format';
+import type { LoginStart, Provider } from '../../lib/types';
+
+export interface LoginDrawerProps {
+  provider: Provider;
+  /** Account name, prefilled from the platform. */
+  name: string;
+  onClose: () => void;
+  onAuthorized: () => void;
+}
+
+type Phase = 'starting' | 'waiting' | 'authorized' | 'failed';
+
+/** Poll cadence. The platform decides how long a login takes; this only bounds
+ *  how often the console asks, and it is slow enough not to look like a spin. */
+const POLL_INTERVAL_MS = 3000;
+
+/**
+ * Drive one platform login.
+ *
+ * The lifecycle is the part that goes wrong in practice, so it is explicit:
+ *
+ *   starting -> waiting -> authorized | failed
+ *
+ * Polling stops on unmount *and* on a generation change, because the console
+ * keeps pages mounted when they are hidden — clearing a timer is not enough if an
+ * in-flight request can still enqueue another one. A poll that reports `pending`
+ * keeps the flow alive even when the check itself failed: the operator may still
+ * be signing in, and a transport blip is not their fault.
+ */
+export function LoginDrawer({ provider, name, onClose, onAuthorized }: LoginDrawerProps) {
+  const { t } = usePreferences();
+  const [phase, setPhase] = useState<Phase>('starting');
+  const [start, setStart] = useState<LoginStart | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  /** Bumped whenever this drawer's flow must be abandoned. */
+  const generation = useRef(0);
+  // The parent passes an inline callback, which is a new function every render.
+  // Holding it in a ref keeps the poll effect stable: a changing dependency tore
+  // the effect down and rebuilt it, cancelling the in-flight poll before it could
+  // report success — a login that worked would never have been noticed.
+  const authorized = useRef(onAuthorized);
+  authorized.current = onAuthorized;
+  const timer = useRef<number | null>(null);
+
+  useEffect(() => {
+    const mine = ++generation.current;
+    let cancelled = false;
+    const stop = () => {
+      if (timer.current !== null) {
+        window.clearTimeout(timer.current);
+        timer.current = null;
+      }
+    };
+    void (async () => {
+      try {
+        const started = await api.startPlatformLogin({ platform: provider.id, name });
+        if (cancelled || generation.current !== mine) return;
+        setStart(started);
+        setPhase('waiting');
+      } catch (failure) {
+        if (cancelled || generation.current !== mine) return;
+        setError(failure);
+        setPhase('failed');
+      }
+    })();
+    return () => {
+      cancelled = true;
+      // Invalidate in-flight callbacks as well as the timer: an awaiting fetch
+      // still resolves after cleanup.
+      generation.current += 1;
+      stop();
+    };
+  }, [provider.id, name]);
+
+  // Poll only while a flow is outstanding. The loop is driven by a timer rather
+  // than setInterval so a slow answer cannot stack requests.
+  useEffect(() => {
+    if (phase !== 'waiting' || !start) return;
+    const mine = generation.current;
+    let stopped = false;
+    const tick = async () => {
+      if (stopped || generation.current !== mine) return;
+      try {
+        const state = await api.pollPlatformLogin(start.login_id);
+        if (stopped || generation.current !== mine) return;
+        if (state.status === 'authorized') {
+          setPhase('authorized');
+          authorized.current();
+          return;
+        }
+      } catch (failure) {
+        if (stopped || generation.current !== mine) return;
+        // A rejected poll is reported but does not kill the flow: 410 is the one
+        // answer that means the flow is gone, so only that stops the loop.
+        setError(failure);
+        if (failure instanceof Error && /LOGIN_EXPIRED/.test(failure.message)) {
+          setPhase('failed');
+          return;
+        }
+      }
+      timer.current = window.setTimeout(() => { void tick(); }, POLL_INTERVAL_MS);
+    };
+    void tick();
+    return () => {
+      stopped = true;
+      if (timer.current !== null) {
+        window.clearTimeout(timer.current);
+        timer.current = null;
+      }
+    };
+  }, [phase, start]);
+
+  async function cancel() {
+    generation.current += 1;
+    if (timer.current !== null) window.clearTimeout(timer.current);
+    // A failed cancel must not clear the id: the operator would lose the ability
+    // to retry cancelling or to keep waiting on a flow that is still live.
+    if (start) {
+      try { await api.cancelPlatformLogin(start.login_id); } catch { /* keep the id */ }
+    }
+    onClose();
+  }
+
+  const userCode = start?.detail?.user_code;
+  return <div className="login-drawer panel" role="dialog" aria-label={t('loginDrawerTitle', { name: provider.id })} data-testid="login-drawer">
+    <div className="login-drawer-head">
+      <div>
+        <h2>{t('loginDrawerTitle', { name: provider.name.default })}</h2>
+        <p className="hint">{t('loginDrawerHint')}</p>
+      </div>
+      <button className="icon-button" onClick={() => { void cancel(); }} aria-label={t('cancel')} data-testid="login-cancel"><X size={16} /></button>
+    </div>
+
+    {phase === 'starting' && <p className="hint" role="status"><LoaderCircle size={15} className="spin" /> {t('loginStarting')}</p>}
+
+    {phase === 'waiting' && start && <>
+      {/* A device flow shows a short code to type; a redirect flow does not. */}
+      {userCode && <div className="login-code" data-testid="login-user-code">
+        <span className="hint">{t('loginUserCode')}</span>
+        <code>{sanitize(userCode)}</code>
+      </div>}
+      <a className="button button-primary" href={start.authorize_url} target="_blank" rel="noreferrer noopener" data-testid="login-authorize">
+        <ExternalLink size={15} />{t('loginOpenAuthorize')}
+      </a>
+      <p className="hint">{sanitize(start.instruction ?? '')}</p>
+      <p className="hint" role="status"><LoaderCircle size={14} className="spin" /> {t('loginWaiting')}</p>
+    </>}
+
+    {phase === 'authorized' && <p className="notice notice-success" role="status" data-testid="login-authorized">{t('loginAuthorized')}</p>}
+    {phase === 'failed' && <>
+      {error ? <ErrorNotice error={error} retry={() => { setError(null); setPhase('starting'); }} /> : <p className="notice notice-error">{t('loginFailed')}</p>}
+    </>}
+    {Boolean(error) && phase === 'waiting' && <p className="hint" role="status">{t('loginTransient')}</p>}
+
+    <div className="actions">
+      <button className="button" onClick={() => { void cancel(); }}>{t('cancel')}</button>
+    </div>
+  </div>;
+}

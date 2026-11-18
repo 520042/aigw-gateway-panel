@@ -67,6 +67,23 @@ struct Pending {
     name: String,
     /// Set once the platform hands back a token.
     outcome: Option<Outcome>,
+    /// The catalogue entry this flow belongs to, for platforms driven by a
+    /// provider manifest rather than a compiled-in connector. `None` means the
+    /// platform has its own path below.
+    provider: Option<ProviderFlow>,
+}
+
+/// Everything a manifest-driven flow needs after it starts.
+///
+/// Copied out of the catalogue at start time rather than looked up per poll: a
+/// manifest edited mid-login must not change where the poll is sent, or a grant
+/// could be exchanged against a different endpoint than the one that issued it.
+#[derive(Debug, Clone)]
+struct ProviderFlow {
+    id: String,
+    token_endpoint: String,
+    pending: crate::device_flow::Pending,
+    poll_headers: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -178,6 +195,13 @@ pub async fn start(
     // Only platforms whose flow this build actually implements. Naming anything
     // else is a client error, never a silent fallback to another platform's
     // endpoints: the credentials would be handed to the wrong host.
+    //
+    // Two sources, checked in that order:
+    //   1. a catalogue entry with `login = "device"` and parameters — this is the
+    //      general path, and any platform added to the catalogue works through it
+    //   2. one of the compiled-in connectors, which carry behaviour the general
+    //      shape cannot express yet (see `device_flow`'s module note)
+    let mut provider_flow: Option<ProviderFlow> = None;
     let (platform, secret_state, auth_url, extra) = match input.platform.as_str() {
         PLATFORM_WORKBUDDY => {
             let (auth_state, auth_url) = begin_workbuddy(&state).await?;
@@ -197,7 +221,13 @@ pub async fn start(
                 }),
             )
         }
-        _ => return Err(ApiError::new(400, "PLATFORM_UNSUPPORTED")),
+        other => {
+            let started = begin_from_catalogue(&state, other).await?;
+            provider_flow = Some(started.1);
+            (other, started.0.poll_value, started.0.authorize_url, json!({
+                "user_code": started.0.user_code,
+            }))
+        }
     };
     let id = state
         .login_flows
@@ -208,6 +238,7 @@ pub async fn start(
             auth_url: auth_url.clone(),
             name,
             outcome: None,
+            provider: provider_flow,
         })
         .await?;
     Ok(Json(json!({
@@ -253,8 +284,13 @@ pub async fn poll(
     let attempt = match entry.platform.as_str() {
         PLATFORM_WORKBUDDY => fetch_workbuddy_token(&state, &entry.state).await,
         PLATFORM_CLINE => fetch_cline_token(&state, &entry.state).await,
-        // An entry whose platform is no longer implemented cannot be progressed.
-        _ => Err("unsupported platform".to_owned()),
+        // A catalogue-driven flow. The provider must still exist: a manifest
+        // removed mid-login cannot be polled, and guessing its endpoint would send
+        // the grant somewhere the operator never approved.
+        _ => match entry.provider.as_ref() {
+            Some(flow) => poll_from_catalogue(&state, flow, &entry.state).await,
+            None => Err("unsupported platform".to_owned()),
+        },
     };
     match attempt {
         Ok(Some(outcome)) => {
@@ -497,6 +533,150 @@ fn urlencode(value: &str) -> String {
 /// The three headers are required by the platform's own gateway: without a
 /// plausible CLI user agent and a same-origin `Origin`/`Referer`, the request is
 /// rejected at the edge before it reaches the auth service.
+/// Begin a device flow for a platform that a catalogue entry describes.
+///
+/// The endpoint, the pending semantics and the poll headers all come from the
+/// provider manifest. Nothing here is specific to a platform, which is the point:
+/// adding a device platform should be a manifest, not a code change.
+async fn begin_from_catalogue(
+    state: &GatewayContext,
+    provider_id: &str,
+) -> Result<(crate::device_flow::Started, ProviderFlow), ApiError> {
+    let provider = state
+        .providers
+        .get(provider_id)
+        .ok_or_else(|| ApiError::new(400, "PLATFORM_UNSUPPORTED"))?;
+    if provider.login != gateway_plugin_registry::providers::LoginKind::Device {
+        // The catalogue said this platform is not a device flow. Starting one
+        // anyway would send the operator to a URL they cannot complete.
+        return Err(ApiError::new(400, "LOGIN_FLOW_UNSUPPORTED"));
+    }
+    let params = provider
+        .login_params
+        .as_ref()
+        .ok_or_else(|| ApiError::new(500, "LOGIN_FLOW_UNSUPPORTED"))?;
+    let device_endpoint = params
+        .device_authorization_endpoint
+        .as_deref()
+        .ok_or_else(|| ApiError::new(500, "LOGIN_FLOW_UNSUPPORTED"))?;
+    let token_endpoint = params
+        .token_endpoint
+        .as_deref()
+        .ok_or_else(|| ApiError::new(500, "LOGIN_FLOW_UNSUPPORTED"))?;
+
+    let body = state
+        .relay
+        .device_login_request(
+            device_endpoint,
+            reqwest::Method::POST,
+            &[],
+            Some(&json!({
+                "client_id": params.client_id,
+                "scope": params.scopes,
+            })
+            .to_string()),
+        )
+        .await
+        .map_err(|_| ApiError::new(502, "LOGIN_START_FAILED"))?;
+    let started = crate::device_flow::read_start(&body, params)
+        .ok_or_else(|| ApiError::new(502, "LOGIN_START_FAILED"))?;
+    // The authorize URL is shown to the operator and opened in their browser, so
+    // it must belong to the platform. The manifest's own login_url is the trusted
+    // fallback; a URL from the *response* is only accepted when it points at the
+    // platform's own host.
+    let authorize_url = match provider.login_url.as_deref() {
+        Some(allowed) if !started.authorize_url.starts_with(allowed) => {
+            // Accept a response URL on the same registrable host as login_url.
+            let allowed_host = host_of(allowed);
+            if host_of(&started.authorize_url) != allowed_host || allowed_host.is_none() {
+                return Err(ApiError::new(502, "LOGIN_START_FAILED"));
+            }
+            started.authorize_url.clone()
+        }
+        _ => started.authorize_url.clone(),
+    };
+    let flow = ProviderFlow {
+        id: provider.id.clone(),
+        token_endpoint: token_endpoint.to_owned(),
+        pending: crate::device_flow::Pending::from_str(
+            params
+                .pending
+                .unwrap_or(gateway_plugin_registry::providers::DevicePending::Status200)
+                .as_str(),
+        ),
+        poll_headers: params.poll_headers.clone(),
+    };
+    Ok((
+        crate::device_flow::Started {
+            authorize_url,
+            ..started
+        },
+        flow,
+    ))
+}
+
+/// Host part of a URL, for comparing where a response points.
+fn host_of(url: &str) -> Option<String> {
+    url::Url::parse(url)
+        .ok()
+        .and_then(|parsed| parsed.host_str().map(str::to_owned))
+}
+
+/// Poll a catalogue-driven flow.
+async fn poll_from_catalogue(
+    state: &GatewayContext,
+    flow: &ProviderFlow,
+    poll_value: &str,
+) -> Result<Option<Outcome>, String> {
+    let mut headers: Vec<(&str, &str)> = Vec::new();
+    for name in &flow.poll_headers {
+        // The value is part of the platform's protocol, not a secret: these say
+        // "this client is not authenticated", which is what makes the poll work.
+        headers.push((name.as_str(), "true"));
+    }
+    let (status, text) = state
+        .relay
+        .device_login_poll(
+            &flow.token_endpoint,
+            &headers,
+            &json!({
+                "device_code": poll_value,
+                "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
+            })
+            .to_string(),
+        )
+        .await?;
+    // "Not yet" is the platform's own vocabulary, declared per provider: Qoder
+    // answers 404, MiniMax 400 with authorization_pending, the rest 200. Judging
+    // that here is why the poll can be generic while still correct.
+    if flow.pending.is_pending(status, &text) {
+        // Even a "waiting" answer may carry a token on some platforms, so parse
+        // first and only report waiting if there is nothing to consume.
+        if let Ok(body) = serde_json::from_str::<Value>(&text) {
+            if let Some(outcome) = outcome_from(&body, flow) {
+                return Ok(Some(outcome));
+            }
+        }
+        return Ok(None);
+    }
+    if !(200..300).contains(&status) {
+        return Err(format!("login poll rejected with {status}"));
+    }
+    let body: Value = serde_json::from_str(&text).map_err(|_| "login poll body invalid".to_owned())?;
+    outcome_from(&body, flow)
+        .map(Some)
+        .ok_or_else(|| "login poll returned no token".to_owned())
+}
+
+fn outcome_from(body: &Value, flow: &ProviderFlow) -> Option<Outcome> {
+    let _ = flow;
+    crate::device_flow::read_token(body).map(|access_token| Outcome {
+        access_token,
+        refresh_token: crate::device_flow::read_refresh(body),
+        domain: crate::device_flow::read_domain(body),
+    })
+}
+
 async fn begin_workbuddy(state: &GatewayContext) -> Result<(String, String), ApiError> {
     let url = format!(
         "{}{}?platform={}",
@@ -676,6 +856,7 @@ mod tests {
                     auth_url: format!("{}/x", WorkBuddyConnector::ORIGIN),
                     name: "acct".into(),
                     outcome: None,
+                    provider: None,
                 })
                 .await
                 .unwrap();
@@ -706,6 +887,7 @@ mod tests {
                         auth_url: format!("{}/x", WorkBuddyConnector::ORIGIN),
                         name: "acct".into(),
                         outcome: None,
+                        provider: None,
                     })
                     .await
                     .unwrap();
@@ -718,6 +900,7 @@ mod tests {
                     auth_url: format!("{}/x", WorkBuddyConnector::ORIGIN),
                     name: "acct".into(),
                     outcome: None,
+                    provider: None,
                 })
                 .await;
             assert!(overflow.is_err(), "the pending map must stay bounded");

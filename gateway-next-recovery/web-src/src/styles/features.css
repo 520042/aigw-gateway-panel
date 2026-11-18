@@ -158,3 +158,13 @@ tbody tr:last-child td { border-bottom: 0; }
 .provider-identity code { font-size: 10px; color: var(--muted); }
 .provider-url { font-size: 10px; word-break: break-all; margin: 0; }
 .provider-card .actions { margin-top: auto; padding-top: 4px; }
+
+/* Login drawer: a panel, not a modal. The flow runs while the operator switches
+   to the platform's authorization page, so it must not trap focus or cover the
+   console behind an unscrollable backdrop. */
+.login-drawer { display: flex; flex-direction: column; gap: 14px; border-color: var(--border-strong); }
+.login-drawer-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.login-drawer-head h2 { margin-bottom: 3px; }
+.login-code { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 1px dashed var(--border-strong); border-radius: var(--radius); background: var(--surface-subtle); }
+.login-code code { font-size: 18px; letter-spacing: 2px; color: var(--accent-text); }
+.login-drawer a.button { align-self: flex-start; text-decoration: none; }

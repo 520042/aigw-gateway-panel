@@ -9,6 +9,7 @@ import { SourceCard } from './sources/SourceCard';
 import { SourceForm } from './sources/SourceForm';
 import { RoutePanel } from './sources/RoutePanel';
 import { ProviderCard, ProviderGroupHeader } from './sources/ProviderCard';
+import { LoginDrawer } from './sources/LoginDrawer';
 import { GROUP_LABEL, GROUP_OPEN_BY_DEFAULT, PROVIDER_GROUPS, groupOf, providerCounts, providerPreset } from '../lib/providers';
 import { sanitize } from '../lib/format';
 
@@ -170,9 +171,11 @@ export function SourcesPage() {
     </>}
 
     {editing && <SourceForm source={editing === 'new' ? undefined : editing} preset={editing === 'new' && preset ? providerPreset(preset, language) : undefined} onClose={() => { setEditing(null); setPreset(null); }} onSaved={() => { setEditing(null); setPreset(null); setSaved(true); }} />}
-    {/* The login drawer is wired in the next step; until then a driven platform
-        opens the manual form so nothing is a dead button. */}
-    {login && <SourceForm source={undefined} preset={providerPreset(login, language)} onClose={() => setLogin(null)} onSaved={() => { setLogin(null); setSaved(true); }} />}
+    {/* A driven platform opens its own flow. The drawer polls until the platform
+        issues a token, then the account exists and the source can be added. */}
+    {login && <LoginDrawer provider={login} name={login.name.default}
+      onClose={() => setLogin(null)}
+      onAuthorized={() => { setLogin(null); setSaved(true); void query.refetch(); }} />}
     <RoutePanel />
   </div>;
 }

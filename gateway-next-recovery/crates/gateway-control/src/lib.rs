@@ -4,6 +4,7 @@ mod anthropic;
 mod attribution;
 mod auth;
 mod chat;
+mod device_flow;
 pub mod error;
 mod keys;
 mod login;

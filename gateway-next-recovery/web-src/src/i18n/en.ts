@@ -79,6 +79,16 @@ export const en = {
   loginOauth: 'Redirect authorization',
   loginManual: 'Enter credential',
   loginNone: 'No credential',
+  loginDrawerTitle: 'Sign in to {name}',
+  loginDrawerHint: "The gateway opens the platform's own authorization page; your password never passes through it.",
+  loginStarting: 'Requesting authorization…',
+  loginUserCode: 'Enter this code on the authorization page',
+  loginOpenAuthorize: 'Open authorization page',
+  loginWaiting: 'Waiting for authorization…',
+  loginAuthorized: 'Authorized. The account has been created.',
+  loginFailed: 'Sign-in did not complete.',
+  loginTransient: 'The authorization check failed; still waiting and it will retry.',
+
 
   pluginsSearch: 'Search plugin ID or name',
   pluginResults: 'Showing {shown} of {total} plugins',
