@@ -1,0 +1,14 @@
+# Migrated from ../aigw2/providers/api-poolside.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "api-poolside"
+name = { default = "Poolside AI" }
+group = "official"
+login = "manual"
+base_url = "https://inference.poolside.ai/v1"
+login_url = "https://platform.poolside.ai/"
+plugin_id = "openai-compatible"
+
+models = [
+  "poolside/laguna-s-2.1",
+  "poolside/laguna-xs-2.1",
+]

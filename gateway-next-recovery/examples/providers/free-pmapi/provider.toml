@@ -1,0 +1,9 @@
+# Migrated from ../aigw2/providers/free-pmapi.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "free-pmapi"
+name = { default = "PM-API（公益）" }
+group = "free"
+login = "manual"
+base_url = "https://xn--wnup5g6so4wn.de5.net/v1"
+login_url = "https://xn--wnup5g6so4wn.de5.net/sign-up?aff=9b8a"
+plugin_id = "openai-compatible"

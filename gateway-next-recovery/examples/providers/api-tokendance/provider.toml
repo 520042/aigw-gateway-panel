@@ -1,0 +1,9 @@
+# Migrated from ../aigw2/providers/api-tokendance.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "api-tokendance"
+name = { default = "TokenDance" }
+group = "official"
+login = "manual"
+base_url = "https://tokendance.space/gateway/v1"
+login_url = "https://tokendance.space/keys"
+plugin_id = "openai-compatible"

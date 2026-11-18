@@ -1,0 +1,17 @@
+# Migrated from ../aigw2/providers/free-pomelo.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "free-pomelo"
+name = { default = "Pomelo（公益）" }
+group = "free"
+login = "manual"
+base_url = "https://api.67.si/v1"
+login_url = "https://api.67.si/sign-up?aff=zpBO"
+plugin_id = "openai-compatible"
+
+models = [
+  "grok-4.7",
+  "qwen3.8-max",
+  "qwen3.7-max",
+  "qwen3.7-plus",
+  "openai/gpt-oss-120b",
+]

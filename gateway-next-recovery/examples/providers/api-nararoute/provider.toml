@@ -1,0 +1,13 @@
+# Migrated from ../aigw2/providers/api-nararoute.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "api-nararoute"
+name = { default = "NaraRoute" }
+group = "official"
+login = "manual"
+base_url = "https://router.bynara.id/v1"
+login_url = "https://router.bynara.id/keys"
+plugin_id = "openai-compatible"
+
+models = [
+  "kimi-k3-free",
+]

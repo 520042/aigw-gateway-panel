@@ -1,0 +1,19 @@
+# Migrated from ../aigw2/providers/api-qianfan.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "api-qianfan"
+name = { default = "百度千帆 API" }
+group = "official"
+login = "manual"
+base_url = "https://qianfan.baidubce.com/v2"
+login_url = "https://console.bce.baidu.com/iam/"
+plugin_id = "openai-compatible"
+
+models = [
+  "deepseek-v4-pro",
+  "deepseek-v4-flash",
+  "glm-5.2",
+  "glm-5.1",
+  "kimi-k2.6",
+  "qwen3.5-397b-a17b",
+  "qwen3.5-27b",
+]

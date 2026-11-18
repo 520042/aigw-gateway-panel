@@ -1,0 +1,25 @@
+# Migrated from ../aigw2/providers/apk-kuku.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "apk-kuku"
+name = { default = "库库 AI（百度文库）" }
+group = "client"
+login = "qr"
+base_url = "https://kuku.baidu.com"
+login_url = "https://kuku.baidu.com/"
+plugin_id = "kuku"
+
+models = [
+  "auto",
+  "ernie-5.1",
+  "glm-5.3",
+  "gateway-glm-5.3-flash",
+  "gateway-glm-5.2",
+  "gateway-glm-5.1-kuaishou",
+  "ms-kimi-k3",
+  "gateway-kimi-k2.6",
+  "gateway-kimi-k2.7-code-tencent",
+  "gateway-deepseek-v4-pro-tencent",
+  "gateway-deepseek-v4-flash-tencent",
+  "gateway-deepseek-v4.1-flash-volcengine",
+  "ali-minimax/minimax-m3",
+]

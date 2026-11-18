@@ -1,0 +1,20 @@
+# Migrated from ../aigw2/providers/api-huggingface.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "api-huggingface"
+name = { default = "HuggingFace Inference" }
+group = "official"
+login = "manual"
+base_url = "https://router.huggingface.co/v1"
+login_url = "https://huggingface.co/settings/tokens"
+plugin_id = "openai-compatible"
+
+models = [
+  "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+  "MiniMaxAI/MiniMax-M3.1-Flash",
+  "Qwen/Qwen3.8-27B",
+  "meta-models/Muse-Spark-Open-816B-A42B",
+  "reflection/Beam-1.0-501B-A23B",
+  "deepseek-ai/DeepSeek-V4.1-Flash",
+  "zai-org/GLM-5.3-Flash",
+  "meta-llama/Llama-3.1-8B-Instruct",
+]

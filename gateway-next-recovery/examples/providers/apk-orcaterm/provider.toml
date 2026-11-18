@@ -1,0 +1,21 @@
+# Migrated from ../aigw2/providers/apk-orcaterm.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "apk-orcaterm"
+name = { default = "OrcaTerm（腾讯遨驰）" }
+group = "client"
+login = "manual"
+base_url = "https://lightai.cloud.tencent.com"
+login_url = "https://orcaterm.cloud.tencent.com"
+plugin_id = "orcaterm"
+
+models = [
+  "TokenHub/hy4-preview",
+  "TokenHub/hy3",
+  "TokenHub/kimi-k3",
+  "TokenHub/glm-5.3-flash",
+  "TokenHub/glm-5.3",
+  "TokenHub/glm-5.2",
+  "TokenHub/deepseek-v4.1-flash",
+  "TokenHub/deepseek-v4-flash",
+  "TokenHub/deepseek-v4-pro",
+]

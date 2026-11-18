@@ -1,0 +1,17 @@
+# Migrated from ../aigw2/providers/lobster.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "lobster"
+name = { default = "网易 Lobster AI（有道龙虾）" }
+group = "client"
+login = "manual"
+base_url = "https://lobsterai-server.youdao.com/api/proxy/v1"
+login_url = "https://lobsterai.youdao.com/portal#/login"
+plugin_id = "openai-compatible"
+
+models = [
+  "glm-5.3",
+  "deepseek-v4-flash",
+  "deepseek-v4-pro",
+  "kimi-k2.7-code",
+  "qwen3.8-max",
+]

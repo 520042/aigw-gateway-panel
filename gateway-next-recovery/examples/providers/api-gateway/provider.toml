@@ -1,0 +1,9 @@
+# Migrated from ../aigw2/providers/api-gateway.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "api-gateway"
+name = { default = "Vercel AI Gateway" }
+group = "official"
+login = "manual"
+base_url = "https://ai-gateway.vercel.sh/v1"
+login_url = "https://vercel.com/docs/ai-gateway"
+plugin_id = "openai-compatible"

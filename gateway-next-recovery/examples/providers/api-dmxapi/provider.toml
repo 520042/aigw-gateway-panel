@@ -1,0 +1,9 @@
+# Migrated from ../aigw2/providers/api-dmxapi.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "api-dmxapi"
+name = { default = "DMXAPI" }
+group = "official"
+login = "manual"
+base_url = "https://www.dmxapi.cn/v1"
+login_url = "https://www.dmxapi.cn/"
+plugin_id = "openai-compatible"

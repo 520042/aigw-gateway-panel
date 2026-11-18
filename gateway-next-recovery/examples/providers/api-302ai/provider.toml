@@ -1,0 +1,19 @@
+# Migrated from ../aigw2/providers/api-302ai.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "api-302ai"
+name = { default = "302.AI 聚合 API" }
+group = "official"
+login = "manual"
+base_url = "https://api.302.ai/v1"
+login_url = "https://dash.302.ai/apis/list"
+plugin_id = "openai-compatible"
+
+models = [
+  "claude-sonnet-4-6",
+  "claude-opus-4-8",
+  "gpt-5.4",
+  "gemini-3.8-flash",
+  "deepseek-v3.2",
+  "glm-5.2",
+  "qwen3.5-plus",
+]

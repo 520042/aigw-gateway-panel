@@ -1,0 +1,16 @@
+# Migrated from ../aigw2/providers/web-deepseek.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "web-deepseek"
+name = { default = "DeepSeek 网页版（chat.deepseek.com）" }
+group = "client"
+login = "manual"
+base_url = "https://chat.deepseek.com/api"
+login_url = "https://chat.deepseek.com"
+plugin_id = "deepseek"
+
+models = [
+  "deepseek-chat",
+  "deepseek-reasoner",
+  "deepseek-v4-flash",
+  "deepseek-v4-pro",
+]

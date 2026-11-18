@@ -1,0 +1,22 @@
+# Migrated from ../aigw2/providers/api-poe.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "api-poe"
+name = { default = "Poe API" }
+group = "official"
+login = "manual"
+base_url = "https://api.poe.com/v1"
+login_url = "https://poe.com/api/keys"
+plugin_id = "openai-compatible"
+
+models = [
+  "claude-sonnet-4.5",
+  "assistant",
+  "grok-4.7",
+  "kimi-k3.1-pro",
+  "mistral-large-4",
+  "claude-sonnet-5.5",
+  "gemini-3.8-flash",
+  "gemini-omni-1.1-flash",
+  "nano-banana-2-lite",
+  "gemini-3.5-flash-lite",
+]

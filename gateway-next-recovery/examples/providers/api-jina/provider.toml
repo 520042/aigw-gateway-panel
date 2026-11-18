@@ -1,0 +1,9 @@
+# Migrated from ../aigw2/providers/api-jina.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "api-jina"
+name = { default = "Jina AI" }
+group = "official"
+login = "manual"
+base_url = "https://api.jina.ai/v1"
+login_url = "https://jina.ai/"
+plugin_id = "openai-compatible"

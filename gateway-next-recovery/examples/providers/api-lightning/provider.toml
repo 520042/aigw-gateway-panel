@@ -1,0 +1,13 @@
+# Migrated from ../aigw2/providers/api-lightning.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "api-lightning"
+name = { default = "Lightning AI" }
+group = "official"
+login = "manual"
+base_url = "https://lightning.ai/api/v1"
+login_url = "https://lightning.ai/lightning-ai/model-apis/models"
+plugin_id = "openai-compatible"
+
+models = [
+  "lightning-ai/Qwen3.8-27B",
+]

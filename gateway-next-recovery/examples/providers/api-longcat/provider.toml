@@ -1,0 +1,13 @@
+# Migrated from ../aigw2/providers/api-longcat.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "api-longcat"
+name = { default = "美团 LongCat" }
+group = "official"
+login = "manual"
+base_url = "https://api.longcat.chat/openai/v1"
+login_url = "https://longcat.chat/platform"
+plugin_id = "openai-compatible"
+
+models = [
+  "LongCat-2.0",
+]

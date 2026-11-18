@@ -1,0 +1,18 @@
+# Migrated from ../aigw2/providers/api-cerebras.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "api-cerebras"
+name = { default = "Cerebras" }
+group = "official"
+login = "manual"
+base_url = "https://api.cerebras.ai/v1"
+login_url = "https://cloud.cerebras.ai"
+plugin_id = "openai-compatible"
+
+models = [
+  "gpt-oss-120b",
+  "zai-glm-4.7",
+  "llama-3.3-70b",
+  "llama-4-scout-17b-16e-instruct",
+  "qwen-3-235b-a22b-instruct-2507",
+  "qwen-3-32b",
+]

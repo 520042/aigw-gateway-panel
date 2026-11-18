@@ -1,0 +1,24 @@
+# Migrated from ../aigw2/providers/free-token.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "free-token"
+name = { default = "Token 能量站（公益）" }
+group = "free"
+login = "manual"
+base_url = "https://factory.pub/v1"
+login_url = "https://factory.pub/sign-up?aff=6oZK"
+plugin_id = "openai-compatible"
+
+models = [
+  "claude-opus-5",
+  "claude-opus-4-8",
+  "claude-opus-4-7",
+  "claude-opus-4-6",
+  "claude-sonnet-5",
+  "claude-sonnet-4-6",
+  "claude-fable-5",
+  "gpt-6.1-sol",
+  "gpt-6-astra",
+  "gpt-6-sol",
+  "gpt-6-luna",
+  "gpt-5.6-sol",
+]

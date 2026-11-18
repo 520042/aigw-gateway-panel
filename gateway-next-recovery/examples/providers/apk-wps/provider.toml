@@ -1,0 +1,9 @@
+# Migrated from ../aigw2/providers/apk-wps.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "apk-wps"
+name = { default = "WPS AI（金山办公）" }
+group = "client"
+login = "manual"
+base_url = "https://www.wps.cn"
+login_url = "https://www.wps.cn/"
+plugin_id = "openai-compatible"

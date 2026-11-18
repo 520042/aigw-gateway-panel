@@ -1,0 +1,13 @@
+# Migrated from ../aigw2/providers/api-mistral-codestral.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "api-mistral-codestral"
+name = { default = "Mistral Codestral" }
+group = "official"
+login = "manual"
+base_url = "https://codestral.mistral.ai/v1"
+login_url = "https://console.mistral.ai/"
+plugin_id = "openai-compatible"
+
+models = [
+  "codestral-latest",
+]

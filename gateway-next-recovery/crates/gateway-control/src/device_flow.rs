@@ -18,7 +18,7 @@
 //! shape cannot express (a state-only poll, a second exchange host) — but it is
 //! what a newly catalogued device platform uses, and what the two existing ones
 //! will move onto once their quirks are expressed as parameters rather than code.
-use crate::providers::LoginParams;
+use gateway_plugin_registry::providers::LoginParams;
 use serde_json::Value;
 
 /// How a poll reports "keep waiting".
@@ -36,13 +36,16 @@ pub enum Pending {
 }
 
 impl Pending {
-    pub fn from_str(value: &str) -> Self {
+    /// Convert from the manifest's declared value.
+    ///
+    /// Taken as the registry enum rather than a string so a manifest cannot spell
+    /// a pending policy this code does not implement.
+    pub fn from_pending(value: gateway_plugin_registry::providers::DevicePending) -> Self {
+        use gateway_plugin_registry::providers::DevicePending as Declared;
         match value {
-            "status404" => Self::Status404,
-            "status400_pending" => Self::Status400,
-            // An unknown value falls back to the common case rather than failing a
-            // flow the platform may well support.
-            _ => Self::Status200,
+            Declared::Status200 => Self::Status200,
+            Declared::Status404 => Self::Status404,
+            Declared::Status400Pending => Self::Status400,
         }
     }
 
@@ -199,14 +202,15 @@ mod tests {
     }
 
     #[test]
-    fn an_unknown_pending_value_falls_back_to_the_common_case() {
-        assert_eq!(Pending::from_str("status418"), Pending::Status200);
-    }
-
-    #[test]
     fn a_token_is_read_from_either_envelope() {
-        assert_eq!(read_token(&json!({"access_token": "t"})).as_deref(), Some("t"));
-        assert_eq!(read_token(&json!({"data": {"accessToken": "t2"}})).as_deref(), Some("t2"));
+        assert_eq!(
+            read_token(&json!({"access_token": "t"})).as_deref(),
+            Some("t")
+        );
+        assert_eq!(
+            read_token(&json!({"data": {"accessToken": "t2"}})).as_deref(),
+            Some("t2")
+        );
         assert!(read_token(&json!({"error": "nope"})).is_none());
     }
 }
@@ -234,8 +238,16 @@ pub struct QrStarted {
 /// (Doubao) and a QR URL under `qrCodeUrl` that the console renders itself. Both
 /// are accepted; a response with neither is a failure rather than an empty code.
 pub fn read_qr_start(body: &Value) -> Option<QrStarted> {
-    let poll_value = pick(body, &["token", "qr_token", "qrToken", "ticket", "session_id"])?.to_owned();
-    let image = pick(body, &["qrcode", "qr_code", "qrCode", "image_base64", "imageBase64"]).map(str::to_owned);
+    let poll_value = pick(
+        body,
+        &["token", "qr_token", "qrToken", "ticket", "session_id"],
+    )?
+    .to_owned();
+    let image = pick(
+        body,
+        &["qrcode", "qr_code", "qrCode", "image_base64", "imageBase64"],
+    )
+    .map(str::to_owned);
     let url = pick(body, &["qrCodeUrl", "qr_url", "qrUrl", "authorize_url"]).map(str::to_owned);
     // A data URI is accepted too: some platforms return one ready to render.
     let image_base64 = image?;

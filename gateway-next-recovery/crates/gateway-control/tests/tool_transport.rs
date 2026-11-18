@@ -77,6 +77,8 @@ impl Harness {
             subscription_refresh: Arc::default(),
             auth_flows: Arc::default(),
             login_flows: Arc::default(),
+            // A test context has no catalogue unless the case is about one.
+            providers: Arc::new(gateway_plugin_registry::providers::ProviderCatalog::default()),
         };
         state
             .store

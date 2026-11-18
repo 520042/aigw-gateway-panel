@@ -1,0 +1,9 @@
+# Migrated from ../aigw2/providers/apk-accio.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "apk-accio"
+name = { default = "Accio（阿里 Phoenix）" }
+group = "client"
+login = "manual"
+base_url = "https://phoenix-gw.alibaba.com/api/adk/llm"
+login_url = "https://www.accio.com"
+plugin_id = "accio"

@@ -1,0 +1,16 @@
+# Migrated from ../aigw2/providers/api-minimax.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "api-minimax"
+name = { default = "MiniMax API" }
+group = "official"
+login = "manual"
+base_url = "https://api.minimax.chat/v1"
+login_url = "https://platform.minimaxi.com/"
+plugin_id = "openai-compatible"
+
+models = [
+  "MiniMax-M3",
+  "MiniMax-M2.7",
+  "MiniMax-M2.5",
+  "MiniMax-M2.1",
+]

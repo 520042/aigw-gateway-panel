@@ -1,0 +1,13 @@
+# Migrated from ../aigw2/providers/api-orcarouter.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "api-orcarouter"
+name = { default = "OrcaRouter" }
+group = "official"
+login = "manual"
+base_url = "https://api.orcarouter.ai/v1"
+login_url = "https://www.orcarouter.ai/console"
+plugin_id = "openai-compatible"
+
+models = [
+  "deepseek/deepseek-v4-flash-free",
+]

@@ -1,0 +1,14 @@
+# Migrated from ../aigw2/providers/apk-yuanbao.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "apk-yuanbao"
+name = { default = "腾讯元宝（网页版）" }
+group = "client"
+login = "manual"
+base_url = "https://yuanbao.tencent.com"
+login_url = "https://yuanbao.tencent.com/"
+plugin_id = "yuanbao"
+
+models = [
+  "yuanbao-deepseek-r1",
+  "yuanbao-deepseek-v3",
+]

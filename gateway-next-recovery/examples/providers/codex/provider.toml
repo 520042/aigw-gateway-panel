@@ -1,0 +1,13 @@
+# Migrated from ../aigw2/providers/codex.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "codex"
+name = { default = "Codex（自有 Key）" }
+group = "official"
+login = "manual"
+base_url = "https://api.openai.com/v1"
+plugin_id = "openai-compatible"
+
+models = [
+  "gpt-5.1",
+  "gpt-5.1-mini",
+]

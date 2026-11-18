@@ -1,0 +1,21 @@
+# Migrated from ../aigw2/providers/sub-antigravity.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "sub-antigravity"
+name = { default = "Google Antigravity" }
+group = "sub"
+login = "manual"
+base_url = "https://daily-cloudcode-pa.googleapis.com"
+login_url = "https://antigravity.google.com"
+plugin_id = "cloudcode"
+
+models = [
+  "gemini-3-pro-high",
+  "gemini-3-pro-low",
+  "gemini-3-flash",
+  "gemini-3.1-pro-high",
+  "gemini-3.1-pro-low",
+  "gemini-3.1-flash-lite",
+  "claude-sonnet-4-6",
+  "claude-opus-4-6-thinking",
+  "gpt-oss-120b-medium",
+]

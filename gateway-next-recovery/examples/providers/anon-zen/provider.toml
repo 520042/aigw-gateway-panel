@@ -1,0 +1,20 @@
+# Migrated from ../aigw2/providers/anon-zen.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "anon-zen"
+name = { default = "Our Free Model（OpenCode Zen 免 Key 车道）" }
+group = "free"
+login = "none"
+base_url = "https://opencode.ai"
+plugin_id = "opencode"
+
+models = [
+  "big-pickle",
+  "flint-40b-free",
+  "mimo-v2.6-flash-free",
+  "nemotron-3.5-super-vl-free",
+  "nemotron-3.5-lightning-free",
+  "jev-1.13-free",
+  "deepseek-v4.1-flash-free",
+  "glm-5.3-flash-free",
+  "beam-free",
+]

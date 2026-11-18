@@ -1,0 +1,20 @@
+# Migrated from ../aigw2/providers/free-berf.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "free-berf"
+name = { default = "BER分公益站（公益）" }
+group = "free"
+login = "manual"
+base_url = "https://ai.berf1.cn/v1"
+login_url = "https://ai.berf1.cn/sign-up?aff=RQvt"
+plugin_id = "openai-compatible"
+
+models = [
+  "gpt-6-astra",
+  "gpt-6-sol",
+  "grok-4.7",
+  "deepseek-v4-flash",
+  "deepseek-v4.1-flash",
+  "deepseek-v3.2",
+  "hy3",
+  "step-5-preview",
+]

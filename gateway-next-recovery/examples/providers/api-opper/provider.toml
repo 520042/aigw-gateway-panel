@@ -1,0 +1,13 @@
+# Migrated from ../aigw2/providers/api-opper.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "api-opper"
+name = { default = "Opper" }
+group = "official"
+login = "manual"
+base_url = "https://api.opper.ai/v3/compat"
+login_url = "https://platform.opper.ai/"
+plugin_id = "openai-compatible"
+
+models = [
+  "claude-sonnet-4-6",
+]

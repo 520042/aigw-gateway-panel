@@ -1,0 +1,9 @@
+# Migrated from ../aigw2/providers/sub-factory.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "sub-factory"
+name = { default = "Factory（Droid）" }
+group = "sub"
+login = "manual"
+base_url = "https://api.factory.ai"
+login_url = "https://app.factory.ai"
+plugin_id = "openai-compatible"

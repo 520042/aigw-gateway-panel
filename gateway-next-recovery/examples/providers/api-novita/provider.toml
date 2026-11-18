@@ -1,0 +1,13 @@
+# Migrated from ../aigw2/providers/api-novita.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "api-novita"
+name = { default = "Novita AI" }
+group = "official"
+login = "manual"
+base_url = "https://api.novita.ai/openai/v1"
+login_url = "https://novita.ai/settings/key-management"
+plugin_id = "openai-compatible"
+
+models = [
+  "deepseek/deepseek-v4-flash-0731",
+]

@@ -1,0 +1,9 @@
+# Migrated from ../aigw2/providers/api-alayanew.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "api-alayanew"
+name = { default = "AlayaNew" }
+group = "official"
+login = "manual"
+base_url = "https://deepseek.alayanew.com/v1"
+login_url = "https://www.alayanew.com/"
+plugin_id = "openai-compatible"

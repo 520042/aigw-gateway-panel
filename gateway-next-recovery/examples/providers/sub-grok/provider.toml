@@ -1,0 +1,18 @@
+# Migrated from ../aigw2/providers/sub-grok.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "sub-grok"
+name = { default = "xAI Grok" }
+group = "sub"
+login = "manual"
+base_url = "https://api.x.ai/v1"
+login_url = "https://grok.com"
+plugin_id = "openai-compatible"
+
+models = [
+  "grok-4.6",
+  "grok-4.5",
+  "grok-4",
+  "grok-4-fast-reasoning",
+  "grok-code-fast-1",
+  "grok-3",
+]

@@ -1,0 +1,22 @@
+# Migrated from ../aigw2/providers/api-commandcode.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "api-commandcode"
+name = { default = "Command Code" }
+group = "official"
+login = "manual"
+base_url = "https://api.commandcode.ai"
+login_url = "https://commandcode.ai/studio"
+plugin_id = "commandcode"
+
+models = [
+  "claude-sonnet-5-5",
+  "claude-opus-5-5",
+  "gpt-6-astra",
+  "gpt-5.5",
+  "deepseek/deepseek-v4.1-flash",
+  "zai-org/GLM-5.3",
+  "moonshotai/Kimi-K3.1-Pro",
+  "Qwen/Qwen3.8-Max",
+  "google/gemini-3.8-flash",
+  "xai/grok-4.7",
+]

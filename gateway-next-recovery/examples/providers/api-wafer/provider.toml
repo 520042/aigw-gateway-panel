@@ -1,0 +1,13 @@
+# Migrated from ../aigw2/providers/api-wafer.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "api-wafer"
+name = { default = "Wafer" }
+group = "official"
+login = "manual"
+base_url = "https://pass.wafer.ai/v1"
+login_url = "https://www.wafer.ai/pass"
+plugin_id = "openai-compatible"
+
+models = [
+  "DeepSeek-V4-Pro",
+]

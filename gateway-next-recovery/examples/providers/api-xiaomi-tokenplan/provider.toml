@@ -1,0 +1,17 @@
+# Migrated from ../aigw2/providers/api-xiaomi-tokenplan.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "api-xiaomi-tokenplan"
+name = { default = "Xiaomi MiMo Token Plan" }
+group = "official"
+login = "manual"
+base_url = "https://token-plan-sgp.xiaomimimo.com/v1"
+login_url = "https://mimo.xiaomi.com"
+plugin_id = "openai-compatible"
+
+models = [
+  "mimo-v2.5-pro",
+  "mimo-v2.5-pro-claude",
+  "mimo-v2.5",
+  "mimo-v2-pro",
+  "mimo-v2-omni",
+]

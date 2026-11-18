@@ -1,0 +1,15 @@
+# Migrated from ../aigw2/providers/api-minimax-global.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "api-minimax-global"
+name = { default = "MiniMax 国际站" }
+group = "official"
+login = "manual"
+base_url = "https://api.minimax.io/v1"
+login_url = "https://platform.minimax.io/user-center/basic-information/interface-key"
+plugin_id = "openai-compatible"
+
+models = [
+  "MiniMax-M3.1-Flash-Preview",
+  "MiniMax-M2.7",
+  "MiniMax-M2.5",
+]

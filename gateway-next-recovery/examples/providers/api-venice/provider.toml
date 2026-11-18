@@ -1,0 +1,21 @@
+# Migrated from ../aigw2/providers/api-venice.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "api-venice"
+name = { default = "Venice AI" }
+group = "official"
+login = "manual"
+base_url = "https://api.venice.ai/api/v1"
+login_url = "https://venice.ai/settings/api"
+plugin_id = "openai-compatible"
+
+models = [
+  "venice-uncensored-1-2",
+  "zai-org-glm-5",
+  "qwen3-235b-a22b-instruct-2507",
+  "qwen3-coder-480b-a35b-instruct-turbo",
+  "qwen3-vl-235b-a22b",
+  "deepseek-v4-pro",
+  "llama-3.3-70b",
+  "hermes-3-llama-3.1-405b",
+  "mistral-small-3-2-24b-instruct",
+]

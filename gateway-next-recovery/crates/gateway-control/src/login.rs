@@ -80,7 +80,6 @@ struct Pending {
 /// could be exchanged against a different endpoint than the one that issued it.
 #[derive(Debug, Clone)]
 struct ProviderFlow {
-    id: String,
     token_endpoint: String,
     pending: crate::device_flow::Pending,
     poll_headers: Vec<String>,
@@ -557,7 +556,7 @@ async fn begin_from_catalogue(
     state: &GatewayContext,
     provider_id: &str,
 ) -> Result<Begun, ApiError> {
-    use gateway_plugin_registry::providers::{DevicePending, LoginKind};
+    use gateway_plugin_registry::providers::LoginKind;
     let provider = state
         .providers
         .get(provider_id)
@@ -579,9 +578,7 @@ async fn begin_from_catalogue(
         .token_endpoint
         .as_deref()
         .ok_or_else(|| ApiError::new(500, "LOGIN_FLOW_UNSUPPORTED"))?;
-    let pending = crate::device_flow::Pending::from_str(
-        params.pending.unwrap_or(DevicePending::Status200).as_str(),
-    );
+    let pending = crate::device_flow::Pending::from_pending(params.pending);
 
     let body = state
         .relay
@@ -601,7 +598,6 @@ async fn begin_from_catalogue(
         .map_err(|_| ApiError::new(502, "LOGIN_START_FAILED"))?;
 
     let flow = ProviderFlow {
-        id: provider.id.clone(),
         token_endpoint: token_endpoint.to_owned(),
         pending,
         poll_headers: params.poll_headers.clone(),
@@ -676,7 +672,8 @@ async fn poll_from_catalogue(
             })
             .to_string(),
         )
-        .await?;
+        .await
+        .map_err(|error| error.code.clone())?;
     // "Not yet" is the platform's own vocabulary, declared per provider: Qoder
     // answers 404, MiniMax 400 with authorization_pending, the rest 200. Judging
     // that here is why the poll can be generic while still correct.
@@ -706,7 +703,8 @@ async fn poll_from_catalogue(
     if !(200..300).contains(&status) {
         return Err(format!("login poll rejected with {status}"));
     }
-    let body: Value = serde_json::from_str(&text).map_err(|_| "login poll body invalid".to_owned())?;
+    let body: Value =
+        serde_json::from_str(&text).map_err(|_| "login poll body invalid".to_owned())?;
     outcome_from(&body, flow)
         .map(Some)
         .ok_or_else(|| "login poll returned no token".to_owned())
@@ -965,6 +963,7 @@ mod tests {
                 auth_url: format!("{}/x", WorkBuddyConnector::ORIGIN),
                 name: "acct".into(),
                 outcome: None,
+                provider: None,
             })
             .await
             .unwrap();

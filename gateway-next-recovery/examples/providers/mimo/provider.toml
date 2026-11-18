@@ -1,0 +1,15 @@
+# Migrated from ../aigw2/providers/mimo.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "mimo"
+name = { default = "小米 MiMo（AISTUDIO 网页）" }
+group = "client"
+login = "manual"
+base_url = "https://aistudio.xiaomimimo.com"
+login_url = "https://aistudio.xiaomimimo.com/"
+plugin_id = "mimo"
+
+models = [
+  "MiMo-V2.5-Pro",
+  "MiMo-V2.5",
+  "MiMo-V2-Flash",
+]

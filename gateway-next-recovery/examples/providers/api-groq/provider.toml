@@ -1,0 +1,16 @@
+# Migrated from ../aigw2/providers/api-groq.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "api-groq"
+name = { default = "Groq API" }
+group = "official"
+login = "manual"
+base_url = "https://api.groq.com/openai/v1"
+login_url = "https://console.groq.com/keys"
+plugin_id = "openai-compatible"
+
+models = [
+  "llama-3.3-70b-versatile",
+  "meta-llama/llama-4-maverick-17b-128e-instruct",
+  "qwen/qwen3-32b",
+  "openai/gpt-oss-120b",
+]

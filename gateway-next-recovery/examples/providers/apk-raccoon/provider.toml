@@ -1,0 +1,18 @@
+# Migrated from ../aigw2/providers/apk-raccoon.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "apk-raccoon"
+name = { default = "小浣熊（网页版）" }
+group = "client"
+login = "qr"
+base_url = "https://xiaohuanxiong.com"
+login_url = "https://xiaohuanxiong.com/"
+plugin_id = "openai-compatible"
+
+models = [
+  "sn-sensenova-6-8-flash",
+  "sn-sensenova-6-8-flash-lite",
+  "sn-glm-5-3",
+  "sn-kimi-k3",
+  "sn-glm-5-3-flash",
+  "sn-deepseek-v4-1-flash",
+]

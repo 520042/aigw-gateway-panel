@@ -1,0 +1,15 @@
+# Migrated from ../aigw2/providers/web-monkeycode-intl.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "web-monkeycode-intl"
+name = { default = "MonkeyCode（国际站）" }
+group = "client"
+login = "manual"
+base_url = "https://monkeycode-ai.net"
+login_url = "https://monkeycode-ai.net"
+plugin_id = "monkeycode"
+
+models = [
+  "siliconflow/Qwen/Qwen3.5-Plus",
+  "openai/gpt-4o",
+  "anthropic/claude-sonnet-4",
+]

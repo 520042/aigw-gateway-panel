@@ -1,0 +1,17 @@
+# Migrated from ../aigw2/providers/apk-metaso.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "apk-metaso"
+name = { default = "秘塔 AI 搜索" }
+group = "client"
+login = "manual"
+base_url = "https://metaso.cn"
+login_url = "https://metaso.cn/"
+plugin_id = "metaso"
+
+models = [
+  "metaso:search",
+  "metaso:concise",
+  "metaso:research",
+  "metaso:scholar",
+  "metaso:video",
+]

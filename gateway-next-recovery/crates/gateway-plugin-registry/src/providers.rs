@@ -322,7 +322,11 @@ impl Provider {
                     // A code flow needs somewhere to send the operator and
                     // somewhere to exchange the code. Without both, the button
                     // would open a page that cannot start anything.
-                    if params.authorize_endpoint.as_deref().is_none_or(|e| e.trim().is_empty()) {
+                    if params
+                        .authorize_endpoint
+                        .as_deref()
+                        .is_none_or(|e| e.trim().is_empty())
+                    {
                         return Err(ProviderError::Invalid(
                             "an oauth source requires login_params.authorize_endpoint",
                         ));
@@ -555,7 +559,7 @@ mod tests {
     fn a_driven_flow_without_parameters_is_rejected() {
         let mut oauth = provider("oauth-one");
         oauth.login = LoginKind::OAuth;
-        assert!(oauth.is_err() || oauth.validate().is_err());
+        assert!(oauth.validate().is_err());
 
         let mut device = provider("device-one");
         device.login = LoginKind::Device;
@@ -676,7 +680,8 @@ mod catalog_tests {
         // The shipped adapters live in examples/plugins, not in the built-in set,
         // so the check has to load that directory exactly as the gateway does.
         let plugin_root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/plugins");
-        let plugins = crate::load_manifest_dir_lenient(plugin_root).expect("plugin catalogue loads");
+        let plugins =
+            crate::load_manifest_dir_lenient(plugin_root).expect("plugin catalogue loads");
         for provider in catalog.providers() {
             assert!(
                 plugins.get(&provider.plugin_id).is_some(),

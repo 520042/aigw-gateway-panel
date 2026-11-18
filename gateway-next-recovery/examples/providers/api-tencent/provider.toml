@@ -1,0 +1,14 @@
+# Migrated from ../aigw2/providers/api-tencent.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "api-tencent"
+name = { default = "Tencent Hunyuan" }
+group = "official"
+login = "manual"
+base_url = "https://api.hunyuan.cloud.tencent.com/v1"
+login_url = "https://console.cloud.tencent.com/hunyuan/api-key"
+plugin_id = "openai-compatible"
+
+models = [
+  "hunyuan-turbos-latest",
+  "hunyuan-t1-latest",
+]

@@ -1,0 +1,29 @@
+# Migrated from ../aigw2/providers/web-qoder.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "web-qoder"
+name = { default = "Qoder（直连模型端点）" }
+group = "client"
+login = "manual"
+base_url = "https://api1.qoder.sh"
+login_url = "https://qoder.com/"
+plugin_id = "qoder"
+
+models = [
+  "Auto",
+  "Ultimate",
+  "Performance",
+  "Efficient",
+  "Sonus",
+  "Cantus",
+  "Qwen3.8-Max",
+  "Qwen3.8-Flash",
+  "Qwen3.7-Max",
+  "Qwen3.7-Plus",
+  "Kimi-K3",
+  "Kimi-K2.8-Preview",
+  "GLM-5.3",
+  "GLM-5.3-Flash",
+  "DeepSeek-V4-Pro",
+  "DeepSeek-Flash",
+  "MiniMax-M3",
+]

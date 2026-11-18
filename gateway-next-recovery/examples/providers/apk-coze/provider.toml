@@ -1,0 +1,9 @@
+# Migrated from ../aigw2/providers/apk-coze.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "apk-coze"
+name = { default = "扣子 Coze（开放平台 bot）" }
+group = "client"
+login = "manual"
+base_url = "https://api.coze.cn"
+login_url = "https://www.coze.cn/open/oauth/pats"
+plugin_id = "coze"

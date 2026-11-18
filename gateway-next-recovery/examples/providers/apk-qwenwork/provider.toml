@@ -1,0 +1,9 @@
+# Migrated from ../aigw2/providers/apk-qwenwork.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "apk-qwenwork"
+name = { default = "千问办公 QwenWork（阿里）" }
+group = "client"
+login = "manual"
+base_url = "https://qwenwork.cn"
+login_url = "https://qwenwork.cn/signin"
+plugin_id = "openai-compatible"

@@ -1,0 +1,18 @@
+# Migrated from ../aigw2/providers/search1api.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "search1api"
+name = { default = "Search1API（联网搜索）" }
+group = "official"
+login = "manual"
+base_url = "https://api.search1api.com"
+login_url = "https://s1.dev/"
+plugin_id = "openai-compatible"
+
+models = [
+  "search",
+  "news",
+  "ask",
+  "crawl",
+  "sitemap",
+  "trending",
+]

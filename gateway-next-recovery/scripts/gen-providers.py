@@ -101,6 +101,138 @@ LOGIN_PARAMS = {
 }
 
 
+
+
+# ---------------------------------------------------------------------------
+# Bulk migration of the reference catalogue.
+#
+# The representative set above is hand-curated because each entry exercises a
+# distinct login variant. The rest of the catalogue is mechanical: an `api-*`
+# source is an official key used directly, and its address, name and models are
+# already recorded in the reference project. Migrating them is what makes the
+# catalogue worth having — 17 platforms is a demo, 159 is a directory.
+#
+# Classification is by prefix plus an explicit override map, because a prefix is a
+# file naming habit and not a contract (the reference project's own comment says
+# the same thing). A source whose class cannot be decided is skipped, never
+# guessed: a wrong group sends the operator to the wrong login flow.
+
+# Prefix -> group, applied only when no override matches.
+PREFIX_GROUPS = [
+    ('api-', 'official'),
+    ('sub-', 'sub'),
+    ('apk-', 'client'),
+    ('web-', 'client'),
+    ('wb-', 'client'),
+    ('free-', 'free'),
+    ('anon-', 'free'),
+]
+
+# Sources whose prefix lies about them, decided by hand.
+GROUP_OVERRIDE = {
+    'cline': 'client',
+    'codearts': 'official',
+    'codex': 'official',
+    'joycode': 'client',
+    'kilo': 'free',
+    'kimi-code': 'official',
+    'lobster': 'client',
+    'mimo': 'client',
+    'minimax': 'official',
+    'pollinations': 'free',
+    'search1api': 'official',
+}
+
+# auth value -> login kind, when the reference project already knows how.
+AUTH_LOGIN = {
+    'anon': 'none',
+    'api_key': 'manual',
+    'cookie': 'manual',
+    'qr_scan': 'qr',
+    'o_auth_device': 'device',
+}
+
+# The plugin that serves a provider, by the reference project's `upstream_kind`.
+# Anything without a private protocol is a plain OpenAI-compatible endpoint.
+KIND_PLUGIN = {
+    'accio': 'accio',
+    'autoclaw': 'autoclaw',
+    'chatglm': 'web-glm',
+    'cloudcode': 'cloudcode',
+    'coze': 'coze',
+    'commandcode': 'commandcode',
+    'deepseek-web': 'deepseek',
+    'devin': 'devin',
+    'doubao': 'doubao',
+    'joycode': 'joycode',
+    'kiro': 'kiro',
+    'kuku': 'kuku',
+    'metaso': 'metaso',
+    'mimo': 'mimo',
+    'monkeycode': 'monkeycode',
+    'opencode': 'opencode',
+    'orcaterm': 'orcaterm',
+    'qoder': 'qoder',
+    'qwen-web': 'web-qwen',
+    'trae': 'trae',
+    'yuanbao': 'yuanbao',
+}
+
+
+def bulk_entries():
+    """Every reference provider that can be classified without guessing."""
+    import glob
+
+    out = []
+    for path in sorted(glob.glob(os.path.join(REF, '*.toml'))):
+        with open(path, 'rb') as handle:
+            data = tomllib.load(handle)
+        pid = data.get('id')
+        if not pid:
+            continue
+        base = data.get('base_url')
+        if not base:
+            # No destination means nothing to add. Skipping is honest; inventing
+            # one would be a wrong address at runtime.
+            continue
+        if base.startswith('@'):
+            # A placeholder like `@officeace_base_url` means the reference project
+            # expects the operator to supply it. Writing it through would create a
+            # catalogue row whose address is a variable name, so the entry is left
+            # out until a real endpoint is known.
+            continue
+        group = GROUP_OVERRIDE.get(pid)
+        if not group:
+            for prefix, mapped in PREFIX_GROUPS:
+                if pid.startswith(prefix):
+                    group = mapped
+                    break
+        if not group:
+            continue
+        login = AUTH_LOGIN.get(data.get('auth'))
+        if not login:
+            continue
+        kind = data.get('upstream_kind')
+        plugin = KIND_PLUGIN.get(kind, 'openai-compatible')
+        if plugin == 'openai-compatible':
+            # A private-protocol source with no adapter in this build cannot be
+            # added yet; listing it under the passthrough plugin would promise a
+            # connection that fails on the first request.
+            if kind and kind not in KIND_PLUGIN:
+                continue
+        out.append({
+            'id': pid,
+            'name': data.get('name') or pid,
+            'group': group,
+            'login': login,
+            'base_url': base,
+            'login_url': data.get('login_url'),
+            'plugin_id': plugin,
+            'models': data.get('models') or [],
+        })
+    return out
+
+
 def main():
     os.makedirs('examples/providers', exist_ok=True)
     written = []
@@ -140,12 +272,43 @@ def main():
             lines.extend(params)
         path = os.path.join(folder, 'provider.toml')
         with open(path, 'w', encoding='utf-8', newline='\n') as handle:
-            handle.write('\n'.join(lines) + '\n')
+            handle.write(chr(10).join(lines) + chr(10))
+        written.append(pid)
+
+    # Then the bulk migration. A representative entry wins: its hand-checked login
+    # parameters are what make the flow actually runnable.
+    bulk = {row['id']: row for row in bulk_entries()}
+    for pid in written:
+        bulk.pop(pid, None)
+    for pid, row in sorted(bulk.items()):
+        folder = os.path.join('examples', 'providers', pid)
+        os.makedirs(folder, exist_ok=True)
+        lines = [
+            '# Migrated from ../aigw2/providers/%s.toml. base_url, name and models are' % pid,
+            '# copied from it; `group` and `login` are this repo classification.',
+            'id = %s' % toml_string(pid),
+            'name = { default = %s }' % toml_string(row['name']),
+            'group = "%s"' % row['group'],
+            'login = "%s"' % row['login'],
+            'base_url = %s' % toml_string(row['base_url']),
+        ]
+        if row['login_url']:
+            lines.append('login_url = %s' % toml_string(row['login_url']))
+        lines.append('plugin_id = %s' % toml_string(row['plugin_id']))
+        if row['models']:
+            lines.append('')
+            lines.append('models = [')
+            for model in row['models'][:40]:
+                lines.append('  %s,' % toml_string(model))
+            lines.append(']')
+        path = os.path.join(folder, 'provider.toml')
+        with open(path, 'w', encoding='utf-8', newline=chr(10)) as handle:
+            handle.write(chr(10).join(lines) + chr(10))
         written.append(pid)
 
     print('written:', len(written))
-    for pid in written:
-        print(' ', pid)
+    print('  representative: %d' % (len(written) - len(bulk)))
+    print('  migrated:       %d' % len(bulk))
 
 
 if __name__ == '__main__':

@@ -214,13 +214,16 @@ pub async fn preset_start(
     let from_catalogue = state
         .providers
         .get(input.platform.as_str())
-        .filter(|provider| {
-            provider.login == gateway_plugin_registry::providers::LoginKind::OAuth
-        })
-        .and_then(|provider| provider.login_params.clone().map(|params| (provider, params)));
+        .filter(|provider| provider.login == gateway_plugin_registry::providers::LoginKind::OAuth)
+        .and_then(|provider| {
+            provider
+                .login_params
+                .clone()
+                .map(|params| (provider, params))
+        });
     let (authorize_url, token_url, redirect_uri, client_id, scope, token_encoding) =
         match from_catalogue {
-            Some((provider, params)) => {
+            Some((_provider, params)) => {
                 let authorize = params
                     .authorize_endpoint
                     .clone()
@@ -1032,6 +1035,9 @@ mod tests {
             subscription_refresh: Arc::default(),
             auth_flows: Arc::default(),
             login_flows: Arc::default(),
+            // Empty catalogue: these tests exercise the compiled-in preset path,
+            // which is the fallback a catalogue-less build uses.
+            providers: Arc::new(gateway_plugin_registry::providers::ProviderCatalog::default()),
         }
     }
 

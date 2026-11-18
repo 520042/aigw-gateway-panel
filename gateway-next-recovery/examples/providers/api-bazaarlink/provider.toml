@@ -1,0 +1,26 @@
+# Migrated from ../aigw2/providers/api-bazaarlink.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "api-bazaarlink"
+name = { default = "BazaarLink" }
+group = "official"
+login = "manual"
+base_url = "https://bazaarlink.ai/api/v1"
+login_url = "https://bazaarlink.ai"
+plugin_id = "openai-compatible"
+
+models = [
+  "auto:free",
+  "claude-opus-4.7",
+  "claude-sonnet-4.6",
+  "claude-haiku-4.5",
+  "gpt-5.5",
+  "gpt-5.4",
+  "gpt-5.4-mini",
+  "grok-4.3",
+  "grok-4.20",
+  "gemini-3.1-pro-preview",
+  "gemini-3-flash-preview",
+  "gemini-3.1-flash-lite-preview",
+  "minimax-m3",
+  "qwen3.6-plus",
+]

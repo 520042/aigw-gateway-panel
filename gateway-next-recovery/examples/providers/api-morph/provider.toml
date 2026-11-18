@@ -1,0 +1,18 @@
+# Migrated from ../aigw2/providers/api-morph.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "api-morph"
+name = { default = "Morph LLM" }
+group = "official"
+login = "manual"
+base_url = "https://api.morphllm.com/v1"
+login_url = "https://morphllm.com"
+plugin_id = "openai-compatible"
+
+models = [
+  "morph-v3-large",
+  "morph-v3-fast",
+  "morph-qwen35-397b",
+  "morph-minimax27-230b",
+  "morph-qwen36-27b",
+  "morph-dsv4flash",
+]

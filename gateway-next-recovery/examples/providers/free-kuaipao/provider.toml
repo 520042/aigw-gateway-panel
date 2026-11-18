@@ -1,0 +1,24 @@
+# Migrated from ../aigw2/providers/free-kuaipao.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "free-kuaipao"
+name = { default = "快跑 API（公益）" }
+group = "free"
+login = "manual"
+base_url = "https://kuaipao.ai/v1"
+login_url = "https://kuaipao.ai/register?aff=tOJg"
+plugin_id = "openai-compatible"
+
+models = [
+  "claude-opus-5",
+  "claude-opus-4-8",
+  "claude-opus-4-7",
+  "claude-opus-4-6",
+  "claude-sonnet-5",
+  "claude-sonnet-4-6",
+  "claude-sonnet-4-5",
+  "claude-fable-5",
+  "gpt-6.1-sol",
+  "gpt-6-astra",
+  "gpt-6-sol",
+  "gpt-6-luna",
+]

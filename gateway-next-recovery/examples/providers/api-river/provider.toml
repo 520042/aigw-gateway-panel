@@ -1,0 +1,9 @@
+# Migrated from ../aigw2/providers/api-river.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "api-river"
+name = { default = "River" }
+group = "official"
+login = "manual"
+base_url = "https://api.river.ai/v1"
+login_url = "https://console.river.ai/keys"
+plugin_id = "openai-compatible"

@@ -1,0 +1,13 @@
+# Migrated from ../aigw2/providers/api-xkiro.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "api-xkiro"
+name = { default = "xKiro" }
+group = "official"
+login = "manual"
+base_url = "https://api.xkiro.com/v1"
+login_url = "https://xkiro.com/dashboard/api/keys"
+plugin_id = "openai-compatible"
+
+models = [
+  "qwen/qwen3.7-flash:free",
+]
