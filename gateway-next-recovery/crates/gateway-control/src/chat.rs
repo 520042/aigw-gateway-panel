@@ -907,7 +907,14 @@ fn push_frames(
                     }
                 }
                 match adapter.read(&value) {
-                    Ok(Some(read)) => aggregator.push_frame(read),
+                    // An adapter frame is held to the same size and tool-call
+                    // limits as an OpenAI-shaped one; `push_frame` now reports
+                    // them instead of dropping them.
+                    Ok(Some(read)) => {
+                        if let Err(error) = aggregator.push_frame(read) {
+                            return Some(error);
+                        }
+                    }
                     Ok(None) => continue,
                     Err(_) => return Some(INVALID_SSE),
                 }

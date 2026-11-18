@@ -1296,10 +1296,24 @@ impl OpenAiRelay {
         // that feature pins rustls 0.22, while this workspace already uses 0.23
         // through reqwest. Doing the TLS step here keeps one rustls version and
         // the same trust roots as HTTPS traffic.
-        let address = format!("{host}:{}", base.port_or_known_default().unwrap_or(443));
-        let tcp = tokio::net::TcpStream::connect(address.as_str())
-            .await
-            .map_err(|_| RelayError::new("upstream_unavailable", 502, true))?;
+        //
+        // The addresses come from `resolve_guarded`, not from connecting by
+        // hostname. A WebSocket handshake builds its own TCP stream and so
+        // bypasses reqwest's resolver entirely; connecting by name here would step
+        // straight around the SSRF guard that this same adapter's HTTP hops go
+        // through. Resolving first applies the same name checks, the same
+        // every-address validation and the same bounds to both transports.
+        let port = base.port_or_known_default().unwrap_or(443);
+        let candidates = security::resolve_guarded(host, port, source.allow_private).await?;
+        let mut connected = None;
+        for address in candidates {
+            if let Ok(stream) = tokio::net::TcpStream::connect(address).await {
+                connected = Some(stream);
+                break;
+            }
+        }
+        let tcp = connected
+            .ok_or_else(|| RelayError::new("upstream_unavailable", 502, true))?;
         // Both arms must yield one type: erase the transport behind a local
         // composite trait, because `AsyncRead + AsyncWrite` cannot be a trait
         // object on its own (neither is an auto trait).

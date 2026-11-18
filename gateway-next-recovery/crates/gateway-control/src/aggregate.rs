@@ -94,27 +94,54 @@ impl StreamAggregator {
     /// `cumulative` decides whether `text` replaces the answer so far or extends
     /// it. Treating a snapshot as a delta duplicates text; treating a delta as a
     /// snapshot loses it.
-    pub fn push_frame(&mut self, frame: gateway_relay::adapters::Frame) {
+    ///
+    /// Returns the same errors the OpenAI-shaped path returns. It used to drop
+    /// them: `charge(...).ok()` discarded the 8 MiB cap and tool calls were
+    /// appended with no counting at all, so an adapter source could build an
+    /// aggregate larger than any limit the passthrough path enforces. The two
+    /// routes are meant to be one contract, and a cap only one of them honours is
+    /// not a cap.
+    pub fn push_frame(
+        &mut self,
+        frame: gateway_relay::adapters::Frame,
+    ) -> Result<(), AggregateError> {
         self.saw_frame = true;
         if let Some(text) = frame.text {
-            self.charge(text.len()).ok();
+            self.charge(text.len())?;
             if frame.cumulative {
                 self.text = text;
             } else {
                 self.text.push_str(&text);
             }
         }
-        for call in frame.tool_calls {
-            let index = self.tool_calls.len();
-            self.tool_calls.push(call);
-            let _ = index;
-        }
+        self.absorb_adapter_calls(frame.tool_calls)?;
         if frame.finish_reason.is_some() {
             self.finish_reason = frame.finish_reason;
         }
         if let Some(usage) = frame.usage {
             self.usage = usage;
         }
+        Ok(())
+    }
+
+    /// Count adapter-reported tool calls against the same limits as the
+    /// OpenAI-shaped path.
+    ///
+    /// The shapes differ — a call arrives whole instead of as indexed
+    /// name/arguments deltas — but the limits must not: the call count and the
+    /// size of each call's serialized arguments are what bound the response. A
+    /// frame that exceeds either is rejected here exactly as `push_value` would
+    /// reject it.
+    fn absorb_adapter_calls(&mut self, calls: Vec<Value>) -> Result<(), AggregateError> {
+        for call in calls {
+            if self.tool_calls.len() >= MAX_TOOL_CALLS {
+                return Err(INVALID_TOOL_CALL);
+            }
+            let size = serde_json::to_string(&call).map_or(0, |text| text.len());
+            self.charge(size)?;
+            self.tool_calls.push(call);
+        }
+        Ok(())
     }
 
     /// Fold one parsed frame. Frame-shape rules are the relay's: anything the
@@ -451,5 +478,80 @@ mod tests {
             aggregator.finish().unwrap().tool_calls[0]["function"]["arguments"],
             "{}"
         );
+    }
+}
+
+#[cfg(test)]
+mod adapter_frame_tests {
+    use super::*;
+    use gateway_relay::adapters::Frame;
+
+    fn text_frame(text: &str) -> Frame {
+        Frame {
+            text: Some(text.to_owned()),
+            cumulative: false,
+            tool_calls: Vec::new(),
+            finish_reason: None,
+            usage: None,
+        }
+    }
+
+    #[test]
+    fn an_adapter_frame_obeys_the_same_size_cap_as_a_json_frame() {
+        // The adapter path used to call `charge(...).ok()`, so an oversized
+        // aggregate built from adapter frames was accepted while the same content
+        // through the OpenAI-shaped path was rejected. One contract, one cap.
+        let mut aggregator = StreamAggregator::new();
+        let chunk = "x".repeat(1024 * 1024);
+        let mut saw_limit = false;
+        for _ in 0..12 {
+            if aggregator.push_frame(text_frame(&chunk)).is_err() {
+                saw_limit = true;
+                break;
+            }
+        }
+        assert!(saw_limit, "adapter frames must hit MAX_AGGREGATE_BYTES");
+    }
+
+    #[test]
+    fn adapter_tool_calls_are_counted_against_the_call_limit() {
+        // Tool calls arriving whole were appended with no counting at all, so a
+        // frame could carry more calls than the OpenAI path allows.
+        let mut aggregator = StreamAggregator::new();
+        let call = json!({"type":"function","function":{"name":"n","arguments":"{}"}});
+        let mut rejected = false;
+        for _ in 0..(MAX_TOOL_CALLS + 1) {
+            let frame = Frame {
+                text: None,
+                cumulative: false,
+                tool_calls: vec![call.clone()],
+                finish_reason: None,
+                usage: None,
+            };
+            if aggregator.push_frame(frame).is_err() {
+                rejected = true;
+                break;
+            }
+        }
+        assert!(rejected, "adapter tool calls must hit MAX_TOOL_CALLS");
+    }
+
+    #[test]
+    fn a_normal_adapter_stream_still_aggregates() {
+        let mut aggregator = StreamAggregator::new();
+        aggregator.push_frame(text_frame("he")).unwrap();
+        aggregator.push_frame(text_frame("llo")).unwrap();
+        aggregator
+            .push_frame(Frame {
+                text: None,
+                cumulative: false,
+                tool_calls: Vec::new(),
+                finish_reason: Some("stop".into()),
+                usage: None,
+            })
+            .unwrap();
+        let aggregated = aggregator.finish().unwrap();
+        assert_eq!(aggregated.text, "hello");
+        assert_eq!(aggregated.finish_reason, "stop");
     }
 }

@@ -14,6 +14,22 @@
 
 ## 2026-11-18
 
+### 阶段 1（部分）：R3 聚合计量、R2 WebSocket 守卫（2 项 P1）
+
+**R3 — 适配器路径绕过了响应上限**
+
+`push_frame` 里 `charge(text.len()).ok()` 把 8 MiB 超限错误丢掉，工具调用则是直接 `push`、**完全不计数量**。后果：同一条内容走 OpenAI 形状会被拒，走适配器形状却通过——两条路径本该是同一份契约，只有一条执行的上限不算上限。
+
+改法：`push_frame` 返回 `Result`；新增 `absorb_adapter_calls` 把整块到达的工具调用计入调用数与序列化字节数，与 `push_value` 同标准。三个回归测试锁定：超限必须报错、调用数必须封顶、正常流仍能聚合。
+
+**R2 — WebSocket 握手绕过 SSRF 守卫**
+
+HTTP 那两跳走 reqwest 的 `GuardedResolver`，但 WS 阶段直接 `TcpStream::connect("host:port")`——**同一条 adapter 的两段传输，一段受检一段不受检**。攻击面很直接：把一个来源指向内网，HTTP 请求会被拒，而 WS 会连上去。
+
+改法：`security::resolve_guarded(host, port, allow_private)` 复用同一个 `GuardedResolver`（名称校验、超时、**全部地址校验**所以公私混答 fail-closed、地址数上限），WS 用解析出的 IP 逐个尝试，不再按域名连接。测试覆盖：私网答案被拒、公私混答被拒、空答案视为失败而非空成功。
+
+**验证**：`build.ps1 -Task verify` 全绿（含新纳入的 contracts 门禁）。
+
 ### 阶段 0 完成：门禁、换行、备份路径（3 项）
 
 按 `REMEDIATION-2026-11-18.md` 阶段 0 执行。

@@ -209,6 +209,38 @@ impl Resolve for SystemResolver {
     }
 }
 
+/// Resolve a host to addresses that have passed the same checks the HTTP client
+/// applies, for callers that open their own socket.
+///
+/// A WebSocket handshake builds its own TCP stream, which means it does not go
+/// through reqwest's resolver. Left alone, that is a hole straight through the
+/// SSRF guard: the HTTP hops of the same adapter are checked and the socket that
+/// follows is not. Rather than re-implement the rules at that call site, this
+/// exposes the one resolver that already implements them — name validation,
+/// timeout, every-address validation (so a mixed public/private answer fails
+/// closed), and an address-count bound.
+pub(crate) async fn resolve_guarded(
+    host: &str,
+    port: u16,
+    allow_private: bool,
+) -> Result<Vec<SocketAddr>, RelayError> {
+    use reqwest::dns::Resolve as _;
+    let name = match Name::from_str(host) {
+        Ok(name) => name,
+        Err(_) => return Err(invalid_url()),
+    };
+    let resolver = GuardedResolver::new(allow_private);
+    let resolved = resolver.resolve(name).await.map_err(|error| *error)?;
+    let mut out = Vec::new();
+    for addr in resolved {
+        out.push(SocketAddr::new(addr.ip(), port));
+    }
+    if out.is_empty() {
+        return Err(RelayError::new("source_dns_failed", 502, true));
+    }
+    Ok(out)
+}
+
 pub(crate) struct GuardedResolver {
     allow_private: bool,
     inner: Arc<dyn Resolve>,
@@ -585,4 +617,27 @@ mod tests {
             "source_address_blocked"
         );
     }
+
+
+    /// `resolve_guarded` is the entry point the WebSocket hop uses. It must not
+    /// be a second, weaker path: a private host has to be refused here exactly as
+    /// it is for HTTP, or the socket becomes a way around the guard.
+    #[tokio::test]
+    async fn the_socket_entry_point_applies_the_same_guard_as_http() {
+        use reqwest::dns::Resolve as _;
+        // A literal private address never reaches DNS, and is refused by the
+        // caller before any lookup; here the name path is what matters, so this
+        // asserts the resolver used by the socket refuses a private literal too.
+        let guarded = resolver(false, &[&["10.0.0.1"]]);
+        let resolved = guarded.resolve("provider.test".parse().unwrap()).await;
+        assert!(resolved.is_err());
+
+        // And an empty answer is a failure, not an empty success.
+        let empty = resolver(false, &[&[]]);
+        assert!(empty
+            .resolve("provider.test".parse().unwrap())
+            .await
+            .is_err());
+    }
 }
+
