@@ -3,11 +3,15 @@ export interface Source {
   id: string; name: string; base_url: string; auth_kind: AuthKind;
   /** Adapter plugin bound to this source, e.g. `openai-compatible`. */
   plugin_id: string;
+  provider_id?: string | null;
   enabled: boolean; allow_private: boolean; is_demo: boolean; models: string[];
   has_secret: boolean; status: string; last_error: string | null; updated_at: number;
 }
 export interface SourceInput {
-  name: string; base_url: string; auth_kind: AuthKind; plugin_id?: string; enabled: boolean;
+  name: string; base_url: string; auth_kind: AuthKind; plugin_id?: string;
+  /** Catalogue entry this source came from, when the operator picked one. */
+  provider_id?: string | null;
+  enabled: boolean;
   allow_private: boolean; models: string[]; secret?: string | null; clear_secret: boolean;
   verification?: VerificationSettings;
 }

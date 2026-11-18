@@ -109,7 +109,11 @@ export function SourceForm({ source, preset, onClose, onSaved }: SourceFormProps
     if (modelList.some(model => model.includes('@'))) { setValidation('invalidModel'); return; }
     if (verification.enabled && (source?.is_demo || !validVerificationSelection(verification.models, modelList))) { setValidation('verificationInvalid'); return; }
     const savedVerification = { enabled: !source?.is_demo && verification.enabled, models: verification.models.filter(model => modelList.includes(model)).slice(0, 20) };
-    mutation.mutate({ name: name.trim(), base_url: url.trim(), auth_kind: auth, plugin_id: selectedPlugin, enabled, allow_private: allowPrivate,
+    mutation.mutate({ name: name.trim(), base_url: url.trim(), auth_kind: auth, plugin_id: selectedPlugin,
+      // Only a new source records its catalogue origin; an edit keeps whatever is
+      // stored, so renaming a source cannot silently relink it to a plugin.
+      ...(source ? {} : { provider_id: preset?.id ?? null }),
+      enabled, allow_private: allowPrivate,
       models: modelList, secret: secret.trim() || undefined, clear_secret: clearSecret,
       ...(!source || verificationEdit || verificationQuery.data ? { verification: savedVerification } : {}) });
   }

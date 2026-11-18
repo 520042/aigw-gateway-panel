@@ -233,7 +233,9 @@ describe('bounded dynamic plugin fields', () => {
     fireEvent.submit(screen.getByTestId('source-form'));
     await waitFor(() => expect(save).toHaveBeenCalledOnce());
     expect(save.mock.calls[0][0]).toMatchObject({ auth_kind: 'bearer', secret: 'fresh-credential', base_url: 'https://upstream.example/v2', allow_private: false });
-    expect(Object.keys(save.mock.calls[0][0]).sort()).toEqual(['allow_private', 'auth_kind', 'base_url', 'clear_secret', 'enabled', 'models', 'name', 'plugin_id', 'secret', 'verification'].sort());
+    // `provider_id` is sent for a new source so the row records which catalogue
+    // entry produced it; an edit omits it.
+    expect(Object.keys(save.mock.calls[0][0]).sort()).toEqual(['allow_private', 'auth_kind', 'base_url', 'clear_secret', 'enabled', 'models', 'name', 'plugin_id', 'provider_id', 'secret', 'verification'].sort());
   });
 
   it('retains the stored secret only for the same adapter and clears drafts on every switch', async () => {
