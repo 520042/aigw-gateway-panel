@@ -84,6 +84,20 @@ struct Outcome {
 #[derive(Default)]
 pub struct LoginFlows {
     pending: Mutex<HashMap<String, Pending>>,
+    /// Ids currently being exchanged, one per flow.
+    ///
+    /// The pending map alone cannot express "someone is already talking to the
+    /// platform about this flow". Two concurrent polls both read a pending entry,
+    /// both exchange the same one-shot grant, and both then try to create an
+    /// account — the consume path only stopped the second *write*, not the second
+    /// network exchange. For WorkBuddy and Cline that grant is single-use, so the
+    /// duplicate exchange is either wasted or invalidates the first.
+    ///
+    /// Claiming under its own lock makes "check, then talk to the platform"
+    /// exclusive per flow; a caller that cannot claim answers `pending` instead of
+    /// calling out. The claim is always released, so a failed exchange can be
+    /// retried by a later poll rather than wedging the flow.
+    exchanging: Mutex<std::collections::HashSet<String>>,
 }
 
 impl LoginFlows {
@@ -98,10 +112,29 @@ impl LoginFlows {
         Ok(id)
     }
 
-    async fn get(&self, id: &str) -> Option<Pending> {
-        let pending = self.pending.lock().await;
-        let entry = pending.get(id)?;
-        (entry.created.elapsed() < PENDING_TTL).then(|| entry.clone())
+    /// Read a flow and claim exclusive right to exchange it with the platform.
+    ///
+    /// `None` means the flow is gone or expired. `Some(None)` means another poll
+    /// already holds the claim: answer `pending` and do not contact the platform.
+    async fn claim(&self, id: &str) -> Option<Option<Pending>> {
+        let entry = {
+            let pending = self.pending.lock().await;
+            let entry = pending.get(id)?;
+            if entry.created.elapsed() >= PENDING_TTL {
+                return None;
+            }
+            entry.clone()
+        };
+        let mut exchanging = self.exchanging.lock().await;
+        if !exchanging.insert(id.to_owned()) {
+            return Some(None);
+        }
+        Some(Some(entry))
+    }
+
+    async fn release(&self, id: &str) {
+        let mut exchanging = self.exchanging.lock().await;
+        exchanging.remove(id);
     }
 
     async fn set_outcome(&self, id: &str, outcome: Outcome) {
@@ -195,11 +228,24 @@ pub async fn poll(
     State(state): State<GatewayContext>,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
-    let Some(entry) = state.login_flows.get(&id).await else {
-        return Err(ApiError::new(410, "LOGIN_EXPIRED"));
+    // Claim the flow before reading it out for an exchange. Two polls arriving
+    // together used to both exchange the same one-shot grant; the loser either
+    // wasted it or invalidated the winner's token.
+    let entry = match state.login_flows.claim(&id).await {
+        None => return Err(ApiError::new(410, "LOGIN_EXPIRED")),
+        // Someone else is mid-exchange for this flow. Report pending rather than
+        // starting a second exchange, and do not touch the grant.
+        Some(None) => {
+            return Ok(Json(json!({
+                "status": "pending",
+                "poll_after_ms": POLL_INTERVAL.as_millis() as u64,
+            })))
+        }
+        Some(Some(entry)) => entry,
     };
     // A finished login was already turned into an account by an earlier poll.
     if entry.outcome.is_some() {
+        state.login_flows.release(&id).await;
         return Ok(Json(json!({"status": "authorized"})));
     }
     // Each platform answers its own poll; the shape of the exchange differs even
@@ -216,27 +262,37 @@ pub async fn poll(
             // Consume on success: one attempt yields one account, and a replayed
             // poll must not mint a second one from the same grant.
             let Some(finished) = state.login_flows.consume(&id).await else {
+                state.login_flows.release(&id).await;
                 return Err(ApiError::new(410, "LOGIN_EXPIRED"));
             };
-            let created = create_account(&state, &finished, &outcome).await?;
+            let created = create_account(&state, &finished, &outcome).await;
+            // The claim must be dropped whatever the account write did: a failed
+            // write should not make the flow un-pollable forever.
+            state.login_flows.release(&id).await;
+            let created = created?;
             Ok(Json(json!({
                 "status": "authorized",
                 "account": created,
             })))
         }
         // Still waiting: the platform returns no token until the operator
-        // finishes. Not an error.
-        // Still waiting. The authorize URL is returned again so a console that
-        // lost it (page reload, reopened tab) can show it without restarting the
-        // flow and orphaning the operator's in-progress login.
-        Ok(None) => Ok(Json(json!({
-            "status": "pending",
-            "authorize_url": entry.auth_url,
-            "poll_after_ms": POLL_INTERVAL.as_millis() as u64,
-        }))),
+        // finishes. Not an error, and the claim is released so the next poll can
+        // try again.
+        // The authorize URL is returned again so a console that lost it (page
+        // reload, reopened tab) can show it without restarting the flow and
+        // orphaning the operator's in-progress login.
+        Ok(None) => {
+            state.login_flows.release(&id).await;
+            Ok(Json(json!({
+                "status": "pending",
+                "authorize_url": entry.auth_url,
+                "poll_after_ms": POLL_INTERVAL.as_millis() as u64,
+            })))
+        }
         Err(error) => {
             // A transport failure is reported but the flow stays alive: the
             // operator may still be logging in and a blip should not cancel it.
+            state.login_flows.release(&id).await;
             Ok(Json(json!({
                 "status": "pending",
                 "authorize_url": entry.auth_url,
@@ -623,12 +679,13 @@ mod tests {
                 })
                 .await
                 .unwrap();
-            assert!(flows.get(&id).await.is_some());
+            assert!(matches!(flows.claim(&id).await, Some(Some(_))));
+            flows.release(&id).await;
             assert!(flows.consume(&id).await.is_some());
             // Second consume: gone, so a replayed poll cannot mint another
             // account from the same grant.
             assert!(flows.consume(&id).await.is_none());
-            assert!(flows.get(&id).await.is_none());
+            assert!(flows.claim(&id).await.is_none());
         });
     }
 
@@ -665,5 +722,34 @@ mod tests {
                 .await;
             assert!(overflow.is_err(), "the pending map must stay bounded");
         });
+    }
+
+    #[tokio::test]
+    async fn only_one_caller_can_exchange_a_flow_at_a_time() {
+        // The bug this guards: two polls both read the entry, both exchange the
+        // same one-shot grant, and the loser either wastes it or invalidates the
+        // winner's token. `claim` must hand the flow to exactly one caller.
+        let flows = LoginFlows::default();
+        let id = flows
+            .insert(Pending {
+                created: Instant::now(),
+                platform: PLATFORM_WORKBUDDY.to_owned(),
+                state: "state-1".into(),
+                auth_url: format!("{}/x", WorkBuddyConnector::ORIGIN),
+                name: "acct".into(),
+                outcome: None,
+            })
+            .await
+            .unwrap();
+        let first = flows.claim(&id).await;
+        assert!(matches!(first, Some(Some(_))), "first claim must win");
+        // A concurrent poll cannot claim while the first is exchanging.
+        let second = flows.claim(&id).await;
+        assert!(matches!(second, Some(None)), "second claim must be refused");
+        // Releasing lets the next poll try again, so a failed exchange is not a
+        // permanent wedge.
+        flows.release(&id).await;
+        let third = flows.claim(&id).await;
+        assert!(matches!(third, Some(Some(_))), "claim must be retryable");
     }
 }
