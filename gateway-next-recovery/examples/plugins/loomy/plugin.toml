@@ -42,6 +42,7 @@ description = { default = "The session token from the Loomy desktop app. Sent as
 
 [[source_schema.fields]]
 id = "base_url"
+default = "https://loomyad.xunfei.cn"
 label = { default = "Upstream base URL", translations = { "zh-CN" = "上游根地址" } }
 kind = "url"
 required = true

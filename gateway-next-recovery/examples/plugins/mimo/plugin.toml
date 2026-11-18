@@ -45,6 +45,7 @@ description = { default = "The whole Cookie header: serviceToken, userId and xia
 
 [[source_schema.fields]]
 id = "base_url"
+default = "https://aistudio.xiaomimimo.com"
 label = { default = "MiMo base URL", translations = { "zh-CN" = "MiMo 根地址" } }
 kind = "url"
 required = true

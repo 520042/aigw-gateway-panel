@@ -43,6 +43,7 @@ description = { default = "The accessToken from the Accio desktop app. Placed in
 
 [[source_schema.fields]]
 id = "base_url"
+default = "https://phoenix-gw.alibaba.com"
 label = { default = "Phoenix gateway URL", translations = { "zh-CN" = "Phoenix 网关地址" } }
 kind = "url"
 required = true

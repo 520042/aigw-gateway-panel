@@ -44,6 +44,7 @@ description = { default = "The accessToken from the Trae client's authorization 
 
 [[source_schema.fields]]
 id = "base_url"
+default = "https://trae-api-cn.mchost.guru"
 label = { default = "Trae API origin", translations = { "zh-CN" = "Trae API 根地址" } }
 kind = "url"
 required = true

@@ -37,6 +37,7 @@ description = { default = "Cookie header containing hy_user and hy_token.", tran
 
 [[source_schema.fields]]
 id = "base_url"
+default = "https://yuanbao.tencent.com"
 label = { default = "API origin", translations = { "zh-CN" = "API 根地址" } }
 kind = "url"
 required = true

@@ -14,6 +14,8 @@ pub const API_VERSION: u32 = 1;
 
 const MAX_ID_LEN: usize = 64;
 const MAX_TEXT_LEN: usize = 4096;
+/// A field default is a URL or a short literal, never a payload.
+const MAX_FIELD_DEFAULT_LEN: usize = 2048;
 
 /// A stable plugin identifier (for example, `openai-compatible`).
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -224,6 +226,16 @@ pub struct FieldSchema {
     pub sensitive: bool,
     #[serde(default)]
     pub description: Option<LocalizedText>,
+    /// A non-secret value the manifest already knows, offered as the field's
+    /// starting value so the operator does not have to look it up.
+    ///
+    /// This exists because a built-in adapter's vendor origin is a fact the
+    /// manifest author already knows: nineteen manifests named their host only
+    /// in prose, so adding one of those sources meant copying a URL out of a
+    /// hint by hand. A default is a starting value, not a constraint — the
+    /// operator can still change it and the host validates whatever is saved.
+    #[serde(default)]
+    pub default: Option<String>,
 }
 
 impl FieldSchema {
@@ -234,6 +246,21 @@ impl FieldSchema {
             "allow_private" => Some(FieldBinding::AllowPrivate),
             _ => None,
         })
+    }
+
+    /// The value a new source starts with, or `None`.
+    ///
+    /// Nothing is returned for a sensitive field whatever the manifest says:
+    /// the one place a default would be most convenient (a credential) is the
+    /// one place it must never be honoured. A default that shipped in a manifest
+    /// would be a working credential inside the binary and in source control.
+    pub fn initial_value(&self) -> Option<&str> {
+        if self.sensitive {
+            return None;
+        }
+        self.default
+            .as_deref()
+            .filter(|value| !value.trim().is_empty())
     }
 
     fn validate(&self, location: &str) -> Result<(), PluginError> {
@@ -260,8 +287,69 @@ impl FieldSchema {
                 field: self.id.clone(),
             });
         }
+        // A default is shipped inside the binary, so it may never look like a
+        // credential. `initial_value` also refuses sensitive fields; rejecting
+        // it here turns a manifest author's mistake into a load failure instead
+        // of a silently ignored line.
+        if let Some(default) = &self.default {
+            if self.sensitive || self.kind == FieldKind::Secret || looks_sensitive(&self.id) {
+                return Err(PluginError::InvalidField {
+                    field: self.id.clone(),
+                    reason: "a secret field cannot carry a default".into(),
+                });
+            }
+            if default.trim().is_empty() || default.len() > MAX_FIELD_DEFAULT_LEN {
+                return Err(PluginError::InvalidField {
+                    field: self.id.clone(),
+                    reason: "invalid field default".into(),
+                });
+            }
+            if default.chars().any(char::is_control) {
+                return Err(PluginError::InvalidField {
+                    field: self.id.clone(),
+                    reason: "field default contains control characters".into(),
+                });
+            }
+            // A base URL default is a destination, so it gets the same syntax
+            // rule the host applies to a saved source: an unusable default would
+            // fail at save time with a message that points at the operator
+            // rather than at the manifest.
+            if self.effective_binding() == Some(FieldBinding::BaseUrl) && !is_http_url(default) {
+                return Err(PluginError::InvalidField {
+                    field: self.id.clone(),
+                    reason: "base URL default must be an http(s) URL".into(),
+                });
+            }
+            // A select default that is not one of its own options can never be
+            // chosen, so it would render as an invalid selection.
+            if let FieldKind::Select { options } = &self.kind {
+                if !options.iter().any(|option| option == default) {
+                    return Err(PluginError::InvalidField {
+                        field: self.id.clone(),
+                        reason: "select default must be one of its options".into(),
+                    });
+                }
+            }
+        }
         Ok(())
     }
+}
+
+/// Syntax-only check: a scheme, a host and no whitespace. Reachability is not a
+/// manifest property, and the guarded resolver decides that at call time.
+fn is_http_url(value: &str) -> bool {
+    let trimmed = value.trim();
+    if trimmed != value || trimmed.chars().any(char::is_whitespace) {
+        return false;
+    }
+    let Some(rest) = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("http://"))
+    else {
+        return false;
+    };
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    !host.is_empty() && !host.starts_with('@') && !host.contains('@')
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -671,6 +759,7 @@ impl PluginDescriptor {
             required,
             sensitive,
             description: None,
+            default: None,
         };
         let mut auth = self.auth_schema.clone();
         let mut source = self.source_schema.clone();
@@ -1142,6 +1231,7 @@ mod tests {
                 required: true,
                 sensitive: true,
                 description: None,
+                default: None,
             }],
         };
         descriptor
@@ -1173,6 +1263,7 @@ mod tests {
             required: true,
             sensitive: false,
             description: None,
+            default: None,
         };
         let mut d = descriptor();
         d.source_schema.fields = vec![field(), field()];

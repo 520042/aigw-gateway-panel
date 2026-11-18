@@ -40,6 +40,7 @@ description = { default = "Full Cookie header from a doubao.com session.", trans
 
 [[source_schema.fields]]
 id = "base_url"
+default = "https://www.doubao.com"
 label = { default = "API origin", translations = { "zh-CN" = "API 根地址" } }
 kind = "url"
 required = true

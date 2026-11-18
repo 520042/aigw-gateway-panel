@@ -36,6 +36,7 @@ description = { default = "Issued at https://zcode.z.ai. Sent as a bearer token.
 
 [[source_schema.fields]]
 id = "base_url"
+default = "https://open.bigmodel.cn/api/coding/paas/v4"
 label = { default = "Upstream base URL", translations = { "zh-CN" = "上游根地址" } }
 kind = "url"
 required = true

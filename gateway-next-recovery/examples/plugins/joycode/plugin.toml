@@ -40,6 +40,7 @@ description = { default = "The account's ptKey from the JoyCode IDE. Optionally 
 
 [[source_schema.fields]]
 id = "base_url"
+default = "https://api-ai.jd.com"
 label = { default = "Upstream base URL", translations = { "zh-CN" = "上游根地址" } }
 kind = "url"
 required = true

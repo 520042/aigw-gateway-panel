@@ -44,6 +44,7 @@ description = { default = "Personal access token, optionally followed by :user_i
 
 [[source_schema.fields]]
 id = "base_url"
+default = "https://api.coze.cn"
 label = { default = "Coze API base", translations = { "zh-CN" = "Coze API 根地址" } }
 kind = "url"
 required = true

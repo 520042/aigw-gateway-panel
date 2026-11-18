@@ -35,6 +35,7 @@ description = { default = "Your own upstream API key.", translations = { "zh-CN"
 
 [[source_schema.fields]]
 id = "base_url"
+default = "https://api.openai.com/v1"
 label = { default = "API origin", translations = { "zh-CN" = "API 根地址" } }
 kind = "url"
 required = true

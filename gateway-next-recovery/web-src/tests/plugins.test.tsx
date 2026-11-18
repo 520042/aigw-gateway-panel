@@ -8,7 +8,7 @@ import { SourceCard } from '../src/pages/sources/SourceCard';
 import { SourceForm } from '../src/pages/sources/SourceForm';
 import { api } from '../src/lib/api';
 import type { Plugin, PluginField, PluginList, Source } from '../src/lib/types';
-import { fieldBinding, pluginFields, pluginSchemaSupported, validatePluginFields } from '../src/lib/pluginFields';
+import { authKindFor, defaultBaseUrl, fieldBinding, fixedModels, pluginFields, pluginSchemaSupported, validatePluginFields } from '../src/lib/pluginFields';
 import { translate } from '../src/i18n';
 
 beforeAll(() => {
@@ -114,9 +114,9 @@ describe('source plugin binding', () => {
     expect(values).not.toContain('vectors-only');
     fireEvent.change(select, { target: { value: 'other-adapter' } });
     fireEvent.change(screen.getByTestId('source-name'), { target: { value: 'Bound' } });
-    // Bearer is the default auth kind; without a secret the form correctly
-    // refuses to save, so this test uses the no-auth path it is not about.
-    fireEvent.change(screen.getByRole('combobox', { name: '认证方式' }), { target: { value: 'none' } });
+    // This adapter declares a required secret, and the form now derives
+    // `auth_kind` from that; supply it rather than toggling a selector.
+    fireEvent.change(screen.getByTestId('source-secret'), { target: { value: 'other-credential' } });
     fireEvent.change(screen.getByTestId('source-url'), { target: { value: 'https://alpha.example/v1' } });
     fireEvent.change(screen.getByTestId('source-models'), { target: { value: 'model-a' } });
     fireEvent.submit(screen.getByTestId('source-form'));
@@ -159,7 +159,6 @@ describe('source plugin binding', () => {
     const select = await screen.findByTestId('source-plugin') as HTMLSelectElement;
     await waitFor(() => expect(select.value).toBe('openai-compatible'));
     fireEvent.change(screen.getByTestId('source-name'), { target: { value: 'New' } });
-    fireEvent.change(screen.getByRole('combobox', { name: '认证方式' }), { target: { value: 'none' } });
     fireEvent.change(screen.getByTestId('source-url'), { target: { value: 'https://alpha.example/v1' } });
     fireEvent.submit(screen.getByTestId('source-form'));
     await waitFor(() => expect(save).toHaveBeenCalled());
@@ -196,7 +195,11 @@ describe('bounded dynamic plugin fields', () => {
     await screen.findByText('协议适配器 · openai-compatible');
     expect(screen.getByLabelText('服务端点 · 必填')).toBeTruthy();
     expect(screen.getByLabelText('协议凭据 · 必填')).toBeTruthy();
-    expect(screen.getByLabelText('Private routing · 必填')).toBeTruthy();
+    // The private-network opt-in is real but no longer sits among the connection
+    // fields: it lives behind the advanced disclosure, so it is present in the
+    // DOM yet not a field the operator trips over while onboarding a source.
+    expect(screen.getByTestId('source-private')).toBeTruthy();
+    expect(screen.getByText('高级选项')).toBeTruthy();
     expect(screen.getByText(/通过 x-api-key 发送/)).toBeTruthy();
     fillDraft();
     const secret = screen.getByTestId('source-secret') as HTMLInputElement;
@@ -223,9 +226,9 @@ describe('bounded dynamic plugin fields', () => {
     fireEvent.submit(screen.getByTestId('source-form'));
     expect(save).not.toHaveBeenCalled();
     expect(screen.getByRole('alert').textContent).toContain('请输入密钥');
-    fireEvent.change(screen.getByRole('combobox', { name: '认证方式' }), { target: { value: 'none' } });
+    // A required secret is now the *only* thing that decides `auth_kind`, so
+    // submitting without one must keep failing; there is no selector to flip.
     fireEvent.submit(screen.getByTestId('source-form')); expect(save).not.toHaveBeenCalled();
-    fireEvent.change(screen.getByRole('combobox', { name: '认证方式' }), { target: { value: 'bearer' } });
     fireEvent.change(screen.getByTestId('source-secret'), { target: { value: 'fresh-credential' } });
     fireEvent.submit(screen.getByTestId('source-form'));
     await waitFor(() => expect(save).toHaveBeenCalledOnce());
@@ -328,5 +331,41 @@ describe('host schema safety helpers', () => {
     expect(pluginSchemaSupported(p, fields.map(field => ({ ...field, id: 'duplicate' })))).toBe(false);
     expect(pluginSchemaSupported(p, fields.filter(field => fieldBinding(field) !== 'base_url'))).toBe(false);
     expect(pluginSchemaSupported({ ...p, protocol_profile: { ...p.protocol_profile!, auth_placement: 'none' } }, fields)).toBe(false);
+  });
+});
+
+describe('derived authentication kind', () => {
+  const t = (key: Parameters<typeof translate>[1]) => translate('en', key);
+  const api = () => plugin({ source_schema: { fields: [] }, auth_schema: { fields: [] } });
+  it('follows the schema instead of asking the operator', () => {
+    // No secret field at all: an anonymous lane attaches nothing.
+    const anonymous = plugin({ source_schema: { fields: [] }, auth_schema: { fields: [] } });
+    anonymous.auth_schema = { fields: [] };
+    const anonymousFields = pluginFields({ ...anonymous, auth_schema: { fields: [{ id: 'api_key', label: { default: 'K' }, kind: 'secret', required: false, sensitive: true, binding: 'secret' }] } }, t)
+      .filter(field => fieldBinding(field) !== 'secret');
+    expect(authKindFor(anonymous, anonymousFields, '')).toBe('none');
+    // A required secret always travels, whatever the placement.
+    const required = pluginFields(schemaPlugin(), t);
+    expect(authKindFor(schemaPlugin(), required, 'typed')).toBe('bearer');
+    // An optional secret is the keyless-local-endpoint case, so the value decides.
+    expect(authKindFor(api(), pluginFields(api(), t), '')).toBe('none');
+    expect(authKindFor(api(), pluginFields(api(), t), 'typed')).toBe('bearer');
+  });
+  it('never claims a credential a built-in adapter places itself', () => {
+    // `auth_placement = none` on a built-in adapter means the host adds no
+    // header; the adapter still needs the credential it was given.
+    const builtin = schemaPlugin({ adapter_kind: 'builtin', protocol_profile: { chat_path: 'c', models_path: 'm', auth_placement: 'none' } });
+    expect(authKindFor(builtin, pluginFields(builtin, t), 'typed')).toBe('bearer');
+  });
+  it('fills the vendor origin from the manifest and keeps a closed model list pickable', () => {
+    const withDefault = schemaPlugin({
+      source_schema: { fields: [{ id: 'base_url', binding: 'base_url', label: { default: 'Endpoint' }, kind: 'url', required: true, sensitive: false, default: 'https://vendor.example/v1' }] },
+      model_policy: { allow_custom: false, models: ['only-a', 'only-b'] },
+    });
+    expect(defaultBaseUrl(withDefault)).toBe('https://vendor.example/v1');
+    expect(fixedModels(withDefault)).toEqual(['only-a', 'only-b']);
+    // An open policy keeps the free-text box: any name is allowed.
+    expect(fixedModels(plugin({ model_policy: { allow_custom: true, models: ['x'] } }))).toEqual([]);
+    expect(defaultBaseUrl(plugin())).toBe('');
   });
 });

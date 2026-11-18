@@ -40,6 +40,7 @@ description = { default = "chat.deepseek.com web token (bare, JSON, or token= co
 
 [[source_schema.fields]]
 id = "base_url"
+default = "https://chat.deepseek.com/api"
 label = { default = "API origin", translations = { "zh-CN" = "API 根地址" } }
 kind = "url"
 required = true

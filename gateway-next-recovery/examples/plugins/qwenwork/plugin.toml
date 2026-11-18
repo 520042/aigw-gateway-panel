@@ -36,6 +36,7 @@ description = { default = "Issued at https://qwenwork.cn/signin. Sent as a beare
 
 [[source_schema.fields]]
 id = "base_url"
+default = "https://qwenwork.cn"
 label = { default = "Upstream base URL", translations = { "zh-CN" = "上游根地址" } }
 kind = "url"
 required = true

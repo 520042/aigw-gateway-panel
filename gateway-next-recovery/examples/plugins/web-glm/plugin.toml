@@ -47,6 +47,7 @@ description = { default = "The whole Cookie header from a logged-in chatglm.cn s
 
 [[source_schema.fields]]
 id = "base_url"
+default = "https://chatglm.cn/chatglm"
 label = { default = "Upstream base URL", translations = { "zh-CN" = "上游根地址" } }
 kind = "url"
 required = true

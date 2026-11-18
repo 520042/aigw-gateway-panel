@@ -6,8 +6,8 @@
 //! bad file can be reported to the console without echoing its contents.
 
 use gateway_plugin_api::{
-    AuthSchema, LocalizedText, PluginDescriptor, PluginError, PluginHealth, PluginHealthStatus,
-    PluginId, ProtocolProfile, SourceSchema,
+    AuthSchema, LocalizedText, ModelPolicy, PluginDescriptor, PluginError, PluginHealth,
+    PluginHealthStatus, PluginId, ProtocolProfile, SourceSchema,
 };
 use serde::Serialize;
 use std::{
@@ -128,6 +128,10 @@ pub struct PluginSummary {
     pub auth_schema: AuthSchema,
     pub source_schema: SourceSchema,
     pub protocol_profile: ProtocolProfile,
+    /// Which model names this profile accepts. A profile with
+    /// `allow_custom = false` is a closed list, so the console shows those names
+    /// as choices rather than a free-text box that can only fail.
+    pub model_policy: ModelPolicy,
     pub runnable: bool,
     pub unavailable_reason: Option<String>,
 }
@@ -518,6 +522,10 @@ fn plugin_summary(registration: &PluginRegistration) -> PluginSummary {
         auth_schema,
         source_schema,
         protocol_profile: descriptor.protocol_profile.clone(),
+        // The console needs this to offer a model picker instead of a free-text
+        // box: with `allow_custom = false` only these names are accepted, and a
+        // hand-typed guess fails at save time with PLUGIN_MODEL_NOT_ALLOWED.
+        model_policy: descriptor.model_policy.clone(),
         runnable: unavailable_reason.is_none(),
         unavailable_reason: unavailable_reason.map(str::to_owned),
     }

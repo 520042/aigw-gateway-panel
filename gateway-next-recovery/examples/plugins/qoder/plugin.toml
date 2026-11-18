@@ -43,6 +43,7 @@ description = { default = "Qoder access token (dt- prefix).", translations = { "
 
 [[source_schema.fields]]
 id = "base_url"
+default = "https://api1.qoder.sh"
 label = { default = "API origin", translations = { "zh-CN" = "API 根地址" } }
 kind = "url"
 required = true

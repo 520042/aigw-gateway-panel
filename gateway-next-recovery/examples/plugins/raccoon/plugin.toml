@@ -38,6 +38,7 @@ description = { default = "access_token from the WeChat mini-program login (vali
 
 [[source_schema.fields]]
 id = "base_url"
+default = "https://xiaohuanxiong.com"
 label = { default = "API origin", translations = { "zh-CN" = "API 根地址" } }
 kind = "url"
 required = true

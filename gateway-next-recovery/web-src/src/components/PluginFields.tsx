@@ -20,7 +20,10 @@ export function PluginFields({ fields, values, auth, hasStoredSecret, pluginId, 
     const label = `${pluginText(field.label, language, field.id)}${field.required ? ` · ${t('required')}` : ''}`;
     const hint = pluginText(field.description, language);
     if (!supported || !binding) return <div className="span-all" key={`${field.id}-${index}`}><Field label={label} hint={t('pluginUnsupportedFields')}><input disabled value="" readOnly /></Field></div>;
-    if (binding === 'allow_private') return <div className="span-all" key={`${field.id}-${index}`}><label className="check-label"><input data-testid="source-private" type="checkbox" checked={values.allow_private} onChange={event => onChange(binding, event.target.checked)} />{label}</label><p className="hint">{hint || t('privateHint')}</p></div>;
+    // The private-network opt-in is rendered by the form, inside its advanced
+    // disclosure: it loosens an SSRF guard, so it does not sit among the
+    // connection fields where a stray tick looks harmless.
+    if (binding === 'allow_private') return null;
 
     // An anonymous lane has nothing to type. Showing a disabled password box
     // makes operators think a credential is missing, so say it is not needed.
@@ -51,8 +54,12 @@ export function PluginFields({ fields, values, auth, hasStoredSecret, pluginId, 
               : 'secretHint');
     const showsSecret = !optional || auth !== 'none';
     if (binding === 'base_url') {
+      // When the manifest default is already in the field, a hint that repeats
+      // the same URL adds a line of noise under every source. Show the hint only
+      // when it says something the value does not.
+      const urlHint = hint && hint.trim() !== values.base_url.trim() ? hint : t('urlHint');
       return <div className="span-all" key={`${field.id}-${index}`}>
-        <Field label={label} hint={hint || t('urlHint')}>
+        <Field label={label} hint={urlHint}>
           <input data-testid="source-url" aria-label={label} type="url" value={values.base_url}
             onChange={event => onChange('base_url', event.target.value)} required
             autoComplete="off" spellCheck={false} placeholder="https://api.example.com/v1" />

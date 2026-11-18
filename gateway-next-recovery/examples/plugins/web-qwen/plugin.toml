@@ -42,6 +42,7 @@ description = { default = '{"token":"…","cookies":"…"} from a logged-in chat
 
 [[source_schema.fields]]
 id = "base_url"
+default = "https://chat.qwen.ai"
 label = { default = "Qwen AI base URL", translations = { "zh-CN" = "Qwen AI 根地址" } }
 kind = "url"
 required = true

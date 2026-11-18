@@ -42,6 +42,7 @@ description = { default = "The OrcaTerm account access token.", translations = {
 
 [[source_schema.fields]]
 id = "base_url"
+default = "https://lightai.cloud.tencent.com"
 label = { default = "OrcaTerm API origin", translations = { "zh-CN" = "OrcaTerm API 根地址" } }
 kind = "url"
 required = true

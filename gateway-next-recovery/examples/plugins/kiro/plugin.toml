@@ -38,6 +38,7 @@ description = { default = "Kiro client export JSON with accessToken and profileA
 
 [[source_schema.fields]]
 id = "base_url"
+default = "https://q.us-east-1.amazonaws.com"
 label = { default = "API origin", translations = { "zh-CN" = "API 根地址" } }
 kind = "url"
 required = true

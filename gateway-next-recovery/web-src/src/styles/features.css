@@ -7,7 +7,15 @@
 .tool-card pre { margin-block: 10px; max-height: 240px; overflow: auto; font-size: 11px; }
 .tool-card textarea { min-height: 80px; }
 .manual-tools { margin-block: 16px; }
-.source-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 450px), 1fr)); align-items: start; gap: 16px; }
+/* Two columns, from one breakpoint up, and never a third.
+   `auto-fit` used to choose the column count, which made the card width
+   non-monotonic: a 1536px window gave two 620px cards, and a *wider* 1680px
+   window gave three 456px cards — the card lost 26% because the window grew.
+   The page itself is capped at 1450px, so a third column can never be
+   comfortable there anyway. One breakpoint keeps width a function of window
+   width in one direction only. */
+.source-grid { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 16px; }
+@media (min-width: 940px) { .source-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .plugin-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); align-items: start; gap: 16px; }
 .plugin-card { display: flex; flex-direction: column; gap: 14px; background: var(--gradient-surface); }
 .plugin-header { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
@@ -25,9 +33,30 @@
 .source-identity { flex: 1; min-width: 0; }
 .source-identity h2 { margin-bottom: 3px; }
 .source-identity code { font-size: 11px; color: var(--muted); word-break: break-word; }
-.source-meta { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 10px; color: var(--muted); }
-.model-tags { display: flex; flex-wrap: wrap; gap: 6px; max-height: 140px; overflow-y: auto; }
-.model-tags code { display: inline-block; padding: 3px 7px; background: var(--code); color: var(--accent-text); border: 1px solid var(--border); border-radius: 5px; max-width: 100%; word-break: break-word; }
+.source-meta { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 11px; color: var(--muted); }
+/* One model per row, full width, and the card grows to fit.
+   A wrapping chip strip could not hold a two-line verification block: the same
+   row measured 289px for one model and 61px for the next, and a three-model
+   list needed an inner 140px scroller — a scrollbar inside a card that itself
+   sits in a scrolling page. Rows remove the nested scroll entirely: at every
+   width from 1280 to 1920 no card had to scroll internally.
+
+   `display: contents` lifts the badge and detail block out of ModelVerification's
+   own column, so the status sits beside the model name where the eye compares
+   rows, and only the detail line takes the full width. A fixed name column left
+   a 190px gutter between a 4-character model name and its verdict. */
+.model-list { display: flex; flex-direction: column; gap: 8px; }
+.model-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 5px 10px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-subtle); }
+.model-row > code { flex: none; padding: 2px 7px; background: var(--code); color: var(--accent-text); border: 1px solid var(--border); border-radius: 5px; font-size: 11px; max-width: 100%; word-break: break-word; }
+.model-row > .stack { display: contents; }
+.model-row .badges { flex: none; align-items: baseline; }
+.model-row .hint { flex: 1 1 100%; display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 2px 16px; }
+.model-row .hint > span { min-width: 0; word-break: break-word; }
+/* A request id is ~32 characters of fixed-width text. Sharing a column with
+   the "请求 ID:" label pushed it onto its own line at every card width, so the
+   line exists only to say "Request ID:" on one row and show it on the next.
+   The .block marker is the component's own signal for a full-width line. */
+.model-row .hint > .block { grid-column: 1 / -1; }
 .source-actions { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; border-top: 1px solid var(--border); padding-top: 13px; }
 .source-test { display: flex; gap: 7px; align-items: center; min-width: 0; max-width: 100%; }
 .source-test select { width: 165px; font-size: 11px; padding: 6px; }

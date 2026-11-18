@@ -38,6 +38,7 @@ description = { default = "accessToken obtained from the OAuth exchange.", trans
 
 [[source_schema.fields]]
 id = "base_url"
+default = "https://lobsterai-server.youdao.com/api/proxy/v1"
 label = { default = "API origin", translations = { "zh-CN" = "API 根地址" } }
 kind = "url"
 required = true

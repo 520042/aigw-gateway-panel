@@ -1,17 +1,20 @@
 import { useMutation } from '@tanstack/react-query';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api } from '../../lib/api';
 import { refreshSources, refreshVerification, usePlugins, useVerification } from '../../lib/queries';
 import { ModelSelection } from '../../components/Verification';
 import { parseModels, validVerificationSelection } from '../../lib/verification';
 import type { VerificationSettings } from '../../lib/types';
-import type { AuthKind, Source, SourceInput } from '../../lib/types';
+import type { Source, SourceInput } from '../../lib/types';
 import type { MessageKey } from '../../i18n';
 import { usePreferences } from '../../components/Preferences';
 import { Modal } from '../../components/Modal';
 import { ErrorNotice, Field } from '../../components/UI';
 import { PluginFields } from '../../components/PluginFields';
-import { fieldBinding, pluginFields, pluginRunnable, pluginSchemaSupported, pluginText, validatePluginFields } from '../../lib/pluginFields';
+import {
+  authKindFor, defaultBaseUrl, fieldBinding, fixedModels, pluginFields, pluginRunnable,
+  pluginSchemaSupported, pluginText, validatePluginFields,
+} from '../../lib/pluginFields';
 import { sanitize } from '../../lib/format';
 
 export interface SourceFormProps { source?: Source; onClose: () => void; onSaved: () => void }
@@ -20,7 +23,6 @@ export function SourceForm({ source, onClose, onSaved }: SourceFormProps) {
   const plugins = usePlugins();
   const [name, setName] = useState(source?.name ?? '');
   const [url, setUrl] = useState(source?.base_url ?? '');
-  const [auth, setAuth] = useState<AuthKind>(source?.auth_kind ?? 'bearer');
   const [pluginId, setPluginId] = useState(source?.plugin_id ?? '');
   const [secret, setSecret] = useState('');
   const [models, setModels] = useState(source?.models.join('\n') ?? '');
@@ -44,23 +46,44 @@ export function SourceForm({ source, onClose, onSaved }: SourceFormProps) {
   const [pluginChanged, setPluginChanged] = useState(false);
   const retainSecret = Boolean(source?.has_secret && !clearSecret && !pluginChanged);
   const values = { base_url: url, secret, allow_private: allowPrivate };
+  // Placement, auth kind and the fixed model list are all derived from the
+  // manifest. A selector for any of them duplicated the schema and, for the two
+  // profiles with an optional credential, actively disagreed with it.
+  const auth = authKindFor(descriptor, fields, retainSecret ? 'stored' : secret);
   const placement = descriptor?.protocol_profile?.auth_placement ?? 'bearer';
-  // A built-in adapter places the credential itself, so `auth_placement = none`
-  // means "the host must not add a header", not "this source needs no
-  // credential". Switch the selector to "no auth" only when the schema really
-  // declares no required secret; otherwise the form would demand a key it had
-  // just disabled.
-  const adapterOwnsCredential = descriptor?.adapter_kind === 'builtin'
-    && (descriptor?.auth_schema?.fields ?? []).some(field => fieldBinding(field) === 'secret' && field.required);
-  const authHint = placement === 'header' ? t('pluginHeaderAuth', { header: sanitize(descriptor?.protocol_profile?.auth_header ?? '') })
-    : t(placement === 'none' && !adapterOwnsCredential ? 'pluginNoAuth' : 'pluginBearerAuth');
+  const lockedModels = fixedModels(descriptor);
+  const authHint = placement === 'header'
+    ? t('pluginHeaderAuth', { header: sanitize(descriptor?.protocol_profile?.auth_header ?? '') })
+    : t(auth === 'none' ? 'pluginNoAuth' : 'pluginBearerAuth');
+  // A profile with a known vendor origin fills it in, so adding that source is
+  // "pick the adapter, paste the key". The value stays editable: it is a
+  // starting point, and the host still validates whatever is saved.
+  const appliedDefault = useRef('');
+  useEffect(() => {
+    if (source) return;
+    if (!descriptor || url) return;
+    const known = defaultBaseUrl(descriptor);
+    if (!known || appliedDefault.current === selectedPlugin) return;
+    appliedDefault.current = selectedPlugin;
+    setUrl(known);
+  }, [descriptor, selectedPlugin, source, url]);
+  // A closed model list is a set of choices, not a text box. Typing a name that
+  // is not on it fails at save time with PLUGIN_MODEL_NOT_ALLOWED, which the
+  // operator cannot act on from a free-text field.
+  const pickFixed = (model: string, checked: boolean) => {
+    const next = checked ? [...modelList, model] : modelList.filter(item => item !== model);
+    setModels(next.join('\n'));
+  };
   function changePlugin(id: string) {
     setPluginId(id); setSecret(''); setPluginChanged(true); setClearSecret(Boolean(source?.has_secret));
+    // Switching adapter replaces the destination with the new profile's own
+    // origin; keeping the previous vendor's URL would send the credential to the
+    // wrong host.
     const next = availablePlugins.find(plugin => plugin.id === id);
-    const nextFields = next?.auth_schema?.fields ?? [];
-    const nextNeedsSecret = nextFields.some(field => fieldBinding(field) === 'secret' && field.required);
-    const nextOwns = next?.adapter_kind === 'builtin' && nextNeedsSecret;
-    if (next?.protocol_profile) setAuth(next.protocol_profile.auth_placement === 'none' && !nextOwns ? 'none' : 'bearer');
+    const known = defaultBaseUrl(next);
+    if (known) setUrl(known); else if (!source) setUrl('');
+    const nextFixed = fixedModels(next);
+    if (nextFixed.length) setModels(nextFixed.join('\n'));
   }
   const [validation, setValidation] = useState<MessageKey | null>(null);
   const mutation = useMutation({
@@ -75,10 +98,6 @@ export function SourceForm({ source, onClose, onSaved }: SourceFormProps) {
     if (!name.trim()) { setValidation('pluginRequiredFields'); return; }
     const fieldError = validatePluginFields(fields, values, auth, retainSecret);
     if (fieldError) { setValidation(fieldError); return; }
-    // "none" placement only means the host adds no header; an adapter that sends
-    // the credential itself still needs it, so the selector must stay on bearer
-    // for those and the no-auth rule applies only to credential-free profiles.
-    if (placement === 'none' && !adapterOwnsCredential && auth !== 'none') { setValidation('pluginNoAuth'); return; }
     const modelList = parseModels(models);
     if (modelList.some(model => model.includes('@'))) { setValidation('invalidModel'); return; }
     if (verification.enabled && (source?.is_demo || !validVerificationSelection(verification.models, modelList))) { setValidation('verificationInvalid'); return; }
@@ -91,15 +110,14 @@ export function SourceForm({ source, onClose, onSaved }: SourceFormProps) {
     <form className="modal-body stack" data-testid="source-form" onSubmit={submit}>
       <fieldset disabled={mutation.isPending} className="form-grid">
         <Field label={t('sourceName')}><input data-testid="source-name" autoFocus value={name} onChange={event => setName(event.target.value)} placeholder={t('namePlaceholder')} required maxLength={120} /></Field>
-        <Field label={t('authKind')} hint={authHint}><select aria-label={t('authKind')} value={auth} onChange={event => setAuth(event.target.value as AuthKind)}><option value="bearer">{t('bearer')}</option><option value="none">{t('noAuth')}</option></select></Field>
         <div className="span-all"><Field label={t('plugin')} hint={t('pluginHint')}>
           <select data-testid="source-plugin" value={selectedPlugin} onChange={event => changePlugin(event.target.value)} disabled={!catalogReady || !selectablePlugins.length}>
             {!selectablePlugins.some(plugin => plugin.id === selectedPlugin) && <option disabled value={selectedPlugin}>{selectedPlugin ? t('pluginCurrentUnavailable', { id: sanitize(selectedPlugin) }) : t('pluginChoose')}</option>}
             {selectablePlugins.map(plugin => <option key={plugin.id} value={plugin.id}>{pluginText(plugin.name_i18n, language, plugin.name)} · {sanitize(plugin.id)}</option>)}
           </select>
         </Field>
+          <p className="hint">{authHint}</p>
           {source && source.plugin_id !== selectedPlugin && <p className="hint">{t('pluginChangeResetsVerification')}</p>}
-          {pluginChanged && <p className="hint">{t('pluginFreshSecret')}</p>}
           {plugins.error && <><ErrorNotice error={plugins.error} retry={() => { void plugins.refetch(); }} /><p className="hint">{t('pluginListUnavailable')}</p></>}
           {schemaUnsupported && <p role="alert" className="notice notice-error">{t('pluginUnsupportedFields')}</p>}
           {descriptor?.unavailable_reason && <p className="notice notice-warning">{sanitize(descriptor.unavailable_reason)}</p>}
@@ -110,13 +128,29 @@ export function SourceForm({ source, onClose, onSaved }: SourceFormProps) {
           else { setSecret(String(value)); if (value) setClearSecret(false); }
         }} />
         {source?.has_secret && <label className="check-label span-all"><input type="checkbox" checked={clearSecret} disabled={pluginChanged} onChange={event => { setClearSecret(event.target.checked); if (event.target.checked) setSecret(''); }} />{t('clearSecret')}</label>}
-        <div className="span-all"><Field label={t('manualModels')} hint={t('modelsHint')}><textarea data-testid="source-models" rows={3} value={models} onChange={event => setModels(event.target.value)} placeholder="gpt-4o-mini" spellCheck={false} /></Field></div>
+        {lockedModels.length
+          ? <div className="span-all"><Field label={t('manualModels')} hint={t('modelsFixedHint')}>
+            <div className="model-picks" data-testid="source-models-fixed">
+              {lockedModels.map(model => <label className="check-label" key={model}><input type="checkbox" checked={modelList.includes(model)} onChange={event => pickFixed(model, event.target.checked)} /><code>{sanitize(model)}</code></label>)}
+            </div>
+          </Field></div>
+          : <div className="span-all"><Field label={t('manualModels')} hint={t('modelsHint')}><textarea data-testid="source-models" rows={3} value={models} onChange={event => setModels(event.target.value)} placeholder="gpt-4o-mini" spellCheck={false} /></Field></div>}
         <div className="span-all stack"><h3>{t('verificationTitle')}</h3><p className="hint">{t('verificationCost')}</p>
           {verificationQuery.error && <ErrorNotice error={verificationQuery.error} />}
           <label className="check-label"><input type="checkbox" checked={verification.enabled && !source?.is_demo} disabled={Boolean(source?.is_demo || (source && !verificationQuery.data))} onChange={event => setVerificationEdit({ ...verification, enabled: event.target.checked })} />{t('verificationAutomatic')}</label>
           <ModelSelection models={modelList} selected={verification.models} disabled={Boolean(source?.is_demo || (source && !verificationQuery.data))} onChange={models => setVerificationEdit({ ...verification, models })} />
         </div>
         <label className="check-label span-all"><input type="checkbox" checked={enabled} onChange={event => setEnabled(event.target.checked)} />{t('sourceEnabled')}</label>
+        {descriptor?.source_schema?.fields.some(field => fieldBinding(field) === 'allow_private') && (
+          // A private-network opt-in loosens a security guard rather than
+          // describing the upstream, so it belongs behind a disclosure. It used
+          // to sit between the URL and the key, where it reads like a normal
+          // field and invites a careless tick.
+          <details className="span-all advanced"><summary>{t('advancedOptions')}</summary>
+            <label className="check-label"><input data-testid="source-private" type="checkbox" checked={allowPrivate} onChange={event => setAllowPrivate(event.target.checked)} />{t('privateNetwork')}</label>
+            <p className="hint">{t('privateHint')}</p>
+          </details>
+        )}
       </fieldset>
       {validation && <p role="alert" className="notice notice-error">{t(validation)}</p>}{mutation.error && <ErrorNotice error={mutation.error} />}
       <div className="actions form-actions"><button type="button" className="button" onClick={onClose} disabled={mutation.isPending}>{t('cancel')}</button><button data-testid="source-save" className="button button-primary" disabled={mutation.isPending || !name.trim() || !safePlugin}>{t(mutation.isPending ? 'saving' : source ? 'save' : 'addSource')}</button></div>

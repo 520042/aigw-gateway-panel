@@ -110,3 +110,16 @@ summary:hover { color: var(--accent-text); }
 .field-note { padding: 10px 12px; border: 1px dashed var(--border); border-radius: var(--radius); }
 .field-note strong { display: block; font-size: 12px; margin-bottom: 4px; }
 .field-note .hint { margin: 0; }
+
+/* A closed model list: the names are the only accepted values, so they are
+   checkboxes rather than a free-text box that can only fail on submit. */
+.model-picks { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px 14px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-subtle); }
+.model-picks .check-label { min-width: 0; }
+.model-picks code { min-width: 0; word-break: break-word; }
+
+/* Settings that change the gateway's own safety posture live behind one
+   disclosure, not inline with the connection fields. */
+.advanced { border: 1px solid var(--border); border-radius: var(--radius); padding: 0 12px 4px; background: var(--surface-subtle); }
+.advanced > summary { padding: 10px 0; }
+.advanced[open] > summary + * { margin-top: 4px; }
+.advanced .hint { margin: 0 0 10px; }

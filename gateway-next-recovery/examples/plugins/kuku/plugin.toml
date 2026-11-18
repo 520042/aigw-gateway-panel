@@ -43,6 +43,7 @@ description = { default = "Cookie header (or JSON) containing BDUSS and STOKEN f
 
 [[source_schema.fields]]
 id = "base_url"
+default = "https://kuku.baidu.com"
 label = { default = "API origin", translations = { "zh-CN" = "API 根地址" } }
 kind = "url"
 required = true

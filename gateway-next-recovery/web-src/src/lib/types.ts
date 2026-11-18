@@ -18,8 +18,11 @@ export type HostBinding = 'base_url' | 'secret' | 'allow_private';
 export interface PluginField {
   id: string; label: LocalizedText; kind: PluginFieldKind; required: boolean; sensitive: boolean;
   description?: LocalizedText | null; binding?: HostBinding | null;
+  /** A starting value the manifest already knows, such as the vendor origin. */
+  default?: string | null;
 }
 export interface PluginSchema { fields: PluginField[] }
+export interface ModelPolicy { allow_custom: boolean; models: string[]; default_model?: string | null }
 export interface ProtocolProfile {
   chat_path: string; models_path: string; auth_placement: 'bearer' | 'header' | 'cookie' | 'basic' | 'none';
   auth_header?: string | null; api_version_header?: string | null; api_version?: string | null;
@@ -32,6 +35,8 @@ export interface Plugin {
   built_in: boolean; manifest: string | null;
   name_i18n?: LocalizedText; description_i18n?: LocalizedText | null;
   auth_schema?: PluginSchema; source_schema?: PluginSchema; protocol_profile?: ProtocolProfile;
+  /** Which model names this profile accepts; a closed list when `allow_custom` is false. */
+  model_policy?: ModelPolicy;
   runnable?: boolean; unavailable_reason?: string | null;
 }
 export interface SkippedPlugin { manifest: string; code: string }

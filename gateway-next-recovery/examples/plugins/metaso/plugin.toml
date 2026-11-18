@@ -37,6 +37,7 @@ description = { default = "Empty for anonymous; uid-sid or a Cookie containing u
 
 [[source_schema.fields]]
 id = "base_url"
+default = "https://metaso.cn"
 label = { default = "API origin", translations = { "zh-CN" = "API 根地址" } }
 kind = "url"
 required = true

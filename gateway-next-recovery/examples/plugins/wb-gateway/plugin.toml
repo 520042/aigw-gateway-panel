@@ -56,6 +56,7 @@ description = { default = "The accessToken from the device-authorization flow (~
 
 [[source_schema.fields]]
 id = "base_url"
+default = "https://copilot.tencent.com"
 label = { default = "Relay origin", translations = { "zh-CN" = "反代根地址" } }
 kind = "url"
 required = true

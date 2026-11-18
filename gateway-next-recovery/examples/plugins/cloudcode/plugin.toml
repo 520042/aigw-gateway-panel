@@ -39,6 +39,7 @@ description = { default = "Google OAuth access token (a compound JSON credential
 
 [[source_schema.fields]]
 id = "base_url"
+default = "https://cloudcode-pa.googleapis.com"
 label = { default = "API origin", translations = { "zh-CN" = "API 根地址" } }
 kind = "url"
 required = true

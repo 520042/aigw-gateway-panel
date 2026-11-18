@@ -41,6 +41,7 @@ description = { default = "Command Code API key.", translations = { "zh-CN" = "C
 
 [[source_schema.fields]]
 id = "base_url"
+default = "https://api.commandcode.ai"
 label = { default = "API origin", translations = { "zh-CN" = "API 根地址" } }
 kind = "url"
 required = true

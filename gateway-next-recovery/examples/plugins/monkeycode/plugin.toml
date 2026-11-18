@@ -45,6 +45,7 @@ description = { default = "Session cookie value (or a full Cookie header).", tra
 
 [[source_schema.fields]]
 id = "base_url"
+default = "https://monkeycode-ai.com"
 label = { default = "API origin", translations = { "zh-CN" = "API 根地址" } }
 kind = "url"
 required = true

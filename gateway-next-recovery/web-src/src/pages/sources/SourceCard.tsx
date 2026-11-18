@@ -64,21 +64,29 @@ export function SourceCard({ source, onEdit }: SourceCardProps) {
   }
   return <article className="panel source-card" data-testid={`source-${source.id}`}>
     <div className="source-card-header"><span className="source-icon"><Network size={19} /></span><div className="source-identity"><h2>{source.name}</h2><code>{sanitize(source.base_url)}</code></div>
-      <div className="badges"><Badge tone={source.is_demo ? 'warning' : 'accent'}>{t(source.is_demo ? 'demo' : 'live')}</Badge><span>{t('verificationLastRequest')}</span><StatusBadge status={source.enabled ? source.status : 'disabled'} /></div>
+      <div className="badges"><Badge tone={source.is_demo ? 'warning' : 'accent'}>{t(source.is_demo ? 'demo' : 'live')}</Badge>
+        {/* A demo source's status *is* "demo", so rendering it beside the type
+            badge printed 演示 twice. The type badge already carries it. */}
+        {!source.is_demo && <StatusBadge status={source.enabled ? source.status : 'disabled'} />}</div>
     </div>
-    {source.is_demo && <p className="hint">{t('sourceReadOnly')}</p>}
+    {source.is_demo && <p className="hint">{t('demoNotice')}</p>}
     <div className="source-meta"><span>{t('plugin')}: <code data-testid={`source-plugin-${source.id}`}>{sanitize(source.plugin_id)}</code></span><span>{source.auth_kind === 'bearer' ? t('bearer') : t('noAuth')}</span><span>{t(source.has_secret ? 'secretStored' : 'secretAbsent')}</span><span>{t('updated')} {formatDate(source.updated_at, language, t('unknown'))}</span></div>
     {pluginMissing && <p className="notice notice-error" role="status" data-testid={`source-plugin-missing-${source.id}`}>{t('pluginUnavailableSource')}</p>}
-    <div className="model-tags" aria-label={t('models')}>{source.models.length ? source.models.map(model => <div key={model}><code>{model}</code><ModelVerification state={verification.data} model={model} demo={source.is_demo} /></div>) : <p className="hint">{t('noModels')}</p>}</div>
+    {/* Each model is a row, not a chip. A chip sized to its content made one
+        entry 289px and the next 61px inside a wrapping flex box, so a 3-model
+        list scrolled inside a 140px window and the two-line request-id text sat
+        beside a one-line label. A row gives every model the same full width and
+        lets the card grow to fit, which is what the operator came to read. */}
+    <div className="model-list" aria-label={t('models')}>{source.models.length ? source.models.map(model => <div className="model-row" key={model}><code>{model}</code><ModelVerification state={verification.data} model={model} demo={source.is_demo} /></div>) : <p className="hint">{t('noModels')}</p>}</div>
     {source.last_error && <p className="notice notice-error">{describeErrorCode(source.last_error, language) ?? sanitize(source.last_error)}</p>}
-    <p className="hint">{t(source.is_demo ? 'demoNotice' : 'upstreamWarning')}</p>
     <div className="source-actions"><div className="actions">
       {!source.is_demo && <><button className="button button-small" onClick={onEdit} disabled={mutation.isPending}><Pencil size={14} />{t('edit')}</button><button className="button button-small" onClick={() => act('toggle')} disabled={mutation.isPending}><Power size={14} />{t(source.enabled ? 'disable' : 'enable')}</button></>}
       <button className="button button-small" onClick={() => act('sync')} disabled={mutation.isPending || !source.enabled}><RefreshCw size={14} />{t('sync')}</button>
       <button className="button button-small" data-testid={`source-probe-${source.id}`} onClick={() => act('probe')} disabled={mutation.isPending || !source.enabled}><PlugZap size={14} />{t('probeEndpoint')}</button>
       <button className="icon-button button-danger" onClick={() => act('delete')} disabled={mutation.isPending} aria-label={`${t('delete')} ${source.name}`}><Trash2 size={16} /></button>
-    </div><div className="source-test"><select aria-label={`${t('testModel')} · ${source.name}`} value={model} onChange={event => setSelectedModel(event.target.value)} disabled={!source.models.length || mutation.isPending}>{!model && <option value="">{t('noModels')}</option>}{source.models.map(model => <option key={model} value={model}>{model}</option>)}</select>
-      <button className="button button-small" onClick={() => act('test')} disabled={!model || !source.enabled || mutation.isPending}><FlaskConical size={14} />{t('test')}</button></div></div>
+    </div></div>
+    <div className="source-test"><select aria-label={`${t('testModel')} · ${source.name}`} value={model} onChange={event => setSelectedModel(event.target.value)} disabled={!source.models.length || mutation.isPending}>{!model && <option value="">{t('noModels')}</option>}{source.models.map(model => <option key={model} value={model}>{model}</option>)}</select>
+      <button className="button button-small" onClick={() => act('test')} disabled={!model || !source.enabled || mutation.isPending}><FlaskConical size={14} />{t('test')}</button></div>
     <details><summary>{t('verificationTitle')}</summary><div className="stack">
       <p className="notice notice-warning">{t(source.is_demo ? 'demoNotice' : 'verificationCost')}</p>
       <ModelSelection models={source.models} selected={selectedModels} onChange={setSelectedModels} disabled={!source.enabled || mutation.isPending} />

@@ -46,6 +46,7 @@ description = { default = "This lane uses a fixed public bearer; leave empty.", 
 
 [[source_schema.fields]]
 id = "base_url"
+default = "https://opencode.ai"
 label = { default = "API origin", translations = { "zh-CN" = "API 根地址" } }
 kind = "url"
 required = true

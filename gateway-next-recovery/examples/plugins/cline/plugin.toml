@@ -42,6 +42,7 @@ description = { default = "Cline token from the device login (or paste one), sen
 
 [[source_schema.fields]]
 id = "base_url"
+default = "https://api.cline.bot/api/v1"
 label = { default = "API origin", translations = { "zh-CN" = "API 根地址" } }
 kind = "url"
 required = true

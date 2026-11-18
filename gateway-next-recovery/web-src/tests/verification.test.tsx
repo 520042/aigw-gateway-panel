@@ -50,7 +50,8 @@ it('defaults automatic verification off, discloses charges, and saves explicit o
   expect(automatic.checked).toBe(false); expect(screen.getByText(/默认关闭。每个所选模型/)).toBeTruthy();
   fireEvent.change(screen.getByTestId('source-name'), { target: { value: 'New API' } });
   fireEvent.change(screen.getByTestId('source-url'), { target: { value: source.base_url } });
-  fireEvent.change(screen.getByRole('combobox', { name: '认证方式' }), { target: { value: 'none' } });
+  // `openai-compatible` declares an optional key, so leaving it blank is the
+  // keyless path; the derived auth kind follows, with no selector to flip.
   fireEvent.change(screen.getByTestId('source-models'), { target: { value: 'a\nb' } });
   fireEvent.click(automatic); fireEvent.submit(screen.getByTestId('source-form'));
   expect(save).not.toHaveBeenCalled(); expect(screen.getByRole('alert').textContent).toContain('1–20');

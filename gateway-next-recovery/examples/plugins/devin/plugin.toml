@@ -37,6 +37,7 @@ description = { default = "Devin API token (app.devin.ai → Settings → API Ke
 
 [[source_schema.fields]]
 id = "base_url"
+default = "https://api.devin.ai/v1"
 label = { default = "Devin API base", translations = { "zh-CN" = "Devin API 根地址" } }
 kind = "url"
 required = true

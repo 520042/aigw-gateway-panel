@@ -61,6 +61,58 @@ export function pluginRunnable(plugin: Plugin): boolean {
   return plugin.chat && plugin.runnable !== false;
 }
 export interface HostFieldValues { base_url: string; secret: string; allow_private: boolean }
+/**
+ * The authentication kind a profile implies, so the operator never picks it.
+ *
+ * `auth_kind` has two values and both are decided by facts already present: the
+ * profile's credential placement, whether the schema makes a secret mandatory,
+ * and — for the profiles where a secret is optional — whether one was typed.
+ * Across all 38 manifests every combination occurs: placement `none` with an
+ * adapter-owned secret (13), placement `none` with no secret at all (5), and
+ * bearer/header/cookie/basic (20). The old selector could express none of that;
+ * it only ever said "is a credential required", which the schema already says.
+ *
+ * The selector also contradicted the schema in both directions. `metaso` and
+ * `opencode` declare an optional secret and work anonymously, so the form forced
+ * `auth = none` and silently discarded a credential the operator had just typed.
+ * Conversely a profile with `auth_placement = bearer` and an optional key — the
+ * generic `openai-compatible` one — is how a keyless local endpoint is added, and
+ * an unconditional `bearer` would make the backend demand a key it never needs.
+ * So the rule has to look at the value: send a credential only when the profile
+ * places one and the operator actually supplied one.
+ */
+export function authKindFor(plugin: Plugin | undefined, fields: PluginField[], secret: string): AuthKind {
+  const placement = plugin?.protocol_profile?.auth_placement ?? 'bearer';
+  const secretField = fields.find(field => fieldBinding(field) === 'secret');
+  // No secret field means no credential exists to send, so nothing is attached
+  // whatever the placement says. This is the anonymous-lane case.
+  if (!secretField) return 'none';
+  const secretRequired = secretField.required;
+  // A built-in adapter places its own credential, so `none` on the profile means
+  // "the host adds no header", not "no credential is involved".
+  const adapterOwnsCredential = plugin?.adapter_kind === 'builtin' && secretRequired;
+  if (placement === 'none' && !adapterOwnsCredential) return 'none';
+  if (secretRequired) return 'bearer';
+  // An optional secret is the keyless-local-endpoint case: send the credential
+  // only when one was actually supplied.
+  return secret.trim() ? 'bearer' : 'none';
+}
+
+/** The base URL a profile starts with, from the manifest's own default. */
+export function defaultBaseUrl(plugin: Plugin | undefined): string {
+  for (const field of plugin?.source_schema?.fields ?? []) {
+    if (fieldBinding(field) !== 'base_url') continue;
+    return field.default?.trim() ?? '';
+  }
+  return '';
+}
+
+/** Models a closed-list profile accepts. Empty means the operator supplies them. */
+export function fixedModels(plugin: Plugin | undefined): string[] {
+  const policy = plugin?.model_policy;
+  if (!policy || policy.allow_custom) return [];
+  return policy.models ?? [];
+}
 export function validatePluginFields(fields: PluginField[], values: HostFieldValues, _auth: AuthKind, retainSecret: boolean): MessageKey | null {
   if (unsupportedFields(fields).length) return 'pluginUnsupportedFields';
   const secretRequired = fields.some(field => fieldBinding(field) === 'secret' && field.required);
@@ -109,7 +161,10 @@ export function credentialShape(pluginId: string, plugin: Plugin | undefined): C
   if (COOKIE.has(pluginId)) return 'cookie';
   if (JSON_BLOB.has(pluginId)) return 'json';
   if (PAIR.has(pluginId)) return 'pair';
-  const hasSecret = (plugin?.auth_schema?.fields ?? []).some(field => fieldBinding(field) === 'secret');
-  // A profile with no secret field is anonymous whatever its id.
+  // Judge by the fields the form actually renders, not by the raw schema. An
+  // empty schema is supplemented with a host secret field (that is what lets a
+  // legacy adapter carry a key at all), so reading `auth_schema` directly said
+  // "anonymous" while the form still showed a password box.
+  const hasSecret = pluginFields(plugin, () => '').some(field => fieldBinding(field) === 'secret');
   return hasSecret ? 'token' : 'none';
 }

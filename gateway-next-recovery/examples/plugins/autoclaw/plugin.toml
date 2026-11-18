@@ -42,6 +42,7 @@ description = { default = "autoglm token, sent as X-Authorization: Bearer.", tra
 
 [[source_schema.fields]]
 id = "base_url"
+default = "https://autoglm-api.autoglm.ai"
 label = { default = "API origin", translations = { "zh-CN" = "API 根地址" } }
 kind = "url"
 required = true
