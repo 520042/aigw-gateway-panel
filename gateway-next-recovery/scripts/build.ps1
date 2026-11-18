@@ -39,7 +39,18 @@ if (!$SkipWeb) {
 }
 $common = @('--manifest-path',$manifest,'--workspace','--target','x86_64-pc-windows-msvc','--locked')
 if ($Offline) { $common += '--offline' }
+# The OpenAPI/Rust contract check used to live outside this gate, so it could fail
+# while `verify` stayed green — a gate that reports success it did not earn is
+# worse than no gate. It runs here, before the builds, so a drifted contract stops
+# the pipeline rather than surfacing after a release bundle exists.
+function Test-Contracts {
+  $script = Join-Path $project 'scripts\contracts.mjs'
+  if (!(Test-Path $script)) { throw 'scripts/contracts.mjs is missing' }
+  & node $script
+  if ($LASTEXITCODE -ne 0) { throw 'Contract check failed: mounted API paths or schema drift.' }
+}
 if ($Task -eq 'verify') {
+  Test-Contracts
   Run-Cargo -Arguments @('fmt','--manifest-path',$manifest,'--all','--','--check')
   Run-Cargo (@('test') + $common)
   Run-Cargo (@('clippy') + $common + @('--all-targets','--','-D','warnings'))
@@ -47,6 +58,7 @@ if ($Task -eq 'verify') {
 
 if ($Task -eq 'release') {
   # A release bundle is only produced from a tree that passes the same gate.
+  Test-Contracts
   Run-Cargo -Arguments @('fmt','--manifest-path',$manifest,'--all','--','--check')
   Run-Cargo (@('test') + $common)
   Run-Cargo (@('clippy') + $common + @('--all-targets','--','-D','warnings'))

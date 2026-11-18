@@ -30,15 +30,22 @@ param(
 # commit, email or upload them.
 $ErrorActionPreference = 'Stop'
 
-# Two layouts ship this script: a source checkout (`scripts/backup.ps1` with
-# `.local/` at the repository root) and a release bundle (`backup.ps1` beside
-# `data/`). Pick the one that actually exists next to the script, so the default
-# never reaches outside the package it was started from.
+# Two layouts ship this script, and they keep their state in different places:
+#
+#   release bundle  -> `data/`, `secrets/`, `backups/` beside the script
+#   source checkout -> `.local/data`, `.local/secrets`, `.local/backups`
+#
+# The source-checkout half used to be wrong: this script defaulted to `repo/data`
+# while `preview.ps1` runs the server against `repo/.local/data`. A default backup
+# of a development instance therefore found nothing, or silently archived a
+# *different* database that happened to sit in `repo/data`. A backup tool that
+# picks the wrong source is worse than one that refuses.
 $bundleLayout = Test-Path (Join-Path $PSScriptRoot 'data')
 $projectRoot = if ($bundleLayout) { $PSScriptRoot } else { Join-Path $PSScriptRoot '..' }
-if (-not $DataDir) { $DataDir = Join-Path $projectRoot 'data' }
-if (-not $KeyFile) { $KeyFile = Join-Path $projectRoot 'secrets\master.key' }
-if (-not $BackupDir) { $BackupDir = Join-Path $projectRoot 'backups' }
+$stateDir = if ($bundleLayout) { $projectRoot } else { Join-Path $projectRoot '.local' }
+if (-not $DataDir) { $DataDir = Join-Path $stateDir 'data' }
+if (-not $KeyFile) { $KeyFile = Join-Path $stateDir 'secrets\master.key' }
+if (-not $BackupDir) { $BackupDir = Join-Path $stateDir 'backups' }
 
 function Resolve-SqliteBin {
   $cmd = Get-Command sqlite3.exe -ErrorAction SilentlyContinue
@@ -182,9 +189,47 @@ The WAL file is only safe to copy after a clean shutdown.
   } finally {
     Remove-Item -Recurse -Force $probe -ErrorAction SilentlyContinue
   }
+  # The probe above runs immediately after writing, but a transparent-encryption
+  # agent may rewrite the file afterwards. Observed on this machine: the finished
+  # .zip came back with a `%TSD-Header-###%` prefix instead of the `PK` zip magic,
+  # and Expand-Archive then reported "找不到中央目录结尾记录".
+  #
+  # Two traps to avoid here, both hit while writing this:
+  #   1. Do NOT probe with Expand-Archive. On a rewritten archive it does not
+  #      throw — it silently extracts nothing — so try/catch reports success on a
+  #      file that is already unreadable. Check the magic bytes instead.
+  #   2. The delay is not fixed. One run was still readable at t+0 and rewritten by
+  #      t+2; another was already rewritten at t+0. A short settle retry therefore
+  #      cannot *guarantee* anything, it only catches the delayed case.
+  #
+  # So the check is honest about what it can promise: it catches the common case
+  # and it tells the operator exactly what to do when it does not. It never claims
+  # an archive is durable when it cannot know that.
+  function Test-ZipMagic([string]$Path) {
+    if (!(Test-Path $Path)) { return $false }
+    $bytes = [System.IO.File]::ReadAllBytes($Path)
+    if ($bytes.Length -lt 4) { return $false }
+    return ($bytes[0] -eq 0x50 -and $bytes[1] -eq 0x4B -and $bytes[2] -eq 0x03 -and $bytes[3] -eq 0x04)
+  }
+  $settled = $false
+  foreach ($attempt in 1..3) {
+    Start-Sleep -Milliseconds 1500
+    if (Test-ZipMagic $archivePath) { $settled = $true; break }
+  }
+  if (!$settled) {
+    # Keep the folder: it is the artifact that survives this policy.
+    Write-Warning 'The .zip was rewritten on disk (no PK zip header); a transparent-encryption agent is encrypting archives at rest.'
+    Write-Warning "Keeping the folder backup instead: $folder"
+    Write-Warning 'Move that folder off this machine, or re-run with -NoArchive to skip the .zip entirely.'
+    throw "Archive unreadable after settle: $archivePath"
+  }
   Remove-Item -Recurse -Force $folder
   Write-Output "Backup written: $archivePath"
   Write-Output 'This archive contains secrets. Store it encrypted and offline.'
+  # Say plainly what this check did not prove: the header was intact a few seconds
+  # after writing, which is not a promise about tomorrow. On a host with an
+  # at-rest encryption agent, verify the archive again before relying on it.
+  Write-Output 'NOTE: read-back was confirmed seconds after writing. If this host has an at-rest encryption policy, run -Task verify before you depend on this archive.'
 }
 
 function Read-BackupManifest {

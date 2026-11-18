@@ -338,9 +338,9 @@ E 类"不做"（上游 403 车道级封锁）／"已接入但 403 未验收"／D
 
 | 阶段 | 步骤 | 状态 | 日期 | 提交 |
 |---|---|---|---|---|
-| 0 | 0.1 contracts 修复 + 纳入 verify | 未开始 | | |
-| 0 | 0.2 CRLF 清理 | 未开始 | | |
-| 0 | 0.3 备份路径与校验统一 | 未开始 | | |
+| 0 | 0.1 contracts 修复 + 纳入 verify | **完成** | 2026-11-18 | 见下方 |
+| 0 | 0.2 CRLF 清理 | **完成** | 2026-11-18 | 根因是断言未处理换行 |
+| 0 | 0.3 备份路径与校验统一 | **完成** | 2026-11-18 | 另修复 DLP 重写导致的假成功 |
 | 1 | 1.1 Anthropic 共用内核 | 未开始 | | |
 | 1 | 1.2 WS 纳入 GuardedResolver | 未开始 | | |
 | 1 | 1.3 聚合计量错误传播 | 未开始 | | |
@@ -374,6 +374,33 @@ E 类"不做"（上游 403 车道级封锁）／"已接入但 403 未验收"／D
 | 5 | 5.5 模型级冷却 | 未开始 | | |
 | 6 | 6.1–6.4 迁移剩余来源 | 未开始 | | |
 | 7 | 7.x 真实验收 | 阻塞 | | 需凭据 |
+
+
+### 阶段 0 实施记录（2026-11-18）
+
+**0.1 contracts 门禁**
+- 补 `openapi.json` 两条 login 路由（`/api/v1/subscriptions/login`、`/api/v1/subscriptions/login/{id}`，含 GET+DELETE）
+- **把 `contracts.mjs` 纳入 `build.ps1` 的 `verify` 与 `release`**——此前它不在门禁里，失败也不影响"全绿"
+- 结果：`PASS 32 API paths / 40 operations`
+
+**0.2 CRLF**
+- 根因不是行尾格式，而是**断言没处理换行**：`gateway-domain/src/lib.rs` 是 CRLF，而 `contracts.mjs` 用 `
+` 匹配 `#[serde(deny_unknown_fields)]
+pub struct`
+- 修法：读取后 `replace(/
+/g, '
+')` 规范化。**不改源码行尾**（仓库 89 个文件都是 CRLF）
+
+**0.3 备份路径**
+- `backup.ps1` 源码检出场景默认路径从 `repo/data` 改为 `repo/.local/data`，与 `preview.ps1` 一致
+- 实测：改前备份会去读不存在的 `repo/data`；改后 `integrity_check: ok`
+
+**额外发现并修复（不在原计划内）**：
+- 本机有**透明加密代理（DLP）**会在写盘后重写 `.zip`，文件头变成 `%TSD-Header-###%`，`Expand-Archive` 报"找不到中央目录结尾记录"
+- 原代码的"刚写完可读性探测"用 `Expand-Archive` + `try/catch`：**损坏时不抛异常、静默解压出空目录**，于是备份报告成功但归档不可读
+- 修法：改用 **PK magic byte** 检查（`50 4B 03 04`），并在失败时保留文件夹、明确告知用 `-NoArchive`
+- **诚实边界**：DLP 重写延迟不确定（实测有 t+0 就已重写的），短重试只能覆盖延迟情形，**不能保证**。所以输出里明写"秒级确认过，依赖前请再跑 `-Task verify`"
+- `-NoArchive` 文件夹备份在本环境**完整可用**：`integrity_check: ok` + `Archive verified.`
 
 **更新规则**：每完成一行改状态+填日期+填提交号，同步 `CHANGELOG.md`。**不允许只改代码不改这两处。**
 

@@ -14,6 +14,34 @@
 
 ## 2026-11-18
 
+### 阶段 0 完成：门禁、换行、备份路径（3 项）
+
+按 `REMEDIATION-2026-11-18.md` 阶段 0 执行。
+
+**0.1 `contracts.mjs` 门禁——它一直在说谎**
+
+补上 `openapi.json` 缺的两条 login 路由（`/api/v1/subscriptions/login`、`/{id}`，含 GET+DELETE），并**把 `contracts.mjs` 纳入 `build.ps1` 的 `verify` 与 `release`**。此前它游离在门禁之外，失败也不影响"全绿"——一个报告了自己没挣到的成功的门禁，比没有门禁更糟。现在 `PASS 32 API paths / 40 operations`。
+
+**0.2 CRLF——根因不是行尾，是断言**
+
+`git diff --check` 报的是 `opencode.rs`，但真正让 contracts 失败的是**另一件事**：`gateway-domain/src/lib.rs` 是 CRLF，而断言用 `\n` 匹配 `#[serde(deny_unknown_fields)]\npub struct`，于是**同一份提交在 Windows 失败、在 Linux 通过**。修法是读取后规范化 `\r\n` → `\n`，**不改源码行尾**（仓库 89 个文件都是 CRLF，改行尾会造成巨大无意义 diff）。
+
+**0.3 备份默认路径**
+
+`backup.ps1` 在源码检出场景默认读 `repo/data`，而 `preview.ps1` 用 `repo/.local/data`。所以默认备份要么什么也没找到，要么**静默归档了另一套数据**——备份工具选错源比拒绝执行更危险。已改为 `.local/`，实测 `integrity_check: ok`。
+
+**额外发现：本机 DLP 让备份"假成功"**
+
+写这段时实测发现更严重的问题：本机**透明加密代理**会在写盘后重写 `.zip`，文件头变成 `%TSD-Header-###%`，`Expand-Archive` 报「找不到中央目录结尾记录」。
+
+而原代码的"刚写完可读性探测"用 `Expand-Archive` + `try/catch`——**它在文件损坏时不抛异常，只是静默解压出空目录**。所以备份报告成功，归档却不可读。
+
+修法：改用 **PK magic byte**（`50 4B 03 04`）检查。失败时保留文件夹、告知用 `-NoArchive`。
+
+**这里要诚实**：DLP 重写延迟不确定（实测有 t+0 就已重写的情况），短重试只能覆盖延迟情形，**不能保证**。所以输出里明写「秒级确认过，依赖前请再跑 `-Task verify`」，不假装能担保。已验证 `-NoArchive` 文件夹备份在本环境**完整可用**（`integrity_check: ok` + `Archive verified.`）。
+
+**验证**：`build.ps1 -Task verify` 全绿（含新纳入的 contracts 门禁）。
+
 ### 完整整改文档 `REMEDIATION-2026-11-18.md`（取代此前所有计划）
 
 操作员说「我不放心你了，你汇总一下全部需要改动的地方，然后给我一个完整的整改文档」。这次不再凭记忆，而是**遍历本地 28 份文档 + 代码实测**后汇总。

@@ -5,8 +5,13 @@ const root = new URL('../', import.meta.url);
 const api = JSON.parse(await readFile(new URL('openapi.json', root), 'utf8'));
 const schemas = api.components.schemas;
 const rust = await readFile(new URL('crates/gateway-control/src/lib.rs', root), 'utf8');
-const domain = await readFile(new URL('crates/gateway-domain/src/lib.rs', root), 'utf8');
-const pluginRust = await readFile(new URL('crates/gateway-plugin-api/src/lib.rs', root), 'utf8');
+// These files may be checked out with CRLF on Windows and LF elsewhere, and the
+// structural tripwires below compare exact text. Normalise line endings first,
+// or the same commit fails this gate on one platform and passes on another —
+// which is worse than a plain failure, because nobody can reproduce it.
+const lf = text => text.replace(/\r\n/g, '\n');
+const domain = lf(await readFile(new URL('crates/gateway-domain/src/lib.rs', root), 'utf8'));
+const pluginRust = lf(await readFile(new URL('crates/gateway-plugin-api/src/lib.rs', root), 'utf8'));
 const methods = ['get', 'post', 'put', 'patch', 'delete'];
 const routes = [...rust.matchAll(/\.route\(\s*"([^"]+)"\s*,([\s\S]*?)(?=\n\s*\.route(?:_layer)?\(|\n\s*\.layer\()/g)];
 assert.deepEqual(routes.map(m => m[1].replace(/:id/g, '{id}')).sort(), Object.keys(api.paths).sort(), 'Mounted API paths drifted');
