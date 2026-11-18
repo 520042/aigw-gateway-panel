@@ -92,7 +92,7 @@ export function SubscriptionsPage() {
     if (!create.isPending) create.mutate(input);
   }
 
-  return <div className="page stack"><PageHeading title={t('accountsPageTitle')} description={t('accountsPageDesc')}>
+  return <div className="page stack"><PageHeading title={t('subscriptions')} description={t('accountsPageDesc')}>
     <RefreshButton refresh={() => { void query.refetch(); }} busy={query.isFetching} />
   </PageHeading>
     {/* The duties boundary, stated on the page itself: a credential is created by
