@@ -1,0 +1,20 @@
+# base_url, name and models are copied from ../aigw2/providers/cline.toml.
+# `group` and `login` are this repo's classification of that platform.
+id = "cline"
+name = { default = "Cline（WorkOS 设备码）" }
+group = "client"
+login = "device"
+base_url = "https://api.cline.bot/api/v1"
+plugin_id = "cline"
+
+models = [
+  "claude-sonnet-4-5",
+  "claude-opus-4-1",
+  "claude-3-7-sonnet",
+]
+
+[login_params]
+client_id = "workos-client-id"
+device_authorization_endpoint = "https://api.cline.bot/api/v1/user_management/device_authorization"
+token_endpoint = "https://api.cline.bot/api/v1/user_management/authenticate"
+pending = "status200"

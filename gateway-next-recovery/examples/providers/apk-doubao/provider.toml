@@ -1,0 +1,20 @@
+# base_url, name and models are copied from ../aigw2/providers/apk-doubao.toml.
+# `group` and `login` are this repo's classification of that platform.
+id = "apk-doubao"
+name = { default = "豆包 网页版" }
+group = "client"
+login = "qr"
+base_url = "https://www.doubao.com"
+login_url = "https://www.doubao.com/"
+plugin_id = "doubao"
+
+models = [
+  "doubao-pro",
+  "doubao-fast",
+  "doubao-lite",
+  "doubao-think",
+  "doubao-expert",
+  "doubao-coding",
+  "doubao-2.1-pro",
+  "doubao-2.1-lite",
+]

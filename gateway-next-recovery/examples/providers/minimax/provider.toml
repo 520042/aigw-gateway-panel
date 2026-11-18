@@ -1,0 +1,21 @@
+# base_url, name and models are copied from ../aigw2/providers/minimax.toml.
+# `group` and `login` are this repo's classification of that platform.
+id = "minimax"
+name = { default = "MiniMax Code（网页版·设备码）" }
+group = "client"
+login = "device"
+base_url = "https://agent.minimax.cn/v1"
+login_url = "https://account.minimax.cn"
+plugin_id = "monkeycode"
+
+models = [
+  "minimax-m3",
+  "minimax-m2.7",
+  "minimax-m2.5",
+  "MiniMax-M3.1-Flash-Preview",
+]
+
+[login_params]
+device_authorization_endpoint = "https://agent.minimax.cn/v1/device/authorize"
+token_endpoint = "https://agent.minimax.cn/v1/device/token"
+pending = "status400_pending"

@@ -2127,6 +2127,194 @@
           }
         }
       ]
+    },
+    "/api/v1/providers": {
+      "get": {
+        "operationId": "listProviders",
+        "responses": {
+          "200": {
+            "description": "Known platforms",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "providers",
+                    "skipped"
+                  ],
+                  "properties": {
+                    "providers": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "name",
+                          "group",
+                          "login",
+                          "base_url",
+                          "plugin_id"
+                        ],
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "object",
+                            "required": [
+                              "default"
+                            ],
+                            "properties": {
+                              "default": {
+                                "type": "string"
+                              },
+                              "translations": {
+                                "type": "object"
+                              }
+                            }
+                          },
+                          "group": {
+                            "enum": [
+                              "official",
+                              "sub",
+                              "client",
+                              "free",
+                              "custom"
+                            ]
+                          },
+                          "login": {
+                            "enum": [
+                              "one_click",
+                              "qr",
+                              "device",
+                              "oauth",
+                              "manual",
+                              "none"
+                            ]
+                          },
+                          "base_url": {
+                            "type": "string",
+                            "format": "uri"
+                          },
+                          "login_url": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "format": "uri"
+                          },
+                          "plugin_id": {
+                            "type": "string"
+                          },
+                          "models": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "note": {
+                            "type": [
+                              "object",
+                              "null"
+                            ]
+                          },
+                          "login_params": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "description": "Endpoints and poll semantics; no secret"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "skipped": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "manifest",
+                        "code"
+                      ],
+                      "properties": {
+                        "manifest": {
+                          "type": "string"
+                        },
+                        "code": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Gateway error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ]
+      }
+    },
+    "/api/v1/providers/groups": {
+      "get": {
+        "operationId": "listProviderGroups",
+        "responses": {
+          "200": {
+            "description": "Per-group counts in display order",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "group",
+                      "count"
+                    ],
+                    "properties": {
+                      "group": {
+                        "type": "string"
+                      },
+                      "count": {
+                        "type": "integer"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Gateway error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ]
+      }
     }
   },
   "components": {

@@ -5,6 +5,8 @@
 //! rejected. Diagnostics never retain manifest input or parser messages, so a
 //! bad file can be reported to the console without echoing its contents.
 
+pub mod providers;
+
 use gateway_plugin_api::{
     AuthSchema, LocalizedText, ModelPolicy, PluginDescriptor, PluginError, PluginHealth,
     PluginHealthStatus, PluginId, ProtocolProfile, SourceSchema,

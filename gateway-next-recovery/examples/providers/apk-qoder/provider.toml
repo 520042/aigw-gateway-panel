@@ -1,0 +1,34 @@
+# base_url, name and models are copied from ../aigw2/providers/apk-qoder.toml.
+# `group` and `login` are this repo's classification of that platform.
+id = "apk-qoder"
+name = { default = "Qoder（阿里桌面端，原通义灵码国际版）" }
+group = "client"
+login = "device"
+base_url = "https://api1.qoder.sh"
+login_url = "https://www.qoder.com/"
+plugin_id = "qoder"
+
+models = [
+  "Auto",
+  "Ultimate",
+  "Performance",
+  "Efficient",
+  "Sonus",
+  "Cantus",
+  "Qwen3.8-Max",
+  "Qwen3.8-Flash",
+  "Qwen3.7-Max",
+  "Qwen3.7-Plus",
+  "Kimi-K3",
+  "Kimi-K2.8-Preview",
+  "GLM-5.3",
+  "GLM-5.3-Flash",
+  "DeepSeek-V4-Pro",
+  "DeepSeek-Flash",
+  "MiniMax-M3",
+]
+
+[login_params]
+device_authorization_endpoint = "https://api1.qoder.sh/api/v1/deviceToken/create"
+token_endpoint = "https://api1.qoder.sh/api/v1/deviceToken/poll"
+pending = "status404"

@@ -1,0 +1,17 @@
+# base_url, name and models are copied from ../aigw2/providers/kilo.toml.
+# `group` and `login` are this repo's classification of that platform.
+id = "kilo"
+name = { default = "Kilo Gateway（免凭据免费池）" }
+group = "free"
+login = "none"
+base_url = "https://api.kilo.ai/api/gateway"
+plugin_id = "kilo-gateway"
+
+models = [
+  "kilo-auto/free",
+  "nvidia/nemotron-3-super-120b-a12b:free",
+  "nvidia/nemotron-3-ultra-550b-a55b:free",
+  "kwaipilot/kat-coder-pro-v2.5:free",
+  "kilo-auto/frontier",
+  "kilo-auto/balanced",
+]

@@ -1,0 +1,720 @@
+//! Source catalogue: which platforms this gateway knows how to connect to.
+//!
+//! A plugin manifest answers "how does this protocol work". A provider answers a
+//! different question: "this is a platform, here is where it lives, and here is
+//! how a credential for it is obtained". The two were previously collapsed into
+//! one id, which is why the console could not show a source's category or offer a
+//! login button: neither fact existed anywhere.
+//!
+//! Two fields make the difference, and they are deliberately separate:
+//!
+//! * `group` — where the credential comes from. The three classes this project
+//!   exists for (official key, subscription relay, client relay) plus two derived
+//!   ones: free lanes (no credential, or a key that costs nothing) and custom
+//!   (the operator's own endpoint). Folding a free lane into "official key" sends
+//!   an operator looking for a key that does not exist.
+//! * `login` — whether *the gateway* can obtain the credential. Listing a platform
+//!   and being able to log into it are different facts, and a catalogue that
+//!   conflates them promises something it cannot do.
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::BTreeMap,
+    fmt,
+    path::{Path, PathBuf},
+};
+
+/// Where a source's credential comes from.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProviderGroup {
+    /// A platform-issued API key, used directly.
+    Official,
+    /// A subscription account authorized by OAuth, then relayed.
+    Sub,
+    /// Upstream serves only its own client; the gateway proxies that client's
+    /// protocol using a client-issued login state.
+    Client,
+    /// No credential, or a key that costs nothing.
+    Free,
+    /// The operator's own endpoint, not a known platform.
+    Custom,
+}
+
+impl ProviderGroup {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Official => "official",
+            Self::Sub => "sub",
+            Self::Client => "client",
+            Self::Free => "free",
+            Self::Custom => "custom",
+        }
+    }
+
+    /// Display order: the lane this gateway exists for, then adjacent abilities.
+    pub const fn order(self) -> u8 {
+        match self {
+            Self::Official => 0,
+            Self::Sub => 1,
+            Self::Client => 2,
+            Self::Free => 3,
+            Self::Custom => 4,
+        }
+    }
+}
+
+impl fmt::Display for ProviderGroup {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// How a credential for this provider is obtained.
+///
+/// This is a description of the platform, not a promise that the flow is
+/// implemented: `manual` exists precisely so a platform whose login this build
+/// cannot drive is still listed honestly instead of being hidden.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LoginKind {
+    /// Read a credential already present on this machine (a desktop client's own
+    /// store). The gateway never drives the client.
+    OneClick,
+    /// The platform shows a QR code; the operator scans it.
+    Qr,
+    /// RFC 8628 device authorization or an equivalent poll-for-token flow.
+    Device,
+    /// Standard authorization-code redirect.
+    ///
+    /// Spelled `oauth` in a manifest. `rename_all = "snake_case"` would produce
+    /// `o_auth`, which is not the word anyone writes, so this variant carries an
+    /// explicit name.
+    #[serde(rename = "oauth")]
+    OAuth,
+    /// The operator pastes a credential obtained themselves.
+    Manual,
+    /// No credential at all.
+    None,
+}
+
+impl LoginKind {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::OneClick => "one_click",
+            Self::Qr => "qr",
+            Self::Device => "device",
+            Self::OAuth => "oauth",
+            Self::Manual => "manual",
+            Self::None => "none",
+        }
+    }
+
+    /// Whether the gateway can drive this flow itself.
+    pub const fn is_driven(self) -> bool {
+        matches!(self, Self::OneClick | Self::Qr | Self::Device | Self::OAuth)
+    }
+}
+
+impl fmt::Display for LoginKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// How a device flow reports "not yet".
+///
+/// The corpus records four different answers to the same question — Qoder replies
+/// 404, MiniMax replies 400 with `authorization_pending`, Cline replies 200 — so a
+/// single generic poller would fail on three of them. It is a declared property
+/// for the same reason `cumulative` is: it cannot be inferred from the response.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DevicePending {
+    /// HTTP 200 with an empty or pending-shaped body. The common case.
+    #[default]
+    Status200,
+    /// HTTP 404 means keep waiting.
+    Status404,
+    /// HTTP 400 carrying `authorization_pending`.
+    Status400Pending,
+}
+
+/// Parameters a login flow needs, when the flow is one this build drives.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LoginParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scopes: Option<String>,
+    /// Endpoint that issues the device/user code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_authorization_endpoint: Option<String>,
+    /// Endpoint that exchanges the grant for a token.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_endpoint: Option<String>,
+    #[serde(default)]
+    pub pending: DevicePending,
+    /// Headers the platform requires on its *poll* but not on chat. WorkBuddy
+    /// rejects a poll that looks authenticated, so these are declared per source
+    /// rather than invented by the client.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub poll_headers: Vec<String>,
+    /// A redirect URI the platform pins to one exact value. Loomy returns an error
+    /// page for any other, so it cannot be derived at runtime.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub redirect_uri: Option<String>,
+    /// The callback carries the token directly instead of an exchange code.
+    #[serde(default)]
+    pub token_direct_callback: bool,
+}
+
+/// One platform in the catalogue.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Provider {
+    pub id: String,
+    pub name: Localized,
+    pub group: ProviderGroup,
+    pub login: LoginKind,
+    pub base_url: String,
+    /// Where the operator signs in. Required for every driven flow; absent is
+    /// legitimate for a manual or credential-free source.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub login_url: Option<String>,
+    /// The protocol implementation that serves this provider.
+    pub plugin_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub login_params: Option<LoginParams>,
+    /// Static model names for the console to offer before the first sync.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub models: Vec<String>,
+    /// Free-form operator note, surfaced verbatim in the console.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<Localized>,
+}
+
+/// Display text with an optional Chinese translation, matching the plugin
+/// contract so a manifest author learns one shape.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Localized {
+    pub default: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub translations: BTreeMap<String, String>,
+}
+
+impl Localized {
+    pub fn new(text: impl Into<String>) -> Self {
+        Self {
+            default: text.into(),
+            translations: BTreeMap::new(),
+        }
+    }
+}
+
+/// Why a provider manifest was not accepted.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct SkippedProvider {
+    /// File name only: an absolute host path must not reach the API.
+    pub manifest: String,
+    /// A stable code, never the file's contents.
+    pub code: &'static str,
+}
+
+/// Everything the console needs about the catalogue, and nothing it does not.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+pub struct ProviderList {
+    pub providers: Vec<Provider>,
+    pub skipped: Vec<SkippedProvider>,
+}
+
+/// Per-group counts, so the console can render headings without counting in the
+/// browser and a mismatch is visible in one place.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+pub struct GroupCount {
+    pub group: &'static str,
+    pub count: usize,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ProviderError {
+    #[error("provider directory could not be read")]
+    Io { kind: std::io::ErrorKind },
+    #[error("provider manifest is not valid TOML")]
+    InvalidToml,
+    #[error("provider manifest failed validation: {0}")]
+    Invalid(&'static str),
+}
+
+impl Provider {
+    fn validate(&self) -> Result<(), ProviderError> {
+        if !is_identifier(&self.id) {
+            return Err(ProviderError::Invalid("invalid provider id"));
+        }
+        if self.name.default.trim().is_empty() || self.name.default.len() > 200 {
+            return Err(ProviderError::Invalid("invalid provider name"));
+        }
+        // A destination is what this row exists to provide, so an unusable one is
+        // a load failure rather than something to discover at first request.
+        if !is_http_url(&self.base_url) {
+            return Err(ProviderError::Invalid("base_url must be an http(s) URL"));
+        }
+        if let Some(url) = &self.login_url {
+            if !is_http_url(url) {
+                return Err(ProviderError::Invalid("login_url must be an http(s) URL"));
+            }
+        }
+        if self.models.len() > 500 {
+            return Err(ProviderError::Invalid("too many static models"));
+        }
+        if self
+            .models
+            .iter()
+            .any(|m| m.trim().is_empty() || m.len() > 256)
+        {
+            return Err(ProviderError::Invalid("invalid model name"));
+        }
+        // A driven flow without parameters cannot be started, and a flow that
+        // declares parameters but is not driven is a contradiction: one of the two
+        // fields is wrong, and guessing which would hide the mistake.
+        match (self.login, self.login_params.as_ref()) {
+            (LoginKind::OneClick | LoginKind::Qr, Some(_)) => {
+                return Err(ProviderError::Invalid(
+                    "one_click and qr do not take login parameters",
+                ))
+            }
+            (LoginKind::None, Some(_)) => {
+                return Err(ProviderError::Invalid(
+                    "an anonymous source must not declare login parameters",
+                ))
+            }
+            (LoginKind::OAuth | LoginKind::Device, None) => {
+                return Err(ProviderError::Invalid(
+                    "a driven login flow requires login_params",
+                ))
+            }
+            (LoginKind::OAuth | LoginKind::Device, Some(params)) => {
+                if params
+                    .token_endpoint
+                    .as_deref()
+                    .is_none_or(|e| e.trim().is_empty())
+                {
+                    return Err(ProviderError::Invalid(
+                        "login_params.token_endpoint is required",
+                    ));
+                }
+                if params
+                    .token_endpoint
+                    .as_deref()
+                    .is_some_and(|e| !is_http_url(e))
+                {
+                    return Err(ProviderError::Invalid(
+                        "login_params.token_endpoint must be an http(s) URL",
+                    ));
+                }
+                if self.login == LoginKind::OAuth && self.login_url.is_none() {
+                    return Err(ProviderError::Invalid("an oauth source requires login_url"));
+                }
+            }
+            _ => {}
+        }
+        // A credential-free lane must not ask for a login, or the console would
+        // show a login button for a source that needs nothing.
+        if self.login == LoginKind::None && self.group != ProviderGroup::Free {
+            return Err(ProviderError::Invalid(
+                "only free lanes may be credential-free",
+            ));
+        }
+        Ok(())
+    }
+}
+
+fn is_http_url(value: &str) -> bool {
+    let trimmed = value.trim();
+    if trimmed != value || trimmed.chars().any(char::is_whitespace) {
+        return false;
+    }
+    let Some(rest) = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("http://"))
+    else {
+        return false;
+    };
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    !host.is_empty() && !host.contains('@')
+}
+
+fn is_identifier(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 64
+        && value.as_bytes()[0].is_ascii_lowercase()
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_'))
+        && !matches!(value.as_bytes().last(), Some(b'-' | b'_'))
+}
+
+/// The catalogue plus what could not be loaded.
+#[derive(Clone, Debug, Default)]
+pub struct ProviderCatalog {
+    providers: Vec<Provider>,
+    skipped: Vec<SkippedProvider>,
+}
+
+impl ProviderCatalog {
+    pub fn providers(&self) -> &[Provider] {
+        &self.providers
+    }
+
+    pub fn skipped(&self) -> &[SkippedProvider] {
+        &self.skipped
+    }
+
+    pub fn list(&self) -> ProviderList {
+        ProviderList {
+            providers: self.providers.clone(),
+            skipped: self.skipped.clone(),
+        }
+    }
+
+    /// Count per group in display order, including empty groups so the console
+    /// does not silently drop a lane.
+    pub fn group_counts(&self) -> Vec<GroupCount> {
+        [
+            ProviderGroup::Official,
+            ProviderGroup::Sub,
+            ProviderGroup::Client,
+            ProviderGroup::Free,
+            ProviderGroup::Custom,
+        ]
+        .into_iter()
+        .map(|group| GroupCount {
+            group: group.as_str(),
+            count: self
+                .providers
+                .iter()
+                .filter(|provider| provider.group == group)
+                .count(),
+        })
+        .collect()
+    }
+
+    pub fn get(&self, id: &str) -> Option<&Provider> {
+        self.providers.iter().find(|provider| provider.id == id)
+    }
+
+    fn insert(&mut self, provider: Provider) {
+        // A duplicate id is a configuration error the operator must see: two rows
+        // claiming the same platform would make routing ambiguous.
+        if self.providers.iter().any(|known| known.id == provider.id) {
+            self.skipped.push(SkippedProvider {
+                manifest: format!("{}.toml", provider.id),
+                code: "provider_duplicate_id",
+            });
+            return;
+        }
+        self.providers.push(provider);
+        self.providers.sort_by(|a, b| a.id.cmp(&b.id));
+    }
+}
+
+/// Load every `provider.toml` under `path`.
+///
+/// Lenient by design, matching the plugin loader: one bad file is recorded and
+/// does not stop the rest. An unreadable root is an error, because a configured
+/// directory that vanished must not look like "no providers".
+pub fn load_provider_dir(path: impl AsRef<Path>) -> Result<ProviderCatalog, ProviderError> {
+    let root = path.as_ref();
+    std::fs::read_dir(root).map_err(|error| ProviderError::Io { kind: error.kind() })?;
+    let mut catalog = ProviderCatalog::default();
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(directory) = pending.pop() {
+        let entries = match std::fs::read_dir(&directory) {
+            Ok(entries) => entries,
+            Err(_) => continue,
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            match entry.file_type() {
+                Ok(kind) if kind.is_dir() => pending.push(path),
+                Ok(kind) if kind.is_file() && entry.file_name() == "provider.toml" => {
+                    load_one(&path, &mut catalog);
+                }
+                _ => {}
+            }
+        }
+    }
+    Ok(catalog)
+}
+
+fn file_name(path: &Path) -> String {
+    path.parent()
+        .and_then(Path::file_name)
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "provider.toml".into())
+}
+
+fn load_one(path: &Path, catalog: &mut ProviderCatalog) {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(_) => {
+            catalog.skipped.push(SkippedProvider {
+                manifest: file_name(path),
+                code: "provider_io_failed",
+            });
+            return;
+        }
+    };
+    // Same size bound as a plugin manifest: a provider file is a directory entry,
+    // not a payload.
+    if text.len() > 256 * 1024 {
+        catalog.skipped.push(SkippedProvider {
+            manifest: file_name(path),
+            code: "provider_too_large",
+        });
+        return;
+    }
+    let provider: Provider = match toml::from_str(&text) {
+        Ok(provider) => provider,
+        Err(_) => {
+            catalog.skipped.push(SkippedProvider {
+                manifest: file_name(path),
+                code: "provider_invalid_toml",
+            });
+            return;
+        }
+    };
+    if let Err(error) = provider.validate() {
+        let code = match error {
+            ProviderError::Invalid(_) => "provider_invalid_descriptor",
+            ProviderError::Io { .. } => "provider_io_failed",
+            ProviderError::InvalidToml => "provider_invalid_toml",
+        };
+        catalog.skipped.push(SkippedProvider {
+            manifest: file_name(path),
+            code,
+        });
+        return;
+    }
+    catalog.insert(provider);
+}
+
+/// A path a caller can hand to [`load_provider_dir`], kept separate so tests do
+/// not have to build one by hand.
+pub fn default_catalog_dir(project_root: impl AsRef<Path>) -> PathBuf {
+    project_root.as_ref().join("examples").join("providers")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn provider(id: &str) -> Provider {
+        Provider {
+            id: id.into(),
+            name: Localized::new("Platform"),
+            group: ProviderGroup::Official,
+            login: LoginKind::Manual,
+            base_url: "https://api.example/v1".into(),
+            login_url: Some("https://example/login".into()),
+            plugin_id: "openai-compatible".into(),
+            login_params: None,
+            models: Vec::new(),
+            note: None,
+        }
+    }
+
+    #[test]
+    fn a_manual_provider_needs_no_login_parameters() {
+        provider("manual-one").validate().unwrap();
+    }
+
+    #[test]
+    fn a_driven_flow_without_parameters_is_rejected() {
+        let mut oauth = provider("oauth-one");
+        oauth.login = LoginKind::OAuth;
+        assert!(oauth.validate().is_err());
+
+        let mut device = provider("device-one");
+        device.login = LoginKind::Device;
+        assert!(device.validate().is_err());
+    }
+
+    #[test]
+    fn a_driven_flow_with_parameters_is_accepted() {
+        let mut device = provider("device-one");
+        device.login = LoginKind::Device;
+        device.login_params = Some(LoginParams {
+            token_endpoint: Some("https://example/token".into()),
+            ..Default::default()
+        });
+        device.validate().unwrap();
+    }
+
+    #[test]
+    fn parameters_on_a_flow_that_cannot_use_them_is_rejected() {
+        let mut one_click = provider("desktop-one");
+        one_click.login = LoginKind::OneClick;
+        one_click.login_params = Some(LoginParams::default());
+        assert!(one_click.validate().is_err());
+    }
+
+    #[test]
+    fn only_a_free_lane_may_be_credential_free() {
+        let mut paid = provider("paid-one");
+        paid.login = LoginKind::None;
+        assert!(paid.validate().is_err());
+
+        let mut free = provider("free-one");
+        free.group = ProviderGroup::Free;
+        free.login = LoginKind::None;
+        free.login_url = None;
+        free.validate().unwrap();
+    }
+
+    #[test]
+    fn a_bad_destination_is_a_load_failure() {
+        for bad in [
+            "",
+            "ftp://example/v1",
+            "https://user@example/v1",
+            " https://example/v1",
+            "https://exa mple/v1",
+        ] {
+            let mut broken = provider("bad-url");
+            broken.base_url = bad.into();
+            assert!(broken.validate().is_err(), "{bad:?} must be refused");
+        }
+    }
+
+    #[test]
+    fn a_duplicate_id_is_recorded_not_silently_merged() {
+        let mut catalog = ProviderCatalog::default();
+        catalog.insert(provider("same"));
+        catalog.insert(provider("same"));
+        assert_eq!(catalog.providers().len(), 1);
+        assert_eq!(catalog.skipped().len(), 1);
+        assert_eq!(catalog.skipped()[0].code, "provider_duplicate_id");
+    }
+
+    #[test]
+    fn group_counts_include_empty_lanes() {
+        let mut catalog = ProviderCatalog::default();
+        catalog.insert(provider("one"));
+        let counts = catalog.group_counts();
+        assert_eq!(counts.len(), 5);
+        assert_eq!(
+            counts
+                .iter()
+                .find(|count| count.group == "official")
+                .unwrap()
+                .count,
+            1
+        );
+        assert_eq!(
+            counts
+                .iter()
+                .find(|count| count.group == "sub")
+                .unwrap()
+                .count,
+            0
+        );
+    }
+}
+
+#[cfg(test)]
+mod catalog_tests {
+    use super::*;
+
+    fn shipped() -> ProviderCatalog {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/providers");
+        load_provider_dir(root).expect("shipped catalogue loads")
+    }
+
+    #[test]
+    fn the_shipped_catalogue_loads_without_skips() {
+        let catalog = shipped();
+        assert!(
+            catalog.skipped().is_empty(),
+            "unexpected skips: {:?}",
+            catalog
+                .skipped()
+                .iter()
+                .map(|s| (&s.manifest, s.code))
+                .collect::<Vec<_>>()
+        );
+        assert!(catalog.providers().len() >= 15);
+    }
+
+    #[test]
+    fn every_shipped_provider_binds_a_registered_plugin() {
+        // A catalogue row pointing at a plugin this build does not ship would list
+        // a platform that cannot be added, which is worse than not listing it.
+        let catalog = shipped();
+        // The shipped adapters live in examples/plugins, not in the built-in set,
+        // so the check has to load that directory exactly as the gateway does.
+        let plugin_root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/plugins");
+        let plugins = crate::load_manifest_dir_lenient(plugin_root).expect("plugin catalogue loads");
+        for provider in catalog.providers() {
+            assert!(
+                plugins.get(&provider.plugin_id).is_some(),
+                "{} binds unknown plugin {}",
+                provider.id,
+                provider.plugin_id
+            );
+        }
+    }
+
+    #[test]
+    fn the_catalogue_covers_every_login_kind_that_is_implemented() {
+        // The representative set exists to exercise the flows, so a kind with no
+        // example would mean a code path nothing ever runs.
+        let catalog = shipped();
+        for kind in [
+            LoginKind::Manual,
+            LoginKind::OAuth,
+            LoginKind::Device,
+            LoginKind::Qr,
+            LoginKind::None,
+        ] {
+            assert!(
+                catalog.providers().iter().any(|p| p.login == kind),
+                "no shipped provider uses login = {}",
+                kind.as_str()
+            );
+        }
+    }
+
+    #[test]
+    fn device_pending_variants_are_all_represented() {
+        // Qoder answers 404, MiniMax 400, and the rest 200. If the representative
+        // set only had the common case, the two special paths would go untested.
+        let catalog = shipped();
+        let pendings: Vec<DevicePending> = catalog
+            .providers()
+            .iter()
+            .filter_map(|p| p.login_params.as_ref().map(|params| params.pending))
+            .collect();
+        assert!(pendings.contains(&DevicePending::Status200));
+        assert!(pendings.contains(&DevicePending::Status404));
+        assert!(pendings.contains(&DevicePending::Status400Pending));
+    }
+
+    #[test]
+    fn every_provider_group_is_represented() {
+        let catalog = shipped();
+        for group in [
+            ProviderGroup::Official,
+            ProviderGroup::Sub,
+            ProviderGroup::Client,
+            ProviderGroup::Free,
+        ] {
+            assert!(
+                catalog.providers().iter().any(|p| p.group == group),
+                "no shipped provider in group {}",
+                group.as_str()
+            );
+        }
+    }
+}

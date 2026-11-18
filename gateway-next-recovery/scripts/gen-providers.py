@@ -1,0 +1,150 @@
+"""Generate the representative provider manifests from the reference catalogue.
+
+Every base_url, name and model list is read from ../aigw2/providers/<id>.toml.
+Nothing here is invented: a wrong destination would be a wrong destination at
+runtime, and the whole point of moving onboarding into a catalogue is that the
+address is a fact the project already knows.
+"""
+import os
+import tomllib
+
+REF = os.path.join('..', 'aigw2', 'providers')
+
+
+def ref(pid, key):
+    with open(os.path.join(REF, '%s.toml' % pid), 'rb') as handle:
+        return tomllib.load(handle).get(key)
+
+
+def toml_string(value):
+    escaped = value.replace('\\', '\\\\').replace('"', '\\"')
+    return '"%s"' % escaped
+
+
+# id, reference id, group, login, plugin_id
+ENTRIES = [
+    ('api-deepseek', 'api-deepseek', 'official', 'manual', 'openai-compatible'),
+    ('api-gemini', 'api-gemini', 'official', 'manual', 'gemini-aistudio'),
+    ('api-openrouter', 'api-openrouter', 'official', 'manual', 'openai-compatible'),
+    ('sub-codex', 'sub-codex', 'sub', 'oauth', 'codex'),
+    ('sub-claude', 'sub-claude', 'sub', 'oauth', 'openai-compatible'),
+    ('sub-kiro', 'sub-kiro', 'sub', 'manual', 'kiro'),
+    ('wb-gateway', 'wb-gateway', 'client', 'device', 'wb-gateway'),
+    ('wb-gateway-intl', 'wb-gateway-intl', 'client', 'device', 'wb-gateway-intl'),
+    ('cline', 'cline', 'client', 'device', 'cline'),
+    ('apk-doubao', 'apk-doubao', 'client', 'qr', 'doubao'),
+    ('web-qwen', 'web-qwen', 'client', 'manual', 'web-qwen'),
+    ('web-trae', 'web-trae', 'client', 'manual', 'trae'),
+    ('apk-qoder', 'apk-qoder', 'client', 'device', 'qoder'),
+    ('minimax', 'minimax', 'client', 'device', 'monkeycode'),
+    ('kilo', 'kilo', 'free', 'none', 'kilo-gateway'),
+    ('pollinations', 'pollinations', 'free', 'none', 'pollinations'),
+    ('anon-ovh', 'anon-ovh', 'free', 'none', 'ovh-anon'),
+]
+
+# Login parameters for the driven flows, taken from the reference project's own
+# connector code. Only shapes the reference actually records are stated here.
+LOGIN_PARAMS = {
+    'sub-codex': [
+        'client_id = "app_EMoamEEZ73f0CkXaXp7hrann"',
+        'scopes = "openid profile email offline_access"',
+        'token_endpoint = "https://auth.openai.com/oauth/token"',
+    ],
+    'sub-claude': [
+        'client_id = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"',
+        'scopes = "user:inference user:profile"',
+        'token_endpoint = "https://console.anthropic.com/v1/oauth/token"',
+    ],
+    'wb-gateway': [
+        'token_endpoint = "https://copilot.tencent.com/v2/plugin/auth/token"',
+        'device_authorization_endpoint = "https://copilot.tencent.com/v2/plugin/auth/state"',
+        'pending = "status200"',
+        'poll_headers = [',
+        '  "X-No-Authorization",',
+        '  "X-No-User-Id",',
+        '  "X-No-Enterprise-Id",',
+        '  "X-No-Department-Info",',
+        ']',
+    ],
+    'wb-gateway-intl': [
+        'token_endpoint = "https://copilot.tencent.com/v2/plugin/auth/token"',
+        'device_authorization_endpoint = "https://copilot.tencent.com/v2/plugin/auth/state"',
+        'pending = "status200"',
+        'poll_headers = [',
+        '  "X-No-Authorization",',
+        '  "X-No-User-Id",',
+        '  "X-No-Enterprise-Id",',
+        '  "X-No-Department-Info",',
+        ']',
+    ],
+    'cline': [
+        'client_id = "workos-client-id"',
+        'device_authorization_endpoint = "https://api.cline.bot/api/v1/user_management/device_authorization"',
+        'token_endpoint = "https://api.cline.bot/api/v1/user_management/authenticate"',
+        'pending = "status200"',
+    ],
+    # Qoder answers 404 to mean "keep waiting" — a generic poller treats that as
+    # failure, which is why it is declared rather than inferred.
+    'apk-qoder': [
+        'device_authorization_endpoint = "https://api1.qoder.sh/api/v1/deviceToken/create"',
+        'token_endpoint = "https://api1.qoder.sh/api/v1/deviceToken/poll"',
+        'pending = "status404"',
+    ],
+    # MiniMax answers 400 + authorization_pending, the opposite of Cline.
+    'minimax': [
+        'device_authorization_endpoint = "https://agent.minimax.cn/v1/device/authorize"',
+        'token_endpoint = "https://agent.minimax.cn/v1/device/token"',
+        'pending = "status400_pending"',
+    ],
+}
+
+
+def main():
+    os.makedirs('examples/providers', exist_ok=True)
+    written = []
+    for pid, refid, group, login, plugin in ENTRIES:
+        base = ref(refid, 'base_url')
+        name = ref(refid, 'name') or pid
+        login_url = ref(refid, 'login_url')
+        models = ref(refid, 'models') or []
+        folder = os.path.join('examples', 'providers', pid)
+        os.makedirs(folder, exist_ok=True)
+
+        lines = [
+            '# base_url, name and models are copied from ../aigw2/providers/%s.toml.' % refid,
+            "# `group` and `login` are this repo's classification of that platform.",
+            'id = %s' % toml_string(pid),
+            'name = { default = %s }' % toml_string(name),
+            'group = "%s"' % group,
+            'login = "%s"' % login,
+            'base_url = %s' % toml_string(base),
+        ]
+        if login_url:
+            lines.append('login_url = %s' % toml_string(login_url))
+        lines.append('plugin_id = %s' % toml_string(plugin))
+        # `models` must be emitted BEFORE the `[login_params]` table: in TOML a
+        # bare key after a table header belongs to that table, so a later `models`
+        # silently becomes `login_params.models` and the top-level field vanishes.
+        if models:
+            lines.append('')
+            lines.append('models = [')
+            for model in models[:40]:
+                lines.append('  %s,' % toml_string(model))
+            lines.append(']')
+        params = LOGIN_PARAMS.get(pid)
+        if params:
+            lines.append('')
+            lines.append('[login_params]')
+            lines.extend(params)
+        path = os.path.join(folder, 'provider.toml')
+        with open(path, 'w', encoding='utf-8', newline='\n') as handle:
+            handle.write('\n'.join(lines) + '\n')
+        written.append(pid)
+
+    print('written:', len(written))
+    for pid in written:
+        print(' ', pid)
+
+
+if __name__ == '__main__':
+    main()

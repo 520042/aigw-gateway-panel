@@ -37,6 +37,10 @@ struct Args {
     /// descriptors are read: no plugin code is loaded or executed.
     #[arg(long, env = "GATEWAY_PLUGIN_DIR")]
     plugin_dir: Option<PathBuf>,
+    /// Directory scanned for `<name>/provider.toml` platform entries. Catalogue
+    /// metadata only: no credential and no executable code is read.
+    #[arg(long, env = "GATEWAY_PROVIDER_DIR")]
+    provider_dir: Option<PathBuf>,
     /// Start an ephemeral loopback mock and seed a clearly labeled demo source.
     #[arg(long)]
     demo: bool,
@@ -121,6 +125,21 @@ async fn main() -> anyhow::Result<()> {
             skipped.reason.code()
         );
     }
+    // The provider catalogue is independent of the plugin catalogue: a platform
+    // may be listed with `login = manual` before this build can drive its flow.
+    // A configured directory that cannot be read is fatal for the same reason a
+    // plugin directory is — an empty catalogue would silently hide every platform.
+    let providers = match args.provider_dir.as_deref() {
+        Some(directory) => gateway_plugin_registry::providers::load_provider_dir(directory)
+            .map_err(|_| anyhow::anyhow!("provider directory could not be read"))?,
+        None => gateway_plugin_registry::providers::ProviderCatalog::default(),
+    };
+    for skipped in providers.skipped() {
+        eprintln!(
+            "provider_manifest_skipped file={} code={}",
+            skipped.manifest, skipped.code
+        );
+    }
     // Align stored verification state with this catalog before any worker starts.
     // A manifest edited between restarts must not leave old "available" checks
     // looking current; this never probes or enqueues anything.
@@ -147,6 +166,7 @@ async fn main() -> anyhow::Result<()> {
         subscription_refresh: Arc::default(),
         auth_flows: Arc::default(),
         login_flows: Arc::default(),
+        providers: Arc::new(providers),
     };
     let verifier = gateway_control::verification::VerificationRunner::start(state.clone())
         .map_err(|_| anyhow::anyhow!("verification worker initialization failed"))?;

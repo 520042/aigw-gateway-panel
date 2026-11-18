@@ -1,0 +1,19 @@
+# base_url, name and models are copied from ../aigw2/providers/sub-kiro.toml.
+# `group` and `login` are this repo's classification of that platform.
+id = "sub-kiro"
+name = { default = "Kiro（AWS CodeWhisperer / Amazon Q）" }
+group = "sub"
+login = "manual"
+base_url = "https://q.us-east-1.amazonaws.com"
+login_url = "https://kiro.dev/"
+plugin_id = "kiro"
+
+models = [
+  "claude-sonnet-4.5",
+  "claude-sonnet-4-5",
+  "claude-opus-4.5",
+  "claude-opus-4-5",
+  "claude-haiku-4.5",
+  "claude-haiku-4-5",
+  "claude-sonnet-4.5-thinking",
+]

@@ -14,6 +14,40 @@
 
 ## 2026-11-18
 
+### 阶段 2 完成：Provider 目录契约（2.1 / 2.2 / 2.4）
+
+**新增 `crates/gateway-plugin-registry/src/providers.rs`**
+
+两个字段，回答两个不同的问题：
+
+| 字段 | 回答 | 取值 |
+|---|---|---|
+| `group` | 凭据**从哪来** | `official` / `sub` / `client` / `free` / `custom` |
+| `login` | **网关能不能替你登录** | `one_click` / `qr` / `device` / `oauth` / `manual` / `none` |
+
+**校验规则**（加载时强制执行，失败即跳过该文件并记稳定错误码）：id 形状、名称长度、`base_url` 必须是 http(s)、`login_url` 同理、驱动型流程必须带 `login_params`、非驱动型（`one_click`/`qr`/`none`）**不得**带 `login_params`、只有 `free` 车道可以免凭据、`models` 非空且不超长、重复 id 记为跳过而非静默合并。
+
+**17 个代表 manifest**（`examples/providers/`，`scripts/gen-providers.py` 生成）：`base_url`/名称/模型全部从 `../aigw2/providers/*.toml` 读取，**不是编的**。分布 `official` 3 / `sub` 3 / `client` 8 / `free` 3，登录方式 `manual` 6 / `device` 5 / `oauth` 2 / `qr` 1 / `none` 3 —— 五种实现路径各有代表。
+
+**`device` 的三种轮询语义都在**（这是本轮最容易写错的地方）：
+- `status200`：WorkBuddy ×2、Cline
+- `status404`：Qoder（上游用 404 表示"继续等"）
+- `status400_pending`：MiniMax（400 + `authorization_pending`，与 Cline 相反）
+- WorkBuddy 的四个抑制头写成 `poll_headers`，不在客户端临时拼
+
+**新端点**：`GET /api/v1/providers`（17 项，0 跳过）、`GET /api/v1/providers/groups`（按显示顺序，空组也保留）。`contracts.mjs` 立刻拦下了路径漂移——**这正是上一轮把门禁接进 verify 的价值**，否则这次会静默多出两条未文档化的路由。
+
+**过程中修的三个真问题**：
+1. **TOML 表作用域**：`models` 写在 `[login_params]` 之后会被吞进该表，顶层字段消失。改为先写 `models` 再写表头，并加测试断言 `login_params` 无泄漏键。
+2. **`rename_all = "snake_case"` 把 `OAuth` 变成 `o_auth`**：manifest 里写的是 `oauth`，于是整个 `sub-codex`/`sub-claude` 加载失败。该变体改为显式 `#[serde(rename = "oauth")]`。
+3. **测试断言写错**：我最初断言"provider id 不得与 plugin id 重叠"，但 `pollinations`、`wb-gateway` 两边同名是**正常**的（同一平台的两面）。改为断言两者**载荷形状**不混：provider 不带 `adapter_kind`，plugin 不带 `group`/`login`。
+
+**验证**：`scripts/providers-integration.mjs` 9 项通过（目录完整、绑定有效、两轴取值封闭、驱动流程带参、三种轮询变体、WorkBuddy 四头、分组计数一致、载荷形状分离、跳过只给码不给内容）。`build.ps1 -Task verify` 全绿。
+
+---
+
+## 2026-11-18
+
 ### 阶段 1 收尾：1.5 / 1.7 / 1.6 完成，1.8 / 1.9 / 1.10 核实为早已修好
 
 **1.5 坏帧语义（修）**：Qoder 与 DeepSeek 都把**任何**解析失败的帧当噪音跳过，流仍能到达 DONE，于是调用方拿到**有洞的成功响应**而日志里什么都没有。现在区分：空载荷或 `:` 开头的 keep-alive 是心跳（跳过），非 JSON 的载荷帧是损坏（失败）。DeepSeek 的 patch 解码器改为返回 `Result` 承载该结论。

@@ -13,6 +13,10 @@ $key=Join-Path $project '.local\secrets\master.key'
 # plugin code is read.
 $pluginDir=Join-Path $project 'examples\plugins'
 if (!(Test-Path $pluginDir)) {throw "Plugin catalog is missing: $pluginDir"}
+# Same reasoning as the plugin catalog: without this the console has no platforms
+# to offer and every source must be typed from scratch.
+$providerDir=Join-Path $project 'examples\providers'
+if (!(Test-Path $providerDir)) {throw "Provider catalog is missing: $providerDir"}
 $originalToken = $env:GATEWAY_ADMIN_TOKEN
 $token = $originalToken
 if ([string]::IsNullOrWhiteSpace($token)) {
@@ -23,12 +27,13 @@ if ([string]::IsNullOrWhiteSpace($token)) {
   Write-Output "Generated a temporary local admin token (this preview only; printed once): $token"
 } else { Write-Output 'Using GATEWAY_ADMIN_TOKEN from the environment (not printing it).' }
 Write-Output "Preview http://127.0.0.1:$Port/app/ (Ctrl+C stops this instance)"
-Write-Output "Plugin catalog: $pluginDir"
+Write-Output "Plugin catalog:   $pluginDir"
+Write-Output "Provider catalog: $providerDir"
 $exitCode = 1
 try {
   # Only the child inherits the temporary token; never put it on the command line.
   $env:GATEWAY_ADMIN_TOKEN = $token
-  & $exe --host 127.0.0.1 --port $Port --data-dir $data --key-file $key --plugin-dir $pluginDir --demo
+  & $exe --host 127.0.0.1 --port $Port --data-dir $data --key-file $key --plugin-dir $pluginDir --provider-dir $providerDir --demo
   $exitCode = $LASTEXITCODE
 } finally {
   $env:GATEWAY_ADMIN_TOKEN = $originalToken

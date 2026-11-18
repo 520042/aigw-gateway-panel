@@ -1,0 +1,39 @@
+# base_url, name and models are copied from ../aigw2/providers/wb-gateway.toml.
+# `group` and `login` are this repo's classification of that platform.
+id = "wb-gateway"
+name = { default = "WorkBuddy 国内站" }
+group = "client"
+login = "device"
+base_url = "https://copilot.tencent.com"
+plugin_id = "wb-gateway"
+
+models = [
+  "auto",
+  "hy4-preview",
+  "hy3",
+  "hy3-x",
+  "deepseek-v4.1-flash",
+  "deepseek-v4-pro",
+  "deepseek-v4-flash",
+  "glm-5.3",
+  "glm-5.3-flash",
+  "glm-5.2",
+  "glm-5.1",
+  "glm-5v-turbo",
+  "kimi-k3-1",
+  "kimi-k2.8-preview",
+  "kimi-k2.7",
+  "kimi-k2.6",
+  "minimax-m3",
+]
+
+[login_params]
+token_endpoint = "https://copilot.tencent.com/v2/plugin/auth/token"
+device_authorization_endpoint = "https://copilot.tencent.com/v2/plugin/auth/state"
+pending = "status200"
+poll_headers = [
+  "X-No-Authorization",
+  "X-No-User-Id",
+  "X-No-Enterprise-Id",
+  "X-No-Department-Info",
+]

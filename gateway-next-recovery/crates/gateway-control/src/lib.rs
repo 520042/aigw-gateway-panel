@@ -49,12 +49,18 @@ pub struct GatewayContext {
     pub auth_flows: Arc<oauth::AuthFlows>,
     /// In-memory pending device-login flows for client-only upstreams.
     pub login_flows: Arc<login::LoginFlows>,
+    /// Known platforms and how each one's credential is obtained. Separate from
+    /// `plugins` on purpose: a plugin answers "how does this protocol work", a
+    /// provider answers "which platform is this and can the gateway log in".
+    pub providers: Arc<gateway_plugin_registry::providers::ProviderCatalog>,
 }
 
 pub fn router(state: GatewayContext) -> Router {
     Router::new()
         .route("/api/v1/health", get(health))
         .route("/api/v1/plugins", get(plugins))
+        .route("/api/v1/providers", get(providers))
+        .route("/api/v1/providers/groups", get(provider_groups))
         .route("/api/v1/sources", get(sources::list).post(sources::create))
         .route(
             "/api/v1/sources/:id",
@@ -183,6 +189,24 @@ async fn plugins(
         plugins: state.plugins.summaries(),
         skipped: state.plugins.skipped_summaries(),
     }))
+}
+
+/// Known platforms, with their category and how a credential is obtained.
+///
+/// Read-only and credential-free by construction: a provider is a catalogue row,
+/// not a stored secret, so this payload is safe to serve to the console.
+async fn providers(
+    State(state): State<GatewayContext>,
+) -> Result<Json<gateway_plugin_registry::providers::ProviderList>, ApiError> {
+    Ok(Json(state.providers.list()))
+}
+
+/// Per-group counts in display order, so the console renders headings from one
+/// authority instead of counting in the browser and drifting from it.
+async fn provider_groups(
+    State(state): State<GatewayContext>,
+) -> Result<Json<Vec<gateway_plugin_registry::providers::GroupCount>>, ApiError> {
+    Ok(Json(state.providers.group_counts()))
 }
 
 async fn requests(
