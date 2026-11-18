@@ -266,7 +266,12 @@ async fn run_job(
         retire_obsolete(state, &job, &journal);
         return;
     }
-    let future = probe(state, &snapshot.record.source, &request, secret.as_deref());
+    let future = probe(
+        state,
+        &snapshot.record.source,
+        &request,
+        secret.secret.as_deref(),
+    );
     tokio::pin!(future);
     let deadline = tokio::time::sleep(PROBE_TIMEOUT);
     tokio::pin!(deadline);

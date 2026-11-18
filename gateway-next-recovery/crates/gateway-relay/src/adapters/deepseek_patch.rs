@@ -96,17 +96,26 @@ fn push_delta(state: &mut PatchState, out: &mut Vec<(String, String)>, text: &st
 }
 
 /// Apply one decoded patch frame. Returns `(kind, delta)` pairs for this frame.
-pub fn apply_frame(state: &mut PatchState, data: &str) -> Vec<(String, String)> {
+pub fn apply_frame(state: &mut PatchState, data: &str) -> Result<Vec<(String, String)>, String> {
     let mut out = Vec::new();
-    let Ok(value) = serde_json::from_str::<Value>(data) else {
-        return out;
+    // A patch frame that is not JSON is corruption, not a heartbeat: silently
+    // returning an empty delta let the stream keep accumulating with content
+    // missing and still reach a finished state, so the caller saw a successful
+    // answer with a hole in it. Empty and comment-only payloads are the benign
+    // cases and are still skipped.
+    let value: Value = match serde_json::from_str(data) {
+        Ok(value) => value,
+        Err(_) if data.trim().is_empty() || data.trim_start().starts_with(':') => {
+            return Ok(out);
+        }
+        Err(_) => return Err("deepseek_patch_frame_invalid".to_owned()),
     };
     let path = value.get("p").and_then(Value::as_str).unwrap_or("");
     let operation = value.get("o").and_then(Value::as_str).unwrap_or("");
     let val = value.get("v");
 
     if path.is_empty() {
-        let Some(val) = val else { return out };
+        let Some(val) = val else { return Ok(out) };
         if let Some(response) = val.get("response") {
             if let Some(fragments) = response.get("fragments").and_then(Value::as_array) {
                 for fragment in fragments {
@@ -130,12 +139,12 @@ pub fn apply_frame(state: &mut PatchState, data: &str) -> Vec<(String, String)> 
                     state.usage = usage;
                 }
             }
-            return out;
+            return Ok(out);
         }
         if let Some(text) = val.as_str() {
             push_delta(state, &mut out, text);
         }
-        return out;
+        return Ok(out);
     }
 
     if path == "response" && operation == "BATCH" {
@@ -156,14 +165,14 @@ pub fn apply_frame(state: &mut PatchState, data: &str) -> Vec<(String, String)> 
                 }
             }
         }
-        return out;
+        return Ok(out);
     }
 
     if path == "response/status" {
         if val.and_then(Value::as_str) == Some("FINISHED") {
             state.finished = true;
         }
-        return out;
+        return Ok(out);
     }
 
     if path == "response/fragments" && (operation == "APPEND" || operation == "SET") {
@@ -181,7 +190,7 @@ pub fn apply_frame(state: &mut PatchState, data: &str) -> Vec<(String, String)> 
                 push_delta(state, &mut out, content);
             }
         }
-        return out;
+        return Ok(out);
     }
 
     if path.ends_with("/content") && (operation == "APPEND" || operation.is_empty()) {
@@ -189,7 +198,7 @@ pub fn apply_frame(state: &mut PatchState, data: &str) -> Vec<(String, String)> 
             push_delta(state, &mut out, text);
         }
     }
-    out
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -203,19 +212,19 @@ mod tests {
         all.extend(apply_frame(
             &mut state,
             r#"{"v":{"response":{"fragments":[{"type":"THINK","content":"thinking"}],"accumulated_token_usage":5}}}"#,
-        ));
+        ).unwrap());
         all.extend(apply_frame(
             &mut state,
             r#"{"p":"response/fragments","o":"APPEND","v":[{"type":"RESPONSE","content":"Hello"}]}"#,
-        ));
+        ).unwrap());
         all.extend(apply_frame(
             &mut state,
             r#"{"p":"response/fragments","o":"APPEND","v":[{"type":"RESPONSE","content":" world"}]}"#,
-        ));
+        ).unwrap());
         all.extend(apply_frame(
             &mut state,
             r#"{"p":"response","o":"BATCH","v":[{"p":"quasi_status","v":"FINISHED"},{"p":"accumulated_token_usage","v":9}]}"#,
-        ));
+        ).unwrap());
         assert_eq!(state.content, "Hello world");
         assert_eq!(state.reasoning, "thinking");
         assert_eq!(state.usage, 9);
@@ -230,9 +239,21 @@ mod tests {
         apply_frame(
             &mut state,
             r#"{"p":"response","o":"BATCH","v":[{"p":"quasi_status","v":"FINISHED"}]}"#,
-        );
-        apply_frame(&mut state, r#"{"v":"partial"}"#);
+        )
+        .unwrap();
+        apply_frame(&mut state, r#"{"v":"partial"}"#).unwrap();
         let restored = PatchState::from_wire(&state.to_wire());
         assert_eq!(restored, state);
+    }
+
+    #[test]
+    fn a_corrupt_frame_is_an_error_not_a_silent_gap() {
+        // Content missing from an answer while the stream still reports success is
+        // the failure this guards: a broken frame used to look like a heartbeat.
+        let mut state = PatchState::default();
+        assert!(apply_frame(&mut state, "{not json").is_err());
+        // The benign cases stay benign.
+        assert!(apply_frame(&mut state, "").is_ok());
+        assert!(apply_frame(&mut state, ": keep-alive").is_ok());
     }
 }

@@ -268,7 +268,7 @@ async fn execute_attributed(
             _ => {
                 state
                     .relay
-                    .run_monkeycode(&source, &request, bound.secret.as_deref())
+                    .run_monkeycode(&source, &request, bound.secret.as_deref(), &profile)
                     .await
             }
         };

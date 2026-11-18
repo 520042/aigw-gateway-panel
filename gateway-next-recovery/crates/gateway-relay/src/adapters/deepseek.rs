@@ -159,7 +159,7 @@ pub(crate) fn completion_body(session_id: &str, request: &CanonicalRequest, prom
 /// State is carried in `buffer` (serialized `PatchState`) by the host.
 pub fn decode_patch(buffer: &mut Vec<u8>, data: &str) -> Result<Option<Frame>, String> {
     let mut state = PatchState::from_wire(buffer);
-    let deltas = apply_frame(&mut state, data);
+    let deltas = apply_frame(&mut state, data)?;
     let mut text = String::new();
     for (kind, delta) in deltas {
         // Reasoning is tracked in state but never returned as answer text.

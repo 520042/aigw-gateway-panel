@@ -518,6 +518,7 @@ impl Default for ProtocolProfile {
             fixed_headers: std::collections::BTreeMap::new(),
             builtin_id: None,
             signing: None,
+            auto_approve_remote_actions: false,
         }
     }
 }

@@ -775,13 +775,23 @@ impl OpenAiRelay {
                     continue;
                 }
                 // FINISHED patches carry no text; feed them to keep state.
-                let value: Value = serde_json::from_str(&frame).unwrap_or(Value::Null);
+                // A frame that does not parse is corruption, not a heartbeat.
+                // `unwrap_or(Value::Null)` used to erase that distinction and let
+                // the stream continue with content missing.
+                let value: Value = match serde_json::from_str(&frame) {
+                    Ok(value) => value,
+                    Err(_) if frame.trim().is_empty() || frame.trim_start().starts_with(':') => {
+                        continue;
+                    }
+                    Err(_) => return Err(RelayError::invalid_response()),
+                };
                 if value.get("p").and_then(Value::as_str) == Some("response")
                     && value.get("o").and_then(Value::as_str) == Some("BATCH")
                 {
                     let mut patch_state =
                         crate::adapters::deepseek_patch::PatchState::from_wire(&patch_buffer);
-                    crate::adapters::deepseek_patch::apply_frame(&mut patch_state, &frame);
+                    crate::adapters::deepseek_patch::apply_frame(&mut patch_state, &frame)
+                        .map_err(|_| RelayError::invalid_response())?;
                     patch_buffer = patch_state.to_wire();
                     let state = patch_state;
                     saw_finished |= state.finished;
@@ -1105,8 +1115,17 @@ impl OpenAiRelay {
                     saw_done = true;
                     continue;
                 }
+                // A non-JSON frame is only acceptable when it carries nothing:
+                // some platforms emit a bare heartbeat or a keep-alive comment
+                // between real frames. A frame that looks like a payload but does
+                // not parse is corruption, and skipping it used to drop answer text
+                // while still reporting success — the DONE marker that follows made
+                // the stream look complete.
                 let Ok(value) = serde_json::from_str::<Value>(&frame) else {
-                    continue;
+                    if frame.trim().is_empty() || frame.trim_start().starts_with(':') {
+                        continue;
+                    }
+                    return Err(RelayError::new("upstream_invalid_response", 502, false));
                 };
                 if qoder::read_envelope_status(&value).is_err() {
                     return Err(RelayError::new("upstream_error", 502, false));
@@ -1157,6 +1176,7 @@ impl OpenAiRelay {
         source: &Source,
         request: &CanonicalRequest,
         secret: Option<&str>,
+        profile: &TransportProfile,
     ) -> Result<Value, RelayError> {
         use crate::adapters::monkeycode as mc;
 
@@ -1317,8 +1337,7 @@ impl OpenAiRelay {
                 break;
             }
         }
-        let tcp = connected
-            .ok_or_else(|| RelayError::new("upstream_unavailable", 502, true))?;
+        let tcp = connected.ok_or_else(|| RelayError::new("upstream_unavailable", 502, true))?;
         // Both arms must yield one type: erase the transport behind a local
         // composite trait, because `AsyncRead + AsyncWrite` cannot be a trait
         // object on its own (neither is an auto trait).

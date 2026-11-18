@@ -225,12 +225,25 @@ pub(crate) async fn resolve_guarded(
     allow_private: bool,
 ) -> Result<Vec<SocketAddr>, RelayError> {
     use reqwest::dns::Resolve as _;
+    use std::str::FromStr as _;
     let name = match Name::from_str(host) {
         Ok(name) => name,
         Err(_) => return Err(invalid_url()),
     };
     let resolver = GuardedResolver::new(allow_private);
-    let resolved = resolver.resolve(name).await.map_err(|error| *error)?;
+    // The resolver's error is a boxed trait object that already *is* a RelayError.
+    // Downcast instead of wrapping, so the caller sees the same stable code it
+    // would see on the HTTP path (`source_private_address`, `source_dns_failed`, …)
+    // rather than a generic transport failure.
+    let resolved = match resolver.resolve(name).await {
+        Ok(resolved) => resolved,
+        Err(error) => {
+            return Err(match error.downcast::<RelayError>() {
+                Ok(error) => *error,
+                Err(_) => RelayError::new("source_dns_failed", 502, true),
+            });
+        }
+    };
     let mut out = Vec::new();
     for addr in resolved {
         out.push(SocketAddr::new(addr.ip(), port));
@@ -618,7 +631,6 @@ mod tests {
         );
     }
 
-
     /// `resolve_guarded` is the entry point the WebSocket hop uses. It must not
     /// be a second, weaker path: a private host has to be refused here exactly as
     /// it is for HTTP, or the socket becomes a way around the guard.
@@ -640,4 +652,3 @@ mod tests {
             .is_err());
     }
 }
-

@@ -388,7 +388,7 @@ pub async fn probe_endpoint(
     let started = std::time::Instant::now();
     let (auth, models_endpoint, reachable, status, error_code, model_count) = match state
         .relay
-        .models_with_profile(&source, secret.as_deref(), &profile)
+        .models_with_profile(&source, secret.secret.as_deref(), &profile)
         .await
     {
         Ok(models) => (
@@ -569,7 +569,7 @@ pub async fn sync_models(
         crate::subscriptions::bound_credential(&state, &record.source.id, revision).await?;
     let mut models = state
         .relay
-        .models_with_profile(&record.source, secret.as_deref(), &profile)
+        .models_with_profile(&record.source, secret.secret.as_deref(), &profile)
         .await?;
     models.sort();
     models.dedup();
