@@ -212,8 +212,20 @@ async fn run_job(
         retire_obsolete(state, &job, &journal);
         return;
     }
-    let secret = match crate::subscriptions::resolve_credential(state, &snapshot.record).await {
-        Ok(secret) => secret,
+    // Same snapshot-bound resolution the request paths use. It picks from the
+    // source's account pool and skips cooling accounts, so a probe reports on the
+    // account a real call would use — `resolve_credential` took the first binding
+    // instead, which could report a healthy pool as failing. The revision is
+    // already pinned above, so this also fails closed if the source changed since
+    // the job was claimed.
+    let secret = match crate::subscriptions::bound_credential(
+        state,
+        &snapshot.record.source.id,
+        job.revision,
+    )
+    .await
+    {
+        Ok(bound) => bound,
         Err(_) => {
             finish_job(
                 state,

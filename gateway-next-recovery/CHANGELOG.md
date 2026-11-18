@@ -14,6 +14,30 @@
 
 ## 2026-11-18
 
+### R1：四个入口统一到同一份凭据快照（最大的一项 P1）
+
+`resolve_credential` 是旧路径：它**每次调用都重读当前绑定**。这造成两个具体问题：
+
+1. **新凭据可能发往旧地址**——请求在等 401 时，来源被改址并换绑账号，重试会取到**新账号的令牌**却仍发往**旧目标**
+2. **两个入口行为不一致**——OpenAI 入口已用 `bound_credential`，Anthropic 没有；号池、冷却、参数覆盖只在一边生效
+
+修之前 `bound_credential` 只出现在 `chat.rs`。现在覆盖**四个入口**：
+
+| 入口 | 改动 |
+|---|---|
+| `anthropic.rs` | 换 `bound_credential` + 补 `revision` 固定 + 接上 `adjust` 参数覆盖（原来完全没有） |
+| `verification.rs` | 换 `bound_credential`（原来取第一个绑定，号池健康也会报失败） |
+| `sources.rs::probe_endpoint` | 换 `bound_credential` |
+| `sources.rs::sync_models` | 换 `bound_credential` |
+
+改完后 `resolve_credential` **已无调用者，函数已删除**——留着它是留了一条"重读实时绑定"的捷径，下一个人会顺手用。
+
+**验证**：`build.ps1 -Task verify` 全绿。
+
+---
+
+## 2026-11-18
+
 ### R4：不再替远端的 agent 批准动作（需求边界）
 
 这条不是普通 bug，是**越界**。`REQUIREMENTS.md:67` 写的是「网关不执行工具」，而 MonkeyCode 适配器做了两件代劳的事：

@@ -10,7 +10,7 @@
 use crate::aggregate::{
     AggregateError, Aggregated, StreamAggregator, INVALID_SSE, STREAM_TRUNCATED,
 };
-use crate::{sources, subscriptions, ApiError, GatewayContext};
+use crate::{adjust, sources, subscriptions, ApiError, GatewayContext};
 use axum::{
     body::Body,
     extract::{FromRequest, State},
@@ -501,6 +501,21 @@ async fn forward(
         return Err(ApiError::new(409, "SOURCE_CHANGED").request(&request_id));
     }
     request.model = model;
+    // Pin the configuration revision this routing decision was made against.
+    //
+    // The OpenAI entry has done this since the credential-snapshot fix; this
+    // entry kept calling `resolve_credential`, which re-reads the current binding
+    // on every attempt. That divergence had a concrete failure: a request waiting
+    // out a 401 could have its source re-pointed and rebound to a different
+    // account, and the retry would then send the *new* account's token to the
+    // *old* destination. It also meant the two entrypoints disagreed about
+    // account pools, cooldowns and per-source request adjustments.
+    let revision = state
+        .store
+        .probe_source(&source.id)
+        .map_err(ApiError::storage)?
+        .ok_or_else(|| ApiError::new(404, "SOURCE_NOT_FOUND"))?
+        .revision;
     if let Err(error) = sources::validate_chat(&state, &source, &request) {
         emit_entry_rejection(
             &state,
@@ -536,9 +551,17 @@ async fn forward(
         upstream_request.stream = true;
     }
     let mut retried_auth = false;
+    // Per-source request adjustments, read once. They are configuration, so a
+    // change mid-request would be a revision change and is caught above.
+    let adjustments = adjust::rules_for(&state, &source.id);
     let response = loop {
-        let secret = match subscriptions::resolve_credential(&state, &record).await {
-            Ok(secret) => secret,
+        // The same snapshot-bound resolution the OpenAI entry uses: it picks from
+        // the source's account pool, skips cooling accounts, and fails closed with
+        // SOURCE_CHANGED if the source was reconfigured while this request was in
+        // flight. `resolve_credential` re-read the live binding instead, which is
+        // how a retry could carry a new account's token to the old destination.
+        let bound = match subscriptions::bound_credential(&state, &source.id, revision).await {
+            Ok(bound) => bound,
             Err(error) => {
                 emit_entry_rejection(
                     &state,
@@ -551,12 +574,37 @@ async fn forward(
                 return Err(error.request(&request_id));
             }
         };
+        let mut attempt_adjusted: Vec<adjust::Applied> = Vec::new();
         match state
             .relay
-            .send_with_profile(&source, &upstream_request, secret.as_deref(), &profile)
+            .send_with_profile_and_body(
+                &source,
+                &upstream_request,
+                bound.secret.as_deref(),
+                &profile,
+                |body| {
+                    attempt_adjusted = adjust::apply(body, &adjustments);
+                },
+            )
             .await
         {
-            Ok(response) => break response,
+            Ok(response) => {
+                // One line per request that was actually modified; silent
+                // rewriting would make a source impossible to explain later.
+                if !attempt_adjusted.is_empty() {
+                    let fields: Vec<&str> = attempt_adjusted
+                        .iter()
+                        .map(|applied| applied.field.as_str())
+                        .collect();
+                    eprintln!(
+                        "request_adjusted request_id={} source={} fields={}",
+                        request_id,
+                        source.id,
+                        fields.join(",")
+                    );
+                }
+                break response;
+            }
             Err(error) => {
                 let can_retry = !retried_auth
                     && error.code == "upstream_authentication_failed"

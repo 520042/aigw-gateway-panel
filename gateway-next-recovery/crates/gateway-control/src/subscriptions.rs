@@ -390,26 +390,6 @@ async fn subscription_token(state: &GatewayContext, account_id: &str) -> Result<
     Ok(credential.access_token)
 }
 
-/// Resolve the outbound credential for a source: its own stored secret, or the
-/// current access token of the linked subscription account (refreshed first
-/// when it is about to expire or has already lapsed).
-///
-/// Prefer [`bound_credential`] on request paths: this variant does not verify
-/// that the configuration is unchanged since the routing decision.
-pub async fn resolve_credential(
-    state: &GatewayContext,
-    record: &gateway_domain::SourceRecord,
-) -> Result<Option<String>, ApiError> {
-    let account_id = state
-        .store
-        .subscription_for_source(&record.source.id)
-        .map_err(ApiError::storage)?;
-    match account_id {
-        None => sources::secret(state, record),
-        Some(account_id) => Ok(Some(subscription_token(state, &account_id).await?)),
-    }
-}
-
 /// Refresh one account, single-flighted. Concurrent callers either drive the
 /// single token-endpoint request or observe the fresh state it produced.
 pub async fn refresh_account(state: &GatewayContext, id: &str) -> Result<RefreshOutcome, ApiError> {

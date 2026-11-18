@@ -373,7 +373,18 @@ pub async fn probe_endpoint(
         return Err(ApiError::new(409, "SOURCE_DISABLED"));
     }
     let profile = transport_profile(&state, &source)?;
-    let secret = crate::subscriptions::resolve_credential(&state, &record).await?;
+    // Pin the revision this probe was asked about, then resolve the credential
+    // against it. A management action re-reading the live binding would let a
+    // probe report on a different account than the one it started against, and a
+    // source reconfigured mid-probe would answer for a configuration nobody asked
+    // about. `resolve_credential` did exactly that.
+    let revision = state
+        .store
+        .probe_source(&source.id)
+        .map_err(ApiError::storage)?
+        .ok_or_else(|| ApiError::new(404, "SOURCE_NOT_FOUND"))?
+        .revision;
+    let secret = crate::subscriptions::bound_credential(&state, &source.id, revision).await?;
     let started = std::time::Instant::now();
     let (auth, models_endpoint, reachable, status, error_code, model_count) = match state
         .relay
@@ -546,7 +557,16 @@ pub async fn sync_models(
     }
     let profile = transport_profile(&state, &record.source)?;
     let descriptor = runnable_plugin(&state, &record.source.plugin_id, 503)?;
-    let secret = crate::subscriptions::resolve_credential(&state, &record).await?;
+    // Same reason as the probe: resolve against the revision this sync started
+    // against, and use the account a real call would use.
+    let revision = state
+        .store
+        .probe_source(&record.source.id)
+        .map_err(ApiError::storage)?
+        .ok_or_else(|| ApiError::new(404, "SOURCE_NOT_FOUND"))?
+        .revision;
+    let secret =
+        crate::subscriptions::bound_credential(&state, &record.source.id, revision).await?;
     let mut models = state
         .relay
         .models_with_profile(&record.source, secret.as_deref(), &profile)
