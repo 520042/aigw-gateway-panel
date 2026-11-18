@@ -128,6 +128,10 @@ export function LoginDrawer({ provider, name, onClose, onAuthorized }: LoginDraw
   }
 
   const userCode = start?.detail?.user_code;
+  const qr = start?.detail?.qr_png;
+  // A QR payload is either raw base64 or already a data URI; accept both rather
+  // than requiring the platform to normalise it.
+  const qrSrc = qr ? (qr.startsWith('data:') ? qr : `data:image/png;base64,${qr}`) : null;
   return <div className="login-drawer panel" role="dialog" aria-label={t('loginDrawerTitle', { name: provider.id })} data-testid="login-drawer">
     <div className="login-drawer-head">
       <div>
@@ -140,14 +144,23 @@ export function LoginDrawer({ provider, name, onClose, onAuthorized }: LoginDraw
     {phase === 'starting' && <p className="hint" role="status"><LoaderCircle size={15} className="spin" /> {t('loginStarting')}</p>}
 
     {phase === 'waiting' && start && <>
-      {/* A device flow shows a short code to type; a redirect flow does not. */}
-      {userCode && <div className="login-code" data-testid="login-user-code">
-        <span className="hint">{t('loginUserCode')}</span>
-        <code>{sanitize(userCode)}</code>
-      </div>}
-      <a className="button button-primary" href={start.authorize_url} target="_blank" rel="noreferrer noopener" data-testid="login-authorize">
+      {/* Three shapes, one at a time: a QR to scan, a short code to type, or a
+          link to open. Rendering more than one would leave the operator guessing
+          which to do. */}
+      {qrSrc
+        ? <div className="login-qr" data-testid="login-qr">
+          <img src={qrSrc} alt={t('loginQrAlt')} width={200} height={200} />
+          <span className="hint">{t('loginQrHint')}</span>
+        </div>
+        : userCode
+          ? <div className="login-code" data-testid="login-user-code">
+            <span className="hint">{t('loginUserCode')}</span>
+            <code>{sanitize(userCode)}</code>
+          </div>
+          : null}
+      {(start.authorize_url || qrSrc === null) && start.authorize_url && <a className="button button-primary" href={start.authorize_url} target="_blank" rel="noreferrer noopener" data-testid="login-authorize">
         <ExternalLink size={15} />{t('loginOpenAuthorize')}
-      </a>
+      </a>}
       <p className="hint">{sanitize(start.instruction ?? '')}</p>
       <p className="hint" role="status"><LoaderCircle size={14} className="spin" /> {t('loginWaiting')}</p>
     </>}

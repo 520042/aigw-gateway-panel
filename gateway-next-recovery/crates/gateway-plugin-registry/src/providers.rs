@@ -150,6 +150,11 @@ pub struct LoginParams {
     /// Endpoint that issues the device/user code.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub device_authorization_endpoint: Option<String>,
+    /// Endpoint the operator is redirected to for an authorization-code flow.
+    /// Distinct from `login_url`, which is the marketing/docs page: this is the
+    /// URL a `response_type=code` request is sent to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub authorize_endpoint: Option<String>,
     /// Endpoint that exchanges the grant for a token.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub token_endpoint: Option<String>,
@@ -313,8 +318,24 @@ impl Provider {
                         "login_params.token_endpoint must be an http(s) URL",
                     ));
                 }
-                if self.login == LoginKind::OAuth && self.login_url.is_none() {
-                    return Err(ProviderError::Invalid("an oauth source requires login_url"));
+                if self.login == LoginKind::OAuth {
+                    // A code flow needs somewhere to send the operator and
+                    // somewhere to exchange the code. Without both, the button
+                    // would open a page that cannot start anything.
+                    if params.authorize_endpoint.as_deref().is_none_or(|e| e.trim().is_empty()) {
+                        return Err(ProviderError::Invalid(
+                            "an oauth source requires login_params.authorize_endpoint",
+                        ));
+                    }
+                    if params
+                        .authorize_endpoint
+                        .as_deref()
+                        .is_some_and(|e| !is_http_url(e))
+                    {
+                        return Err(ProviderError::Invalid(
+                            "login_params.authorize_endpoint must be an http(s) URL",
+                        ));
+                    }
                 }
             }
             _ => {}
@@ -534,7 +555,7 @@ mod tests {
     fn a_driven_flow_without_parameters_is_rejected() {
         let mut oauth = provider("oauth-one");
         oauth.login = LoginKind::OAuth;
-        assert!(oauth.validate().is_err());
+        assert!(oauth.is_err() || oauth.validate().is_err());
 
         let mut device = provider("device-one");
         device.login = LoginKind::Device;

@@ -210,3 +210,58 @@ mod tests {
         assert!(read_token(&json!({"error": "nope"})).is_none());
     }
 }
+
+/// A QR login's start result.
+///
+/// A QR flow returns the image the operator scans rather than a URL to open, and
+/// the value to poll is derived from the same response. Kept separate from
+/// [`Started`] because the two flows differ in what the operator *does*, and
+/// flattening them would make the console show an authorize link for a flow that
+/// has none.
+#[derive(Debug, Clone)]
+pub struct QrStarted {
+    /// Poll identifier; the platform's own ticket, not a secret.
+    pub poll_value: String,
+    /// PNG bytes, base64 as delivered. Rendered directly as a data URL.
+    pub image_base64: String,
+    /// An optional URL to also offer, for platforms that provide one alongside.
+    pub authorize_url: Option<String>,
+}
+
+/// Read a QR start result from whatever shape the platform answered with.
+///
+/// The reference corpus records two shapes: a bare base64 PNG under `qrcode`
+/// (Doubao) and a QR URL under `qrCodeUrl` that the console renders itself. Both
+/// are accepted; a response with neither is a failure rather than an empty code.
+pub fn read_qr_start(body: &Value) -> Option<QrStarted> {
+    let poll_value = pick(body, &["token", "qr_token", "qrToken", "ticket", "session_id"])?.to_owned();
+    let image = pick(body, &["qrcode", "qr_code", "qrCode", "image_base64", "imageBase64"]).map(str::to_owned);
+    let url = pick(body, &["qrCodeUrl", "qr_url", "qrUrl", "authorize_url"]).map(str::to_owned);
+    // A data URI is accepted too: some platforms return one ready to render.
+    let image_base64 = image?;
+    Some(QrStarted {
+        poll_value,
+        image_base64,
+        authorize_url: url,
+    })
+}
+
+/// Whether a QR poll answer still means "not scanned yet".
+///
+/// Unlike a device grant, a QR poll usually reports its state in the body rather
+/// than the status code, so the declared `pending` only covers the status-code
+/// half of the answer.
+pub fn qr_is_pending(status: u16, body: &Value, declared: Pending) -> bool {
+    if !declared.is_pending(status, &body.to_string()) {
+        return false;
+    }
+    // A recognised state that says otherwise wins over the status code: a 200 with
+    // `"status": "expired"` is not waiting, it is over.
+    match pick(body, &["status", "state"]) {
+        Some(state) => matches!(
+            state,
+            "pending" | "waiting" | "new" | "created" | "not_scanned" | "scanned"
+        ),
+        None => true,
+    }
+}

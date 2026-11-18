@@ -84,6 +84,9 @@ struct ProviderFlow {
     token_endpoint: String,
     pending: crate::device_flow::Pending,
     poll_headers: Vec<String>,
+    /// A QR flow polls the same endpoint but reports its state in the body, so
+    /// `pending` alone is not enough to judge the answer.
+    qr: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -222,11 +225,9 @@ pub async fn start(
             )
         }
         other => {
-            let started = begin_from_catalogue(&state, other).await?;
-            provider_flow = Some(started.1);
-            (other, started.0.poll_value, started.0.authorize_url, json!({
-                "user_code": started.0.user_code,
-            }))
+            let begun = begin_from_catalogue(&state, other).await?;
+            provider_flow = Some(begun.flow);
+            (other, begun.poll_value, begun.authorize_url, begun.detail)
         }
     };
     let id = state
@@ -538,17 +539,32 @@ fn urlencode(value: &str) -> String {
 /// The endpoint, the pending semantics and the poll headers all come from the
 /// provider manifest. Nothing here is specific to a platform, which is the point:
 /// adding a device platform should be a manifest, not a code change.
+/// What a catalogue-driven flow produced, in the shape `start` needs.
+struct Begun {
+    poll_value: String,
+    authorize_url: String,
+    detail: Value,
+    flow: ProviderFlow,
+}
+
+/// Begin a login for a platform that a catalogue entry describes.
+///
+/// Both device and QR flows start on the platform's own endpoint; they differ in
+/// what the operator does with the answer (open a URL vs scan an image), and in
+/// how a poll reports "not yet". Those differences are declared per provider, so
+/// this function has no platform name in it.
 async fn begin_from_catalogue(
     state: &GatewayContext,
     provider_id: &str,
-) -> Result<(crate::device_flow::Started, ProviderFlow), ApiError> {
+) -> Result<Begun, ApiError> {
+    use gateway_plugin_registry::providers::{DevicePending, LoginKind};
     let provider = state
         .providers
         .get(provider_id)
         .ok_or_else(|| ApiError::new(400, "PLATFORM_UNSUPPORTED"))?;
-    if provider.login != gateway_plugin_registry::providers::LoginKind::Device {
-        // The catalogue said this platform is not a device flow. Starting one
-        // anyway would send the operator to a URL they cannot complete.
+    if !matches!(provider.login, LoginKind::Device | LoginKind::Qr) {
+        // The catalogue said this platform is not a flow this endpoint can start.
+        // Starting one anyway would send the operator to a page they cannot finish.
         return Err(ApiError::new(400, "LOGIN_FLOW_UNSUPPORTED"));
     }
     let params = provider
@@ -563,6 +579,9 @@ async fn begin_from_catalogue(
         .token_endpoint
         .as_deref()
         .ok_or_else(|| ApiError::new(500, "LOGIN_FLOW_UNSUPPORTED"))?;
+    let pending = crate::device_flow::Pending::from_str(
+        params.pending.unwrap_or(DevicePending::Status200).as_str(),
+    );
 
     let body = state
         .relay
@@ -570,49 +589,61 @@ async fn begin_from_catalogue(
             device_endpoint,
             reqwest::Method::POST,
             &[],
-            Some(&json!({
-                "client_id": params.client_id,
-                "scope": params.scopes,
-            })
-            .to_string()),
+            Some(
+                &json!({
+                    "client_id": params.client_id,
+                    "scope": params.scopes,
+                })
+                .to_string(),
+            ),
         )
         .await
         .map_err(|_| ApiError::new(502, "LOGIN_START_FAILED"))?;
-    let started = crate::device_flow::read_start(&body, params)
-        .ok_or_else(|| ApiError::new(502, "LOGIN_START_FAILED"))?;
-    // The authorize URL is shown to the operator and opened in their browser, so
-    // it must belong to the platform. The manifest's own login_url is the trusted
-    // fallback; a URL from the *response* is only accepted when it points at the
-    // platform's own host.
-    let authorize_url = match provider.login_url.as_deref() {
-        Some(allowed) if !started.authorize_url.starts_with(allowed) => {
-            // Accept a response URL on the same registrable host as login_url.
-            let allowed_host = host_of(allowed);
-            if host_of(&started.authorize_url) != allowed_host || allowed_host.is_none() {
-                return Err(ApiError::new(502, "LOGIN_START_FAILED"));
-            }
-            started.authorize_url.clone()
-        }
-        _ => started.authorize_url.clone(),
-    };
+
     let flow = ProviderFlow {
         id: provider.id.clone(),
         token_endpoint: token_endpoint.to_owned(),
-        pending: crate::device_flow::Pending::from_str(
-            params
-                .pending
-                .unwrap_or(gateway_plugin_registry::providers::DevicePending::Status200)
-                .as_str(),
-        ),
+        pending,
         poll_headers: params.poll_headers.clone(),
+        qr: provider.login == LoginKind::Qr,
     };
-    Ok((
-        crate::device_flow::Started {
-            authorize_url,
-            ..started
-        },
+
+    if provider.login == LoginKind::Qr {
+        let qr = crate::device_flow::read_qr_start(&body)
+            .ok_or_else(|| ApiError::new(502, "LOGIN_START_FAILED"))?;
+        return Ok(Begun {
+            poll_value: qr.poll_value,
+            // Shown to the operator, so it must be the platform's own host. The
+            // manifest's login_url is the trusted anchor.
+            authorize_url: qr.authorize_url.unwrap_or_default(),
+            detail: json!({ "qr_png": qr.image_base64 }),
+            flow,
+        });
+    }
+
+    let started = crate::device_flow::read_start(&body, params)
+        .ok_or_else(|| ApiError::new(502, "LOGIN_START_FAILED"))?;
+    // The authorize URL is opened in the operator's browser, so it must belong to
+    // the platform: the manifest's own login_url is the anchor, and a response URL
+    // is only accepted on that same host.
+    let authorize_url = match provider.login_url.as_deref() {
+        Some(allowed) => {
+            let allowed_host = host_of(allowed);
+            let response_host = host_of(&started.authorize_url);
+            if allowed_host.is_none() || response_host != allowed_host {
+                allowed.to_owned()
+            } else {
+                started.authorize_url.clone()
+            }
+        }
+        None => started.authorize_url.clone(),
+    };
+    Ok(Begun {
+        poll_value: started.poll_value,
+        authorize_url,
+        detail: json!({ "user_code": started.user_code }),
         flow,
-    ))
+    })
 }
 
 /// Host part of a URL, for comparing where a response points.
@@ -649,6 +680,19 @@ async fn poll_from_catalogue(
     // "Not yet" is the platform's own vocabulary, declared per provider: Qoder
     // answers 404, MiniMax 400 with authorization_pending, the rest 200. Judging
     // that here is why the poll can be generic while still correct.
+    //
+    // A QR flow reports its state in the body rather than the status, so it is
+    // judged with its own rule: a 200 saying "expired" is not waiting, it is over.
+    if flow.qr {
+        let body: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+        if let Some(outcome) = outcome_from(&body, flow) {
+            return Ok(Some(outcome));
+        }
+        if crate::device_flow::qr_is_pending(status, &body, flow.pending) {
+            return Ok(None);
+        }
+        return Err(format!("qr login ended without a token (status {status})"));
+    }
     if flow.pending.is_pending(status, &text) {
         // Even a "waiting" answer may carry a token on some platforms, so parse
         // first and only report waiting if there is nothing to consume.

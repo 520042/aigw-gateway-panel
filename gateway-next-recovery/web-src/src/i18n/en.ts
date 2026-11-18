@@ -88,6 +88,9 @@ export const en = {
   loginAuthorized: 'Authorized. The account has been created.',
   loginFailed: 'Sign-in did not complete.',
   loginTransient: 'The authorization check failed; still waiting and it will retry.',
+  loginQrAlt: 'Login QR code',
+  loginQrHint: 'Scan with your phone and confirm there.',
+
 
 
   pluginsSearch: 'Search plugin ID or name',

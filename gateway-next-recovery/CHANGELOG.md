@@ -14,6 +14,30 @@
 
 ## 2026-11-18
 
+### 阶段 3.5 + 3.6：扫码登录与 OAuth 由 manifest 驱动
+
+**3.5 QR 流程**：`begin_from_catalogue` 现在按 `login` 分支，`device` 与 `qr` 共用同一条启动端点，差异在**操作员要做什么**：
+
+| 形态 | 返回 | 前端 |
+|---|---|---|
+| `qr` | `detail.qr_png`（base64） | 内联 `<img>`，**不显示授权链接** |
+| `device` | `detail.user_code` + `authorize_url` | 显示短码 + 打开授权页 |
+| `oauth` | 授权页链接 | 只显示链接 |
+
+三者只渲染一个——同时给两种，操作员不知道该做什么。
+
+QR 的轮询判定单独一套：**平台把状态放在 body 而不是状态码里**，所以 `"status": "expired"` 的 200 不是"继续等"，而是结束。`qr_is_pending` 先看声明的状态码语义，再看 body 里的字符串。
+
+**3.6 OAuth 读 `login_params`**：`preset_start` 从硬编码 `claude_code` 改为**先查目录**。新增契约字段 `login_params.authorize_endpoint`（授权页地址，与 `login_url` 的营销页区分），并在校验里强制 OAuth 平台必须同时有授权端点与令牌端点——缺任一个，按钮会打开一个什么也启动不了的页面。
+
+`token_direct_callback` 为真的平台会被拒绝走 code 交换（Trae 是 token 直传，用授权码交换永远不会完成）。
+
+**验证**：前端 **152 项**通过（新增 QR 渲染测试：data URI 内联、不显示授权链接）。`build.ps1 -Task verify` 全绿。
+
+---
+
+## 2026-11-18
+
 ### 阶段 3.3 + 3.4：登录抽屉与 manifest 驱动的设备流程
 
 **后端**：新增 `device_flow.rs`，把设备授权拆成三件可声明的事——

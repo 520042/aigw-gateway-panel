@@ -105,4 +105,21 @@ describe('login drawer', () => {
     await waitFor(() => expect(screen.getByText('LOGIN_FLOW_UNSUPPORTED')).toBeTruthy());
     expect(screen.queryByTestId('login-authorize')).toBeNull();
   });
+
+  it('renders a QR image for a qr flow instead of a link to open', async () => {
+    // A QR flow has nothing to open: showing an authorize link would tell the
+    // operator to do the wrong thing.
+    vi.spyOn(api, 'startPlatformLogin').mockResolvedValue({
+      login_id: 'l2', platform: 'apk-doubao', authorize_url: '',
+      detail: { qr_png: 'iVBORw0KGgo=' },
+    });
+    vi.spyOn(api, 'pollPlatformLogin').mockResolvedValue({ status: 'pending' });
+    mount();
+    await waitFor(() => expect(screen.getByTestId('login-qr')).toBeTruthy());
+    const image = screen.getByTestId('login-qr').querySelector('img') as HTMLImageElement;
+    // Raw base64 is turned into a data URI; the image is never fetched from the
+    // platform by the browser.
+    expect(image.getAttribute('src')).toBe('data:image/png;base64,iVBORw0KGgo=');
+    expect(screen.queryByTestId('login-authorize')).toBeNull();
+  });
 });

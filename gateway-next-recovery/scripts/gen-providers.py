@@ -48,11 +48,13 @@ LOGIN_PARAMS = {
     'sub-codex': [
         'client_id = "app_EMoamEEZ73f0CkXaXp7hrann"',
         'scopes = "openid profile email offline_access"',
+        'authorize_endpoint = "https://auth.openai.com/oauth/authorize"',
         'token_endpoint = "https://auth.openai.com/oauth/token"',
     ],
     'sub-claude': [
         'client_id = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"',
         'scopes = "user:inference user:profile"',
+        'authorize_endpoint = "https://claude.ai/oauth/authorize"',
         'token_endpoint = "https://console.anthropic.com/v1/oauth/token"',
     ],
     'wb-gateway': [

@@ -166,7 +166,12 @@ export interface LoginStart {
    * verification URL here, because the shape differs per platform and the host
    * does not flatten it into the common response.
    */
-  detail?: { user_code?: string; verification_uri?: string } | null;
+  detail?: {
+    user_code?: string | null;
+    verification_uri?: string | null;
+    /** Base64 PNG for a QR flow. Rendered directly, never fetched separately. */
+    qr_png?: string | null;
+  } | null;
 }
 
 export interface LoginPoll {

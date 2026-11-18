@@ -89,6 +89,9 @@ export const zh: Dictionary = {
   loginAuthorized: '已授权，账号已创建。',
   loginFailed: '登录未完成。',
   loginTransient: '检查授权状态时出错，仍在等待；稍后会自动重试。',
+  loginQrAlt: '登录二维码',
+  loginQrHint: '用手机扫码，在手机上确认登录。',
+
 
 
   pluginsSearch: '搜索插件 ID 或名称',

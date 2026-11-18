@@ -207,20 +207,70 @@ pub async fn preset_start(
     State(state): State<GatewayContext>,
     Json(input): Json<PresetStartInput>,
 ) -> Result<Json<Value>, ApiError> {
+    // Two sources, in that order: a catalogue entry with `login = "oauth"` (the
+    // general path, so adding an OAuth platform is a manifest), then the one
+    // compiled-in preset connector whose endpoint rejects form encoding and whose
+    // redirect URI is fixed by the platform.
+    let from_catalogue = state
+        .providers
+        .get(input.platform.as_str())
+        .filter(|provider| {
+            provider.login == gateway_plugin_registry::providers::LoginKind::OAuth
+        })
+        .and_then(|provider| provider.login_params.clone().map(|params| (provider, params)));
     let (authorize_url, token_url, redirect_uri, client_id, scope, token_encoding) =
-        match input.platform.as_str() {
-            gateway_domain::PLATFORM_CLAUDE_CODE => (
-                gateway_domain::ClaudeCodeConnector::AUTHORIZE_URL,
-                gateway_domain::ClaudeCodeConnector::TOKEN_URL,
-                gateway_domain::ClaudeCodeConnector::REDIRECT_URI,
-                gateway_domain::ClaudeCodeConnector::CLIENT_ID,
-                gateway_domain::ClaudeCodeConnector::SCOPE,
-                // This platform's token endpoint rejects form encoding.
-                TokenEncoding::Json,
-            ),
-            // A preset endpoint exists only for platforms this build ships; naming
-            // anything else is a client error, not a silent fallback to generic.
-            _ => return Err(ApiError::new(400, "PLATFORM_UNSUPPORTED")),
+        match from_catalogue {
+            Some((provider, params)) => {
+                let authorize = params
+                    .authorize_endpoint
+                    .clone()
+                    .ok_or_else(|| ApiError::new(500, "PLATFORM_UNSUPPORTED"))?;
+                let token = params
+                    .token_endpoint
+                    .clone()
+                    .ok_or_else(|| ApiError::new(500, "PLATFORM_UNSUPPORTED"))?;
+                if params.token_direct_callback {
+                    // The platform hands back a token instead of a code, so an
+                    // authorization-code exchange would never complete.
+                    return Err(ApiError::new(500, "LOGIN_FLOW_UNSUPPORTED"));
+                }
+                (
+                    Box::leak(authorize.into_boxed_str()) as &'static str,
+                    Box::leak(token.into_boxed_str()) as &'static str,
+                    params
+                        .redirect_uri
+                        .clone()
+                        .map(|uri| Box::leak(uri.into_boxed_str()) as &'static str)
+                        .unwrap_or(gateway_domain::ClaudeCodeConnector::REDIRECT_URI),
+                    params
+                        .client_id
+                        .clone()
+                        .map(|id| Box::leak(id.into_boxed_str()) as &'static str)
+                        .unwrap_or(""),
+                    params
+                        .scopes
+                        .clone()
+                        .map(|scope| Box::leak(scope.into_boxed_str()) as &'static str)
+                        .unwrap_or(""),
+                    // A catalogue entry declares form encoding by omission: JSON is
+                    // the Claude Code connector's own quirk, recorded below.
+                    TokenEncoding::Form,
+                )
+            }
+            None => match input.platform.as_str() {
+                gateway_domain::PLATFORM_CLAUDE_CODE => (
+                    gateway_domain::ClaudeCodeConnector::AUTHORIZE_URL,
+                    gateway_domain::ClaudeCodeConnector::TOKEN_URL,
+                    gateway_domain::ClaudeCodeConnector::REDIRECT_URI,
+                    gateway_domain::ClaudeCodeConnector::CLIENT_ID,
+                    gateway_domain::ClaudeCodeConnector::SCOPE,
+                    // This platform's token endpoint rejects form encoding.
+                    TokenEncoding::Json,
+                ),
+                // A preset endpoint exists only for platforms this build ships;
+                // naming anything else is a client error, not a silent fallback.
+                _ => return Err(ApiError::new(400, "PLATFORM_UNSUPPORTED")),
+            },
         };
     if input.name.trim().is_empty() || input.name.len() > 120 {
         return Err(ApiError::new(400, "INVALID_OAUTH_REQUEST"));
