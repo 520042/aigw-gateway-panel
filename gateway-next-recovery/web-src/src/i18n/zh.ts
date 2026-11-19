@@ -265,6 +265,7 @@ export const zh: Dictionary = {
   occupancySlowest: '最慢',
   occupancySuccess: '成功率',
   occupancyLast: '最后一次 {time}',
+  occupancyShowAll: '再显示 {hidden} 个模型（共 {total} 个）',
   occupancyWindowNote: '统计起点 {time}，窗口内 {rows} 条已完成记录。',
   statusSuccess: '成功', statusFailed: '失败', statusPending: '等待中', statusCancelled: '已取消',
   keyLabel: '密钥名称', keyPlaceholder: '例如：后端服务', createKey: '创建密钥',

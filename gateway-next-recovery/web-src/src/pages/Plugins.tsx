@@ -28,6 +28,16 @@ const CATEGORY_LABEL: Record<PluginCategory, MessageKey> = {
   retrieval: 'pluginCatRetrieval',
   other: 'pluginCatOther',
 };
+/**
+ * Cards shown per category before offering the rest.
+ *
+ * Every manifest currently declares `chat`, so the first category holds all 39
+ * and the page is 9600px tall with a single disclosure open. The category view is
+ * honest — there really is only one lane today — but the list still needs a
+ * bound, or "collapsed by category" does nothing.
+ */
+const CARDS_PER_CATEGORY = 12;
+
 const CATEGORY_HINT: Record<PluginCategory, MessageKey> = {
   chat: 'pluginCatChatHint',
   credential: 'pluginCatCredentialHint',
@@ -59,6 +69,8 @@ export function PluginsPage() {
     .map(category => ({ category, items: matches.filter(plugin => pluginCategory(plugin) === category) }))
     .filter(group => group.items.length > 0), [matches]);
   const openSet = expanded ?? new Set([groups[0]?.category].filter(Boolean) as PluginCategory[]);
+  // Per-category "show all", so opening one lane does not expand every lane.
+  const [showAll, setShowAll] = useState<Set<string>>(new Set());
   function toggle(category: PluginCategory) {
     setExpanded(() => {
       const next = new Set(openSet);
@@ -84,6 +96,8 @@ export function PluginsPage() {
         {groups.map(({ category, items }) => {
           // A search hit must be visible, or the box would hide its own results.
           const open = needle.length > 0 || openSet.has(category);
+          const shown = showAll.has(category) || needle.length > 0 ? items : items.slice(0, CARDS_PER_CATEGORY);
+          const hidden = items.length - shown.length;
           return <section className="panel category-panel" key={category} data-testid={`plugin-category-${category}`}>
             {/* A category is a disclosure, not a page tab: the operator sees how
                 many lanes exist without paging, and only the active one expands. */}
@@ -93,7 +107,15 @@ export function PluginsPage() {
               <Badge tone="neutral">{t('pluginCategoryCount', { count: items.length })}</Badge>
               <span className="hint category-hint">{t(CATEGORY_HINT[category])}</span>
             </button>
-            {open && <div className="plugin-grid">{items.map(plugin => <PluginCard key={plugin.id} plugin={plugin} />)}</div>}
+            {open && <>
+              <div className="plugin-grid">{shown.map(plugin => <PluginCard key={plugin.id} plugin={plugin} />)}</div>
+              {hidden > 0 && <div className="catalogue-more">
+                <button className="button button-small" data-testid={`plugin-show-all-${category}`}
+                  onClick={() => setShowAll(previous => new Set(previous).add(category))}>
+                  {t('catalogueShowAll', { hidden, total: items.length })}
+                </button>
+              </div>}
+            </>}
           </section>;
         })}
       </>}

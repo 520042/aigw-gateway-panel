@@ -1,9 +1,13 @@
+import { useState } from 'react';
 import { Activity, Gauge } from 'lucide-react';
 import type { Insights, ModelLoad } from '../../lib/types';
 import { usePreferences } from '../../components/Preferences';
 import { Badge, EmptyState, ErrorNotice, Loading } from '../../components/UI';
 import { formatDate, milliseconds, sanitize } from '../../lib/format';
 import { CoverageNotice, statusTone } from './insightsBase';
+
+/** How many models the occupancy panel lists before offering the rest. */
+const MODEL_ROWS = 6;
 
 /**
  * What the gateway is doing right now, per model.
@@ -26,6 +30,12 @@ export function OccupancyPanel({ data, error, pending, onRetry }: {
   const { t, language } = usePreferences();
   const models = data?.models ?? [];
   const busiest = models.reduce((max, model) => Math.max(max, model.peak_in_flight), 0);
+  // The list is ranked by activity, so the tail is the least interesting part of
+  // the page. Rendering every model pushed the left column to 1590px against a
+  // 830px right column and left a screen of empty space beside the panel; the
+  // ones that matter are the running ones and the busiest.
+  const [expanded, setExpanded] = useState(false);
+  const shown = expanded ? models : models.slice(0, MODEL_ROWS);
   return <section className="panel" data-testid="occupancy-panel">
     <div className="section-heading">
       <div><h2><Gauge size={18} />{t('occupancyTitle')}</h2><p className="hint">{t('occupancyHint')}</p></div>
@@ -39,8 +49,13 @@ export function OccupancyPanel({ data, error, pending, onRetry }: {
           : <>
             {data && <CoverageNotice complete={data.coverage.complete} rows={data.coverage.rows} since={data.window.since} />}
             <div className="occupancy-list" role="list">
-              {models.map(model => <ModelRow key={model.model} model={model} busiest={busiest} />)}
+              {shown.map(model => <ModelRow key={model.model} model={model} busiest={busiest} />)}
             </div>
+            {models.length > shown.length && <div className="occupancy-more">
+              <button className="button button-small" data-testid="occupancy-show-all" onClick={() => setExpanded(true)}>
+                {t('occupancyShowAll', { hidden: models.length - shown.length, total: models.length })}
+              </button>
+            </div>}
             {data && <p className="hint occupancy-footnote">{t('occupancyWindowNote', {
               rows: data.coverage.rows,
               time: formatDate(data.window.since, language, t('unknown')),

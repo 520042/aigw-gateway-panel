@@ -133,6 +133,26 @@ describe('overview', () => {
     expect(stats.textContent).not.toMatch(/\d+\s*\/\s*\d+/);
   });
 
+  it('lists the busiest models and offers the rest, instead of growing without bound', async () => {
+    vi.spyOn(api, 'health').mockResolvedValue(health);
+    vi.spyOn(api, 'sources').mockResolvedValue([source({})]);
+    vi.spyOn(api, 'keys').mockResolvedValue([key]);
+    const many = insights({
+      models: Array.from({ length: 10 }, (_, index) => ({
+        model: `model-${index}`, calls: 10 - index, succeeded: 10 - index, failed: 0, cancelled: 0,
+        average_ms: 100, slowest_ms: 200, first_at: 1, last_at: 2, in_flight: 0, peak_in_flight: 10 - index,
+      })),
+    });
+    vi.spyOn(api, 'insights').mockResolvedValue(many);
+    mount();
+    await screen.findAllByTestId('pipeline-bar');
+    // Six rows, not ten: the tail is one click away rather than a screen of
+    // scrolling that left the neighbouring column half empty.
+    expect(document.querySelectorAll('.occupancy-row')).toHaveLength(6);
+    fireEvent.click(screen.getByTestId('occupancy-show-all'));
+    expect(document.querySelectorAll('.occupancy-row')).toHaveLength(10);
+  });
+
   it('warns only when the window is genuinely truncated', async () => {
     vi.spyOn(api, 'health').mockResolvedValue(health);
     vi.spyOn(api, 'sources').mockResolvedValue([source({})]);

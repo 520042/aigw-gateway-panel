@@ -228,7 +228,12 @@ tbody tr:last-child td { border-bottom: 0; }
    a fixed slot per bar instead of stretching two bars across 1100px. The slots
    are left-aligned, matching the oldest-on-the-left reading order. */
 .pipeline-strip { justify-content: flex-start; }
-.pipeline-bar { flex: 0 0 18px; width: 18px; min-width: 6px; border-radius: 3px 3px 0 0; transition: opacity 120ms ease; }
+/* Colour alone must not carry the outcome: measured luminance contrast between
+   the success and failure fills is 1.23 in dark and 1.02 in light, i.e. in light
+   mode the two are indistinguishable by brightness, and a colour-blind reader
+   loses the distinction entirely. Failures therefore also carry diagonal
+   hatching and a square top edge, which survives both problems. */
+.pipeline-bar { flex: 0 0 20px; width: 20px; min-width: 6px; border-radius: 3px 3px 0 0; transition: opacity 120ms ease; }
 .pipeline-bar:hover { opacity: .78; }
 .pipeline-legend { display: flex; justify-content: space-between; gap: 12px; margin-top: 6px; }
 .pipeline-recent { display: flex; flex-direction: column; gap: 1px; margin-top: 12px; }
@@ -244,6 +249,19 @@ tbody tr:last-child td { border-bottom: 0; }
 .pipeline-status.tone-good { color: var(--good); }
 .pipeline-status.tone-bad { color: var(--bad); }
 .pipeline-status.tone-warn { color: var(--warning); }
+/* Colour alone must not carry the outcome. Measured luminance contrast between
+   the success and failure fills is 1.23 in dark and 1.02 in light — in light mode
+   the two are indistinguishable by brightness, and a colour-blind reader loses
+   the distinction entirely. So a failure also gets diagonal hatching and a square
+   top edge, and a cancellation gets a rounded dome. Shape survives both. */
+.pipeline-bar.tone-bad {
+  border-radius: 0;
+  background-image: repeating-linear-gradient(135deg, rgba(0, 0, 0, .32) 0 2px, transparent 2px 5px);
+}
+.pipeline-bar.tone-warn { border-radius: 8px 8px 0 0; }
+/* The dots repeat the same shapes so the list below the strip agrees with it. */
+.pipeline-dot.tone-bad { border-radius: 1px; }
+.pipeline-dot.tone-warn { border-radius: 1px; transform: rotate(45deg); }
 
 /* Occupancy: one row per model, a meter scaled to the busiest observed peak. */
 .occupancy-list { display: flex; flex-direction: column; gap: 2px; }
@@ -267,6 +285,15 @@ tbody tr:last-child td { border-bottom: 0; }
 @media (max-width: 760px) {
   .pipeline-strip { height: 96px; }
   .occupancy-row { grid-template-columns: minmax(0, 1fr); }
+  /* The heading is a flex row with a badge on the right. On a 390px screen the
+     badge was squeezed into a 22px column and stacked one character per line
+     ("0 个 在 跑"). Stack the heading instead of compressing it. */
+  .section-heading { flex-wrap: wrap; }
+  .section-heading > .badge { flex-shrink: 0; white-space: nowrap; }
+  /* The meter is the only visual cue that this model is busy, so it needs the
+     full width when the row stacks. */
+  .occupancy-meter { order: 2; }
+  .occupancy-stats { order: 3; }
 }
 /* Live and peak are what this panel exists for; the derived figures follow. */
 .occupancy-stats > .occupancy-now dd { font-size: 14px; font-weight: 650; color: var(--accent-text); }
@@ -306,3 +333,4 @@ tbody tr:last-child td { border-bottom: 0; }
   .catalogue-group-arrow { display: none; }
 }
 .catalogue-more { display: flex; justify-content: center; margin-top: 12px; }
+.occupancy-more { display: flex; justify-content: center; margin-top: 10px; }

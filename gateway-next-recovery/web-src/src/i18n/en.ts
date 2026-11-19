@@ -264,6 +264,7 @@ export const en = {
   occupancySlowest: 'Slowest',
   occupancySuccess: 'Success rate',
   occupancyLast: 'Last call {time}',
+  occupancyShowAll: 'Show {hidden} more of {total} models',
   occupancyWindowNote: 'Window starts {time}; {rows} finished records counted.',
   statusSuccess: 'Success', statusFailed: 'Failed', statusPending: 'Pending', statusCancelled: 'Cancelled',
   keyLabel: 'Key label', keyPlaceholder: 'e.g. Backend service', createKey: 'Create key',

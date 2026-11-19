@@ -43,6 +43,24 @@ const SOURCES_FOLD_THRESHOLD = 3;
  */
 const CATALOGUE_PAGE = 30;
 
+/**
+ * The same cap on a phone, where a card is full width.
+ *
+ * Thirty cards at 390px is an 11000px page, and the operator scrolls through
+ * nine screens to reach the routes panel below. Eight fills two or three screens
+ * and the search box is right there for anything specific.
+ */
+const CATALOGUE_PAGE_NARROW = 8;
+
+/** True when the layout is the single-column phone one. */
+function isNarrow(): boolean {
+  try {
+    return window.matchMedia('(max-width: 760px)').matches;
+  } catch {
+    return false;
+  }
+}
+
 function loadSourcesOpen(): boolean | null {
   try {
     const raw = window.localStorage.getItem(SOURCES_FOLD_KEY);
@@ -133,7 +151,8 @@ export function SourcesPage() {
   }, [grouped, group, needle]);
 
   const activeItems = grouped.find(entry => entry.group === activeGroup)?.items ?? [];
-  const visibleItems = showAll ? activeItems : activeItems.slice(0, CATALOGUE_PAGE);
+  const pageSize = isNarrow() ? CATALOGUE_PAGE_NARROW : CATALOGUE_PAGE;
+  const visibleItems = showAll ? activeItems : activeItems.slice(0, pageSize);
   const hiddenCount = activeItems.length - visibleItems.length;
   const counts = providerCounts(catalogue, new Set(linkedByProvider.keys()));
   const sourcesExpanded = sourcesOpen ?? ((query.data?.length ?? 0) <= SOURCES_FOLD_THRESHOLD);
