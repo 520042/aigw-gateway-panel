@@ -59,7 +59,9 @@ describe('subscriptions page', () => {
     mount();
     const row = await screen.findByTestId('subscription-sub_1');
     expect(row.textContent).toContain('正常');
-    expect((screen.getByTestId('subscription-link-sub_1') as HTMLSelectElement).value).toBe('src_1');
+    // Linking is a checkbox per source now: a source draws from a pool of
+    // accounts, so membership is what the control shows, not a single choice.
+    expect((screen.getByTestId('subscription-link-sub_1-src_1') as HTMLInputElement).checked).toBe(true);
     // The static account offers no refresh button; the OAuth account does.
     expect(screen.getByTestId('subscription-refresh-sub_1')).toBeTruthy();
     expect(screen.queryByTestId('subscription-refresh-sub_2')).toBeNull();

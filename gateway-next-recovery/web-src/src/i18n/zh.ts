@@ -190,6 +190,7 @@ export const zh: Dictionary = {
   subscriptionLinkedCount: '关联来源: {count}', subscriptionRefresh: '立即续期', subscriptionRenewed: '凭据已续期', subscriptionAlreadyFresh: '凭据仍然新鲜，未发起续期', subscriptionNotRefreshable: '该账号类型不支持续期',
   subscriptionDeleteConfirm: '删除订阅账号“{name}”？关联它的来源将失去凭据，此操作不可撤销。',
   subscriptionLinkSource: '关联上游来源', subscriptionLinkNone: '未关联', subscriptionLinkHint: '关联后，来源出站请求自动携带本账号的当前凭据；失效时网关会自动续期并重试一次。',
+  subscriptionLinkNoSources: '还没有可关联的上游。',
   platformLoginTitle: '添加客户端反代账号', platformLoginHint: '面向只服务自家客户端的平台：网关自己完成该客户端的登录握手并保管得到的登录态。你不需要在本机运行那个客户端。',
   platformLoginPlatform: '平台', platformLoginStart: '开始登录', platformLoginDone: '已登录，登录态已加密保管。',
   platformLoginCodeHint: '如果平台要求输入代码，请填这一串：', platformLoginOpenLink: '打开上面的链接并在那边完成登录，本面板会自动收尾。',

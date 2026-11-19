@@ -63,7 +63,8 @@ export const api = {
   createSubscription: (input: SubscriptionInput) => json<SubscriptionAccount>('/subscriptions', { method: 'POST', body: body(input) }),
   deleteSubscription: (id: string) => json<void>(idPath('subscriptions', id), { method: 'DELETE' }),
   refreshSubscription: (id: string) => json<{ outcome: SubscriptionRefreshOutcome; account: SubscriptionAccount }>(`${idPath('subscriptions', id)}/refresh`, { method: 'POST' }),
-  linkSourceSubscription: (sourceId: string, accountId: string | null) => json<Source>(`${idPath('sources', sourceId)}/subscription`, { method: 'PUT', body: body({ account_id: accountId }) }),
+  /** A null account id unlinks everything; the array form sets an ordered pool. */
+  linkSourceSubscription: (sourceId: string, accountIds: string[]) => json<Source>(`${idPath('sources', sourceId)}/subscription`, { method: 'PUT', body: body({ account_ids: accountIds }) }),
   requests: (signal?: AbortSignal) => json<RequestRecord[]>('/requests', { signal }),
   startPkceAuthorization: (input: PkceStartInput) => json<PkceStart>('/subscriptions/oauth/pkce', { method: 'POST', body: body(input) }),
   startDeviceAuthorization: (input: DeviceStartInput) => json<DeviceStart>('/subscriptions/oauth/device', { method: 'POST', body: body(input) }),
