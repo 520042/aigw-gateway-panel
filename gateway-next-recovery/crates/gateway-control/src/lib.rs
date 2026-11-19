@@ -94,6 +94,9 @@ pub fn router(state: GatewayContext) -> Router {
             "/api/v1/subscriptions/login/:id",
             get(login::poll).delete(login::cancel),
         )
+        // The platform redirects the browser here. Reached by a redirect, not the
+        // console, so it carries a single-use flow id instead of the admin header.
+        .route("/api/v1/subscriptions/login/:id/callback", get(login::callback))
         .route("/api/v1/subscriptions/oauth/pkce", post(oauth::pkce_start))
         .route(
             "/api/v1/subscriptions/oauth/callback",

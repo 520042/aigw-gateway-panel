@@ -26,7 +26,15 @@ for (const [, mountedPath, handlers] of routes) {
     assert.ok(!operationIds.has(operation.operationId), 'Duplicate operationId');
     operationIds.add(operation.operationId);
     assert.equal(operation.responses.default.content['application/json'].schema.$ref, '#/components/schemas/ErrorBody');
-    assert.deepEqual(operation.security, [path.startsWith('/api/') ? { adminToken: [] } : { accessKey: [] }]);
+    // Browser-reached endpoints cannot carry the admin header: the provider
+    // redirects the operator's browser here. They are listed explicitly so adding
+    // one is a deliberate act rather than a quiet omission of `security`.
+    const browserReached = new Set([
+      '/api/v1/subscriptions/oauth/callback',
+      '/api/v1/subscriptions/login/{id}/callback',
+    ]);
+    const expected = browserReached.has(path) ? [] : [path.startsWith('/api/') ? { adminToken: [] } : { accessKey: [] }];
+    assert.deepEqual(operation.security, expected, `${method} ${path} security`);
   }
 }
 assert.equal(api.components.securitySchemes.adminToken.name, 'X-Gateway-Admin');

@@ -17,7 +17,9 @@
 
 use crate::{ApiError, GatewayContext};
 use axum::{
-    extract::{Path, State},
+    extract::{Path, Query, State},
+    http::header,
+    response::{IntoResponse, Response},
     Json,
 };
 use gateway_domain::{new_id, now_ms, WorkBuddyConnector, PLATFORM_CLINE, PLATFORM_WORKBUDDY};
@@ -86,6 +88,11 @@ struct ProviderFlow {
     /// A QR flow polls the same endpoint but reports its state in the body, so
     /// `pending` alone is not enough to judge the answer.
     qr: bool,
+    /// The platform redirects the browser back instead of being polled, and the
+    /// callback carries the credential itself rather than a code to exchange.
+    /// Trae does this: `?refreshToken=…&userInfo=…&userJwt=…`. The distinction
+    /// matters because an exchange against a token endpoint would never complete.
+    token_direct: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -337,6 +344,91 @@ pub async fn poll(
             })))
         }
     }
+}
+
+/// The platform redirected the browser back with the result of a login.
+///
+/// This is a GET reached by the provider's redirect, not by the console, so it
+/// cannot carry the admin header. It is protected the same way the OAuth callback
+/// is: by a single-use identifier that only the flow that started it knows.
+///
+/// Two shapes arrive here, and conflating them is what makes a login hang:
+///
+///   * `?code=…`  — an authorization code to exchange at the token endpoint
+///   * `?refreshToken=…&userInfo=…&userJwt=…` — the credential itself (Trae)
+///
+/// The provider record decides which, because the flow recorded it at start time.
+/// A callback that guesses would either exchange a credential that is not a code,
+/// or store a code as if it were one.
+pub async fn callback(
+    State(state): State<GatewayContext>,
+    Path(id): Path<String>,
+    Query(query): Query<std::collections::HashMap<String, String>>,
+) -> Result<Response, ApiError> {
+    let Some(entry) = state.login_flows.get(&id).await else {
+        return Err(ApiError::new(410, "LOGIN_EXPIRED"));
+    };
+    // Only a flow whose provider declared a direct callback may finish this way.
+    let Some(flow) = entry.provider.as_ref().filter(|flow| flow.token_direct) else {
+        return Err(ApiError::new(400, "LOGIN_FLOW_UNSUPPORTED"));
+    };
+    // Claim the flow before touching the credential: a replayed callback would
+    // otherwise mint a second account from the same grant.
+    let Some(Some(_)) = state.login_flows.claim(&id).await else {
+        return Err(ApiError::new(409, "LOGIN_IN_PROGRESS"));
+    };
+    let result = (|| -> Result<Outcome, ApiError> {
+        // The credential is whatever the platform sent. Every field is treated as
+        // opaque: none of them is parsed for meaning here.
+        let token = ["refreshToken", "accessToken", "userJwt", "token", "code"]
+            .iter()
+            .find_map(|key| query.get(*key).filter(|value| !value.is_empty()))
+            .cloned()
+            .ok_or_else(|| ApiError::new(400, "LOGIN_CALLBACK_INCOMPLETE"))?;
+        if token.len() > 8192 {
+            return Err(ApiError::new(400, "LOGIN_CALLBACK_INCOMPLETE"));
+        }
+        Ok(Outcome {
+            access_token: token.clone(),
+            // A `refreshToken` is also the renewal credential on this lane, so it
+            // is stored as both; a bare access token is not renewable.
+            refresh_token: query
+                .get("refreshToken")
+                .filter(|value| !value.is_empty())
+                .cloned(),
+            domain: query.get("domain").filter(|value| !value.is_empty()).cloned(),
+        })
+    })();
+    let outcome = match result {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            // Release so the operator can finish the login again rather than
+            // wedging a flow that failed on a malformed callback.
+            state.login_flows.release(&id).await;
+            return Err(error);
+        }
+    };
+    let Some(finished) = state.login_flows.consume(&id).await else {
+        state.login_flows.release(&id).await;
+        return Err(ApiError::new(410, "LOGIN_EXPIRED"));
+    };
+    let created = create_account(&state, &finished, &outcome).await;
+    state.login_flows.release(&id).await;
+    let account = created?;
+    // The browser is the caller here, so the answer is a page rather than JSON:
+    // a raw JSON body in a browser tab looks like a failed login to the operator.
+    let body = format!(
+        "<!doctype html><meta charset=\"utf-8\"><title>Authorized</title>         <p>Authorization complete. You can close this tab and return to the console.</p>         <p>Account: {}</p>",
+        account
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("created")
+    );
+    Ok((
+        [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+        body,
+    )
+        .into_response())
 }
 
 /// Abandon a login without consuming it.
@@ -602,6 +694,7 @@ async fn begin_from_catalogue(
         pending,
         poll_headers: params.poll_headers.clone(),
         qr: provider.login == LoginKind::Qr,
+        token_direct: params.token_direct_callback,
     };
 
     if provider.login == LoginKind::Qr {
