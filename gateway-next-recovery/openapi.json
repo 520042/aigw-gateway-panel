@@ -2504,6 +2504,74 @@
           }
         }
       ]
+    },
+    "/api/v1/insights": {
+      "get": {
+        "operationId": "insights",
+        "description": "Aggregated call behaviour per model over a time window, plus live in-flight counts for the running process. Aggregation happens in SQL because the table retains more rows than the history page shows. Every response states how much of its window is actually covered.",
+        "parameters": [
+          {
+            "name": "window",
+            "in": "query",
+            "required": false,
+            "description": "Window length. Accepts 1h / 24h / 7d, or an explicit <n>s / <n>m. Longer than 7d is refused rather than silently clamped, because retention cannot cover it and the result would look like history while being only its tail. Defaults to 24h.",
+            "schema": {
+              "type": "string",
+              "default": "24h",
+              "pattern": "^[0-9]+[smhd]?$"
+            }
+          },
+          {
+            "name": "calls",
+            "in": "query",
+            "required": false,
+            "description": "How many recent calls to return for the pipeline strip. Bounded: this feeds a strip of bars, not a table.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 40
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "required": false,
+            "description": "Upper bound of the window in milliseconds since the epoch. Defaults to now and is clamped to now: a window ending in the future would be empty and look like an outage.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Insights"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Gateway error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -3765,6 +3833,218 @@
           },
           "model": {
             "type": "string"
+          }
+        }
+      },
+      "Insights": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "window",
+          "coverage",
+          "models",
+          "calls",
+          "totals",
+          "real_successes"
+        ],
+        "properties": {
+          "window": {
+            "$ref": "#/components/schemas/InsightsWindow"
+          },
+          "coverage": {
+            "$ref": "#/components/schemas/InsightsCoverage"
+          },
+          "models": {
+            "type": "array",
+            "description": "Running models first, then by traffic.",
+            "items": {
+              "$ref": "#/components/schemas/ModelLoad"
+            }
+          },
+          "calls": {
+            "type": "array",
+            "description": "Most recent calls in the window, newest first.",
+            "items": {
+              "$ref": "#/components/schemas/CallSummary"
+            }
+          },
+          "totals": {
+            "$ref": "#/components/schemas/InsightsTotals"
+          },
+          "real_successes": {
+            "type": "integer",
+            "description": "Successful calls that did not go to a demo source. The onboarding step uses this: a mock call proves the gateway starts, not that an upstream works."
+          }
+        }
+      },
+      "InsightsWindow": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "seconds",
+          "since",
+          "until"
+        ],
+        "properties": {
+          "seconds": {
+            "type": "integer",
+            "description": "The window length actually used, echoed back."
+          },
+          "since": {
+            "type": "integer",
+            "description": "Half-open lower bound, milliseconds since the epoch."
+          },
+          "until": {
+            "type": "integer",
+            "description": "Exclusive upper bound, never in the future."
+          }
+        }
+      },
+      "InsightsCoverage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "complete",
+          "oldest_retained",
+          "rows"
+        ],
+        "properties": {
+          "complete": {
+            "type": "boolean",
+            "description": "False only when retention has demonstrably deleted rows that belong to this window. A quiet window below the retention cap is complete."
+          },
+          "oldest_retained": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Oldest record the table still holds, or null when empty."
+          },
+          "rows": {
+            "type": "integer",
+            "description": "Records contributing to this window."
+          }
+        }
+      },
+      "ModelLoad": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "model",
+          "calls",
+          "succeeded",
+          "failed",
+          "cancelled",
+          "average_ms",
+          "slowest_ms",
+          "first_at",
+          "last_at",
+          "in_flight",
+          "peak_in_flight"
+        ],
+        "properties": {
+          "model": {
+            "type": "string"
+          },
+          "calls": {
+            "type": "integer"
+          },
+          "succeeded": {
+            "type": "integer"
+          },
+          "failed": {
+            "type": "integer"
+          },
+          "cancelled": {
+            "type": "integer"
+          },
+          "average_ms": {
+            "type": "integer"
+          },
+          "slowest_ms": {
+            "type": "integer"
+          },
+          "first_at": {
+            "type": "integer"
+          },
+          "last_at": {
+            "type": "integer"
+          },
+          "in_flight": {
+            "type": "integer",
+            "description": "Running right now, from the process rather than the table: a running request has no record yet."
+          },
+          "peak_in_flight": {
+            "type": "integer",
+            "description": "Highest concurrency this process has seen for this model. Not a capacity: the gateway imposes no per-model limit, so there is no honest denominator."
+          }
+        }
+      },
+      "CallSummary": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "model",
+          "source_id",
+          "status",
+          "status_code",
+          "duration_ms",
+          "ttfb_ms",
+          "created_at"
+        ],
+        "properties": {
+          "model": {
+            "type": "string"
+          },
+          "source_id": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "success",
+              "error",
+              "cancelled",
+              "running"
+            ]
+          },
+          "status_code": {
+            "type": "integer"
+          },
+          "duration_ms": {
+            "type": "integer"
+          },
+          "ttfb_ms": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "integer"
+          }
+        }
+      },
+      "InsightsTotals": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "calls",
+          "succeeded",
+          "failed",
+          "cancelled"
+        ],
+        "properties": {
+          "calls": {
+            "type": "integer"
+          },
+          "succeeded": {
+            "type": "integer"
+          },
+          "failed": {
+            "type": "integer"
+          },
+          "cancelled": {
+            "type": "integer"
           }
         }
       }

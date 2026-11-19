@@ -139,6 +139,14 @@ tbody tr:last-child td { border-bottom: 0; }
 .category-toggle { display: flex; align-items: center; gap: 10px; width: 100%; padding: 0; border: 0; background: none; color: var(--text); text-align: left; cursor: pointer; }
 .category-toggle:hover h2 { color: var(--accent-text); }
 .category-toggle .category-hint { margin-left: auto; font-size: 11px; text-align: right; max-width: 46ch; }
+/* A folded-heading hint must keep a readable width: as an `auto` grid column it
+   collapsed to one character per line. */
+.section-heading > .hint { flex-shrink: 0; white-space: nowrap; }
+@media (max-width: 760px) {
+  /* On a narrow screen there is no room to keep the hint on one line, and
+     overflowing it would push the refresh button off the edge. */
+  .section-heading > .hint { white-space: normal; flex-shrink: 1; }
+}
 .category-chevron { color: var(--muted); transition: transform 140ms ease; }
 .category-chevron.open { transform: rotate(90deg); }
 @media (max-width: 760px) { .category-toggle { flex-wrap: wrap; } .category-toggle .category-hint { margin-left: 26px; max-width: 100%; text-align: left; } }
@@ -201,3 +209,100 @@ tbody tr:last-child td { border-bottom: 0; }
 /* The two selects share the top row; the save/cancel pair belongs on its own row
    below them, right-aligned so it does not read as a third select. */
 .route-chain-editor > .actions { display: flex; justify-content: flex-end; gap: 7px; margin-top: 9px; }
+
+/* ── Overview: window switch, pipeline strip, occupancy ──────────────────────
+   Hand-drawn bars rather than a chart library. The dashboard needs three shapes
+   (a strip, a meter, a dot) and every project this one was modelled on draws
+   them by hand; a chart dependency would add hundreds of kilobytes and fight the
+   theme tokens for colour. */
+
+.window-switch { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface-subtle); }
+.window-option { border: 0; background: none; color: var(--muted); font-size: 11px; font-weight: 550; padding: 5px 10px; border-radius: 7px; cursor: pointer; white-space: nowrap; }
+.window-option:hover { color: var(--text); }
+.window-option.active { color: var(--accent-text); background: var(--accent-soft); }
+.window-option:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* The strip: oldest on the left so reading order matches the direction of time. */
+.pipeline-strip { display: flex; align-items: flex-end; gap: 3px; height: 132px; padding: 10px 2px 0; border-bottom: 1px solid var(--border); }
+/* A bar may not outgrow `max-width` when there are few calls, so the strip keeps
+   a fixed slot per bar instead of stretching two bars across 1100px. The slots
+   are left-aligned, matching the oldest-on-the-left reading order. */
+.pipeline-strip { justify-content: flex-start; }
+.pipeline-bar { flex: 0 0 18px; width: 18px; min-width: 6px; border-radius: 3px 3px 0 0; transition: opacity 120ms ease; }
+.pipeline-bar:hover { opacity: .78; }
+.pipeline-legend { display: flex; justify-content: space-between; gap: 12px; margin-top: 6px; }
+.pipeline-recent { display: flex; flex-direction: column; gap: 1px; margin-top: 12px; }
+.pipeline-call { display: grid; grid-template-columns: 9px minmax(0, 1fr) auto auto; align-items: center; gap: 10px; padding: 5px 2px; font-size: 11px; }
+.pipeline-call + .pipeline-call { border-top: 1px solid var(--border); }
+.pipeline-dot { width: 7px; height: 7px; border-radius: 50%; }
+.pipeline-call .mono { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pipeline-status { font-variant-numeric: tabular-nums; color: var(--muted); }
+.tone-good { background: var(--good); }
+.tone-bad { background: var(--bad); }
+.tone-warn { background: var(--warning); }
+.pipeline-status.tone-good, .pipeline-status.tone-bad, .pipeline-status.tone-warn { background: none; }
+.pipeline-status.tone-good { color: var(--good); }
+.pipeline-status.tone-bad { color: var(--bad); }
+.pipeline-status.tone-warn { color: var(--warning); }
+
+/* Occupancy: one row per model, a meter scaled to the busiest observed peak. */
+.occupancy-list { display: flex; flex-direction: column; gap: 2px; }
+.occupancy-row { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(70px, 1fr); align-items: center; gap: 6px 14px; padding: 10px 0; }
+.occupancy-row + .occupancy-row { border-top: 1px solid var(--border); }
+.occupancy-identity { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.occupancy-identity .mono { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.occupancy-meter { position: relative; height: 8px; border-radius: 4px; background: var(--surface-subtle); overflow: hidden; }
+.occupancy-meter-fill { display: block; height: 100%; border-radius: 4px; background: var(--border-strong); transition: width 180ms ease; }
+/* A live request turns the bar accent-coloured: the difference between "this
+   model has been busy" and "this model is busy right now" is the whole point. */
+.occupancy-meter-fill[data-live='true'] { background: var(--gradient-accent); }
+.occupancy-meter-now { position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--accent-text); transform: translateX(-1px); }
+.occupancy-stats { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 0; }
+.occupancy-stats > div { display: flex; align-items: baseline; gap: 5px; }
+.occupancy-stats dt { font-size: 10px; color: var(--muted); }
+.occupancy-stats dd { margin: 0; font-size: 11px; font-variant-numeric: tabular-nums; }
+.occupancy-last, .occupancy-footnote { margin-top: 2px; }
+.occupancy-footnote { margin-top: 10px; }
+
+@media (max-width: 760px) {
+  .pipeline-strip { height: 96px; }
+  .occupancy-row { grid-template-columns: minmax(0, 1fr); }
+}
+/* Live and peak are what this panel exists for; the derived figures follow. */
+.occupancy-stats > .occupancy-now dd { font-size: 14px; font-weight: 650; color: var(--accent-text); }
+/* The timestamp column is fixed-width so the durations line up down the list. */
+.pipeline-call { grid-template-columns: 9px minmax(0, 1fr) auto auto auto; }
+.pipeline-when { font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* ── Catalogue: category rail + members ─────────────────────────────────────
+   Two levels instead of one flat stack. The category is a choice you make once,
+   so it lives in a narrow rail; the platforms it contains get the rest of the
+   width. This is also why the five groups no longer unfold on top of each other:
+   only one group's cards exist at a time. */
+.catalogue { display: grid; grid-template-columns: minmax(200px, 250px) minmax(0, 1fr); align-items: start; gap: 16px; }
+.catalogue-groups { display: flex; flex-direction: column; gap: 4px; position: sticky; top: 12px; }
+.catalogue-group { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; padding: 10px 11px; border: 1px solid transparent; border-radius: 10px; background: none; color: var(--text); text-align: left; cursor: pointer; min-width: 0; }
+.catalogue-group:hover { background: var(--surface-hover); }
+.catalogue-group.active { border-color: var(--border-strong); background: var(--accent-soft); }
+.catalogue-group:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.catalogue-group-label { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.catalogue-group-label strong { font-size: 12px; font-weight: 600; }
+.catalogue-group-label .hint { font-size: 10px; line-height: 1.35; }
+.catalogue-group.active .catalogue-group-label strong { color: var(--accent-text); }
+.catalogue-group-count { display: flex; align-items: center; gap: 5px; flex-shrink: 0; }
+.catalogue-group-arrow { color: var(--muted); flex-shrink: 0; }
+.catalogue-group.active .catalogue-group-arrow { color: var(--accent-text); }
+.catalogue-items { min-width: 0; }
+.catalogue-items .section-heading h3 { margin: 0; font-size: 13px; }
+
+@media (max-width: 900px) {
+  /* A rail beside a grid needs width; below this the categories become a
+     horizontal strip above the list, which still reads as "pick one, then
+     choose from what it contains". */
+  .catalogue { grid-template-columns: minmax(0, 1fr); }
+  .catalogue-groups { position: static; flex-direction: row; overflow-x: auto; padding-bottom: 4px; }
+  .catalogue-group { flex: 0 0 auto; width: auto; }
+  .catalogue-group-label .hint { display: none; }
+  .catalogue-group-arrow { display: none; }
+}
+.catalogue-more { display: flex; justify-content: center; margin-top: 12px; }

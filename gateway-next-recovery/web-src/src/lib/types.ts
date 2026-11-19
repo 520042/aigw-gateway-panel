@@ -81,6 +81,51 @@ export type SubscriptionRefreshOutcome = 'renewed' | 'already_fresh' | 'not_refr
 /** Every connector kind this build can report; not every one is creatable here. */
 export type SubscriptionPlatform = 'oauth2' | 'static_token' | 'claude_code';
 /** Explicit model route: a stable alias pinned to one (source, model) pair. */
+export interface InsightsWindow { seconds: number; since: number; until: number }
+
+export interface InsightsCoverage {
+  /** False only when retention has demonstrably dropped rows belonging to this window. */
+  complete: boolean;
+  oldest_retained: number | null;
+  rows: number;
+}
+
+export interface ModelLoad {
+  model: string;
+  calls: number;
+  succeeded: number;
+  failed: number;
+  cancelled: number;
+  average_ms: number;
+  slowest_ms: number;
+  first_at: number;
+  last_at: number;
+  /** Running right now, from the process — a running request has no record yet. */
+  in_flight: number;
+  /** Highest concurrency this process has seen. Not a capacity: there is no per-model limit. */
+  peak_in_flight: number;
+}
+
+export interface CallSummary {
+  model: string; source_id: string; status: string; status_code: number;
+  duration_ms: number; ttfb_ms: number | null; created_at: number;
+}
+
+export interface InsightsTotals { calls: number; succeeded: number; failed: number; cancelled: number }
+
+export interface Insights {
+  window: InsightsWindow;
+  coverage: InsightsCoverage;
+  models: ModelLoad[];
+  calls: CallSummary[];
+  totals: InsightsTotals;
+  /** Successful calls that did not go to a demo source. */
+  real_successes: number;
+}
+
+/** One selectable window length. Mirrors what the endpoint accepts. */
+export type InsightsWindowKey = '1h' | '24h' | '7d';
+
 export interface ModelRouteTarget { source_id: string; model: string }
 
 export interface ModelRoute {

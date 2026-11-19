@@ -1,0 +1,146 @@
+import { Activity, Gauge } from 'lucide-react';
+import type { Insights, ModelLoad } from '../../lib/types';
+import { usePreferences } from '../../components/Preferences';
+import { Badge, EmptyState, ErrorNotice, Loading } from '../../components/UI';
+import { formatDate, milliseconds, sanitize } from '../../lib/format';
+import { CoverageNotice, statusTone } from './insightsBase';
+
+/**
+ * What the gateway is doing right now, per model.
+ *
+ * Two numbers per model, and the difference between them is the point:
+ *
+ *   * `in_flight` comes from the process, not the table. A request that is still
+ *     running has no record yet, so a table-derived figure would show zero at the
+ *     exact moment the gateway is busiest.
+ *   * `peak_in_flight` is the highest concurrency this process has seen. It is
+ *     *not* a capacity: the gateway imposes no per-model limit, so showing "2/10"
+ *     * would invent a denominator. A measured peak is an honest reference.
+ */
+export function OccupancyPanel({ data, error, pending, onRetry }: {
+  data: Insights | undefined;
+  error: unknown;
+  pending: boolean;
+  onRetry: () => void;
+}) {
+  const { t, language } = usePreferences();
+  const models = data?.models ?? [];
+  const busiest = models.reduce((max, model) => Math.max(max, model.peak_in_flight), 0);
+  return <section className="panel" data-testid="occupancy-panel">
+    <div className="section-heading">
+      <div><h2><Gauge size={18} />{t('occupancyTitle')}</h2><p className="hint">{t('occupancyHint')}</p></div>
+      {data && <Badge tone={models.some(model => model.in_flight > 0) ? 'good' : 'neutral'}>
+        {t('occupancyRunning', { count: models.reduce((sum, model) => sum + model.in_flight, 0) })}
+      </Badge>}
+    </div>
+    {error ? <ErrorNotice error={error} retry={onRetry} />
+      : !data && pending ? <Loading />
+        : !models.length ? <EmptyState title={t('occupancyEmpty')} description={t('occupancyEmptyDesc')} />
+          : <>
+            {data && <CoverageNotice complete={data.coverage.complete} rows={data.coverage.rows} since={data.window.since} />}
+            <div className="occupancy-list" role="list">
+              {models.map(model => <ModelRow key={model.model} model={model} busiest={busiest} />)}
+            </div>
+            {data && <p className="hint occupancy-footnote">{t('occupancyWindowNote', {
+              rows: data.coverage.rows,
+              time: formatDate(data.window.since, language, t('unknown')),
+            })}</p>}
+          </>}
+  </section>;
+}
+
+function ModelRow({ model, busiest }: { model: ModelLoad; busiest: number }) {
+  const { t, language } = usePreferences();
+  const finished = model.succeeded + model.failed + model.cancelled;
+  const successRate = finished ? Math.round((model.succeeded / finished) * 100) : null;
+  // The bar is scaled to the busiest model's *peak*, not to an invented capacity.
+  const fill = busiest > 0 ? Math.max(0, Math.min(1, model.peak_in_flight / busiest)) : 0;
+  return <div className="occupancy-row" role="listitem" data-testid={`occupancy-${model.model}`}>
+    <div className="occupancy-identity">
+      <strong className="mono">{sanitize(model.model)}</strong>
+      <span className="hint">
+        {model.calls
+          ? t('occupancyCalls', { count: model.calls })
+          : t('occupancyNoFinished')}
+      </span>
+    </div>
+    <div className="occupancy-meter" aria-hidden="true">
+      <span className="occupancy-meter-fill" style={{ width: `${fill * 100}%` }} data-live={model.in_flight > 0 ? 'true' : 'false'} />
+      {/* The live count sits at its own position on the same scale, so reading the
+          bar and the number never tells two different stories. */}
+      {busiest > 0 && model.in_flight > 0 && <span
+        className="occupancy-meter-now"
+        style={{ left: `${Math.min(100, (model.in_flight / busiest) * 100)}%` }}
+      />}
+    </div>
+    <dl className="occupancy-stats">
+      <div className="occupancy-now"><dt>{t('occupancyLive')}</dt><dd data-testid={`occupancy-live-${model.model}`}>{model.in_flight}</dd></div>
+      <div className="occupancy-now"><dt>{t('occupancyPeak')}</dt><dd>{model.peak_in_flight}</dd></div>
+      <div><dt>{t('occupancyAverage')}</dt><dd>{model.calls ? milliseconds(model.average_ms, t('unknown')) : '—'}</dd></div>
+      <div><dt>{t('occupancySlowest')}</dt><dd>{model.calls ? milliseconds(model.slowest_ms, t('unknown')) : '—'}</dd></div>
+      <div><dt>{t('occupancySuccess')}</dt><dd>{successRate == null ? '—' : `${successRate}%`}</dd></div>
+    </dl>
+    {model.last_at > 0 && <p className="hint occupancy-last">
+      {t('occupancyLast', { time: formatDate(model.last_at, language, t('unknown')) })}
+    </p>}
+  </div>;
+}
+
+/**
+ * The last N calls as a strip of bars: one bar per call, height by duration,
+ * colour by outcome.
+ *
+ * This is deliberately not a table. The overview used to render the same
+ * `ActivityTable` as the history page, which made a page whose job is "what is
+ * happening" into a second copy of "what happened, one row at a time". A strip
+ * answers "is something getting slow or failing" at a glance; the history page
+ * still answers "what exactly happened to request X".
+ */
+export function PipelinePanel({ data, error, pending, onRetry }: {
+  data: Insights | undefined;
+  error: unknown;
+  pending: boolean;
+  onRetry: () => void;
+}) {
+  const { t, language } = usePreferences();
+  const calls = data?.calls ?? [];
+  const slowest = calls.reduce((max, call) => Math.max(max, call.duration_ms), 0);
+  return <section className="panel" data-testid="pipeline-panel">
+    <div className="section-heading">
+      <div><h2><Activity size={18} />{t('pipelineTitle')}</h2><p className="hint">{t('pipelineHint')}</p></div>
+      {data && <Badge tone="neutral">{t('pipelineShown', { shown: calls.length, total: data.totals.calls })}</Badge>}
+    </div>
+    {error ? <ErrorNotice error={error} retry={onRetry} />
+      : !data && pending ? <Loading />
+        : !calls.length ? <EmptyState title={t('pipelineEmpty')} description={t('pipelineEmptyDesc')} />
+          : <>
+            <div className="pipeline-strip" role="img" aria-label={t('pipelineAria', { count: calls.length })}>
+              {/* Oldest on the left, newest on the right: reading order matches
+                  the direction time runs, so a worsening trend visibly rises or
+                  reddens toward the right. */}
+              {[...calls].reverse().map(call => <div
+                key={`${call.created_at}-${call.model}-${call.status_code}`}
+                className={`pipeline-bar tone-${statusTone(call.status)}`}
+                data-testid="pipeline-bar"
+                style={{ height: `${Math.max(6, Math.round((call.duration_ms / (slowest || 1)) * 100))}%` }}
+                title={`${call.model} · ${call.duration_ms} ms · ${call.status}`}
+              />)}
+            </div>
+            <div className="pipeline-legend">
+              <span className="hint">{t('pipelineLegendFast')}</span>
+              <span className="hint">{t('pipelineLegendSlow', { slowest: milliseconds(slowest, t('unknown')) })}</span>
+            </div>
+            <div className="pipeline-recent" role="list">
+              {calls.slice(0, 6).map(call => <div className="pipeline-call" role="listitem" key={`row-${call.created_at}-${call.model}-${call.status_code}`}>
+                <span className={`pipeline-dot tone-${statusTone(call.status)}`} aria-hidden="true" />
+                <strong className="mono">{sanitize(call.model)}</strong>
+                {/* The time is what turns six similar rows into a sequence: without
+                    it, six calls to the same model read as one duplicated row. */}
+                <span className="hint pipeline-when">{formatDate(call.created_at, language, t('unknown'))}</span>
+                <span className="hint">{milliseconds(call.duration_ms, t('unknown'))}</span>
+                <span className={`pipeline-status tone-${statusTone(call.status)}`}>{call.status_code}</span>
+              </div>)}
+            </div>
+          </>}
+  </section>;
+}

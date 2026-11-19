@@ -1,7 +1,8 @@
 import { QueryClient, useQuery } from '@tanstack/react-query';
 import { usePageVisible } from '../components/PageVisibility';
 import { api, ApiError } from './api';
-export const queryKeys = { health: ['health'], sources: ['sources'], keys: ['keys'], requests: ['requests'], plugins: ['plugins'], subscriptions: ['subscriptions'], routes: ['routes'], providers: ['providers'], providerGroups: ['providerGroups'] } as const;
+import type { InsightsWindowKey } from './types';
+export const queryKeys = { health: ['health'], insights: ['insights'], sources: ['sources'], keys: ['keys'], requests: ['requests'], plugins: ['plugins'], subscriptions: ['subscriptions'], routes: ['routes'], providers: ['providers'], providerGroups: ['providerGroups'] } as const;
 export const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
@@ -25,6 +26,18 @@ export const useRoutes = () => useQuery({ queryKey: queryKeys.routes, queryFn: a
   return data;
 } });
 export const useRequests = () => useQuery({ queryKey: queryKeys.requests, queryFn: ({ signal }) => api.requests(signal) });
+/** Aggregated traffic for the overview. Keyed by window so switching windows is
+ *  a cache hit after the first visit, and stale windows are dropped by gc. */
+export const useInsights = (window: InsightsWindowKey) => useQuery({
+  queryKey: [...queryKeys.insights, window],
+  queryFn: ({ signal }) => api.insights(window, signal),
+  // Switching the window mounts a different cache key, so without a placeholder
+  // the panels blank out to a loading state on every switch. `placeholderData`
+  // keeps the previous window on screen until the new one arrives, which is what
+  // a comparison control should do: the previous answer stays readable while the
+  // next is fetched.
+  placeholderData: (previous) => previous,
+});
 export const usePlugins = () => useQuery({ queryKey: queryKeys.plugins, queryFn: async ({ signal }) => {
   const data = await api.plugins(signal);
   if (!data || !Array.isArray(data.plugins) || !Array.isArray(data.skipped) || data.plugins.some(plugin =>

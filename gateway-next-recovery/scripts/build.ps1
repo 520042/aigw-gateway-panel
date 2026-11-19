@@ -5,7 +5,12 @@ param(
   [string]$TargetDir = (Join-Path $env:USERPROFILE '.cache\gateway-next-recovery\target'),
   # Where release bundles are written. Outside the repo by default so a build
   # never dirties the working tree.
-  [string]$DistDir = (Join-Path $env:USERPROFILE '.cache\gateway-next-recovery\dist')
+  [string]$DistDir = (Join-Path $env:USERPROFILE '.cache\gateway-next-recovery\dist'),
+  # Stop a running preview before linking. Windows refuses to replace gatewayd.exe
+  # while it is mapped, and the failure reads as "access denied", not "the service
+  # is running" — which sends you looking for a permissions problem that is not
+  # there.
+  [switch]$StopRunning
 )
 $ErrorActionPreference = 'Stop'
 $project = Split-Path $PSScriptRoot -Parent
@@ -26,6 +31,16 @@ function Run-Cargo([string[]]$Arguments) {
   if ($LASTEXITCODE -ne 0) { throw "Cargo failed: $($Arguments -join ' ')" }
 }
 if ($Task -eq 'format') { Run-Cargo -Arguments @('fmt','--manifest-path',$manifest,'--all'); exit 0 }
+if ($StopRunning) {
+  $running = Get-Process gatewayd -ErrorAction SilentlyContinue
+  if ($running) {
+    $running | Stop-Process -Force
+    # The OS releases the image handle slightly after the process exits; linking
+    # immediately would still see the file as busy.
+    Start-Sleep -Milliseconds 800
+    Write-Host "Stopped $($running.Count) running gatewayd process(es) before linking."
+  }
+}
 if (!$SkipWeb) {
   $web = Join-Path $project 'web-src'
   if (!(Test-Path (Join-Path $web 'node_modules'))) {

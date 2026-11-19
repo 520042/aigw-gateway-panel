@@ -1,7 +1,7 @@
 import { useMutation } from '@tanstack/react-query';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api } from '../../lib/api';
-import { refreshSources, refreshVerification, usePlugins, useVerification } from '../../lib/queries';
+import { refreshSources, refreshVerification, usePlugins, useProviders, useVerification } from '../../lib/queries';
 import { ModelSelection } from '../../components/Verification';
 import { parseModels, validVerificationSelection } from '../../lib/verification';
 import type { VerificationSettings } from '../../lib/types';
@@ -27,11 +27,18 @@ export interface SourceFormProps { source?: Source; preset?: SourcePreset; onClo
 export function SourceForm({ source, preset, onClose, onSaved }: SourceFormProps) {
   const { t, language } = usePreferences();
   const plugins = usePlugins();
+  const providers = useProviders();
   // A preset seeds the draft but never overrides an existing source: editing must
   // show what is stored, not what the catalogue suggests.
   const [name, setName] = useState(source?.name ?? preset?.name ?? '');
   const [url, setUrl] = useState(source?.base_url ?? preset?.base_url ?? '');
   const [pluginId, setPluginId] = useState(source?.plugin_id ?? preset?.plugin_id ?? '');
+  // Which catalogue platform this source belongs to. Previously only a preset
+  // could set it, so any hand-typed source was recorded as belonging to nothing
+  // and the console's "linked" counter stayed at zero even with a full list. It
+  // is an explicit, optional field: a source for an unlisted endpoint simply has
+  // no platform, and that is different from "nobody said".
+  const [providerId, setProviderId] = useState(source?.provider_id ?? preset?.id ?? '');
   const [secret, setSecret] = useState('');
   const [models, setModels] = useState(source?.models.join('\n') ?? '');
   const [enabled, setEnabled] = useState(source?.enabled ?? true);
@@ -128,7 +135,10 @@ export function SourceForm({ source, preset, onClose, onSaved }: SourceFormProps
     mutation.mutate({ name: name.trim(), base_url: url.trim(), auth_kind: auth, plugin_id: selectedPlugin,
       // Only a new source records its catalogue origin; an edit keeps whatever is
       // stored, so renaming a source cannot silently relink it to a plugin.
-      ...(source ? {} : { provider_id: preset?.id ?? null }),
+      // Sent on both create and edit: relinking a hand-typed source to the
+      // platform it actually targets is a legitimate correction, and clearing it
+      // is too.
+      provider_id: providerId || null,
       enabled, allow_private: allowPrivate,
       models: modelList, secret: secret.trim() || undefined, clear_secret: clearSecret,
       ...(adjustments ? { adjustments } : {}),
@@ -138,6 +148,14 @@ export function SourceForm({ source, preset, onClose, onSaved }: SourceFormProps
     <form className="modal-body stack" data-testid="source-form" onSubmit={submit}>
       <fieldset disabled={mutation.isPending} className="form-grid">
         <Field label={t('sourceName')}><input data-testid="source-name" autoFocus value={name} onChange={event => setName(event.target.value)} placeholder={t('namePlaceholder')} required maxLength={120} /></Field>
+        <div className="span-all"><Field label={t('sourceProvider')} hint={t('sourceProviderHint')}>
+          <select data-testid="source-provider" value={providerId} onChange={event => setProviderId(event.target.value)}>
+            <option value="">{t('sourceProviderNone')}</option>
+            {providers.data?.providers.map(provider => <option key={provider.id} value={provider.id}>
+              {pluginText(provider.name, language, provider.id)}
+            </option>)}
+          </select>
+        </Field></div>
         <div className="span-all"><Field label={t('plugin')} hint={t('pluginHint')}>
           <select data-testid="source-plugin" value={selectedPlugin} onChange={event => changePlugin(event.target.value)} disabled={!catalogReady || !selectablePlugins.length}>
             {!selectablePlugins.some(plugin => plugin.id === selectedPlugin) && <option disabled value={selectedPlugin}>{selectedPlugin ? t('pluginCurrentUnavailable', { id: sanitize(selectedPlugin) }) : t('pluginChoose')}</option>}

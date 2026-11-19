@@ -56,7 +56,7 @@ const catalogue: Provider[] = [
 ];
 
 describe('platform catalogue', () => {
-  it('groups platforms by where the credential comes from', async () => {
+  it('shows one category at a time, chosen from a category rail', async () => {
     vi.spyOn(api, 'sources').mockResolvedValue([]);
     vi.spyOn(api, 'providers').mockResolvedValue({ providers: catalogue, skipped: [] });
     vi.spyOn(api, 'providerGroups').mockResolvedValue([
@@ -65,26 +65,32 @@ describe('platform catalogue', () => {
     ]);
     mount();
     await screen.findByText('平台目录');
-    // Client and free lanes are open by default; official and sub are folded, so
-    // their cards are absent until the operator opens them.
-    expect(screen.getByTestId('provider-client-one')).toBeTruthy();
-    expect(screen.getByTestId('provider-free-one')).toBeTruthy();
+    // Every category is listed in the rail, with its count.
+    for (const group of ['official', 'sub', 'client', 'free', 'custom'] as const) {
+      expect(screen.getByTestId(`catalogue-group-${group}`)).toBeTruthy();
+    }
+    // Only one category's platforms are rendered. The first non-empty one is
+    // selected automatically so a fresh install never lands on an empty pane.
+    expect(screen.getByTestId('provider-api-one')).toBeTruthy();
+    expect(screen.queryByTestId('provider-client-one')).toBeNull();
+    expect(screen.queryByTestId('provider-free-one')).toBeNull();
+    // Picking another category replaces the list rather than adding to it.
+    fireEvent.click(screen.getByTestId('catalogue-group-client'));
+    expect(await screen.findByTestId('provider-client-one')).toBeTruthy();
     expect(screen.queryByTestId('provider-api-one')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: /官方 Key/ }));
-    expect(await screen.findByTestId('provider-api-one')).toBeTruthy();
   });
 
-  it('opens a folded group when a search matches inside it', async () => {
+  it('moves the category selection to wherever a search hits', async () => {
     vi.spyOn(api, 'sources').mockResolvedValue([]);
     vi.spyOn(api, 'providers').mockResolvedValue({ providers: catalogue, skipped: [] });
     vi.spyOn(api, 'providerGroups').mockResolvedValue([]);
     mount();
     await screen.findByText('平台目录');
-    // `sub-one` lives in a folded group; searching for it must reveal it rather
-    // than reporting no match.
+    // `sub-one` is not in the currently shown category. Searching must switch to
+    // it rather than reporting "no matches" while it sits one click away.
     fireEvent.change(screen.getByLabelText('搜索名称、地址或模型 ID'), { target: { value: 'Sub One' } });
     expect(await screen.findByTestId('provider-sub-one')).toBeTruthy();
-    expect(screen.queryByTestId('provider-client-one')).toBeNull();
+    expect(screen.queryByTestId('provider-api-one')).toBeNull();
   });
 
   it('offers a login button only for a flow it can drive, and none for a free lane', async () => {
@@ -93,11 +99,13 @@ describe('platform catalogue', () => {
     vi.spyOn(api, 'providerGroups').mockResolvedValue([]);
     mount();
     await screen.findByText('平台目录');
-    // device and qr are driven; manual is not.
-    expect(screen.getByTestId('provider-login-client-one')).toBeTruthy();
+    // device and qr are driven; each is in the client category.
+    fireEvent.click(screen.getByTestId('catalogue-group-client'));
+    expect(await screen.findByTestId('provider-login-client-one')).toBeTruthy();
     expect(screen.getByTestId('provider-login-qr-one')).toBeTruthy();
     // A credential-free lane must state it, not show a disabled control.
-    expect(screen.getByTestId('provider-nocred-free-one')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('catalogue-group-free'));
+    expect(await screen.findByTestId('provider-nocred-free-one')).toBeTruthy();
     expect(screen.queryByTestId('provider-login-free-one')).toBeNull();
   });
 
@@ -120,8 +128,12 @@ describe('platform catalogue', () => {
     vi.spyOn(api, 'providerGroups').mockResolvedValue([]);
     mount();
     // Configured sources come first: an operator who already has sources wants to
-    // manage them, not to re-read the catalogue.
+    // manage them, not to re-read the catalogue. One source is below the fold
+    // threshold, so the block starts expanded.
     expect(await screen.findByTestId('configured-sources')).toBeTruthy();
+    // The source's own card, addressed by id: its name also appears elsewhere on
+    // the page (route and pool selectors), so matching on text finds several.
+    expect(screen.getByTestId('source-s1')).toBeTruthy();
     expect(screen.getByTestId('provider-summary')).toBeTruthy();
     const order = [...document.querySelectorAll('[data-testid="configured-sources"],[data-testid="provider-catalogue"]')]
       .map(node => node.getAttribute('data-testid'));
@@ -155,5 +167,51 @@ describe('catalogue helpers', () => {
   });
   it('has a default fold state for every group', () => {
     expect(Object.keys(GROUP_OPEN_BY_DEFAULT).sort()).toEqual(['client', 'custom', 'free', 'official', 'sub']);
+  });
+});
+
+describe('configured sources fold', () => {
+  const many = (count: number): Source[] => Array.from({ length: count }, (_, index) => ({
+    id: `s${index}`, name: `Source ${index}`, base_url: `https://s${index}.example/v1`, auth_kind: 'none',
+    plugin_id: 'openai-compatible', enabled: true, allow_private: false, is_demo: false,
+    models: ['m'], has_secret: false, status: 'untested', last_error: null, updated_at: 0,
+  }));
+
+  it('starts open when there are few sources, so a fresh install is not empty', async () => {
+    vi.spyOn(api, 'sources').mockResolvedValue(many(2));
+    vi.spyOn(api, 'providers').mockResolvedValue({ providers: [], skipped: [] });
+    vi.spyOn(api, 'providerGroups').mockResolvedValue([]);
+    mount();
+    // Two sources is below the threshold: their cards are visible without a click.
+    expect(await screen.findByTestId('source-s0')).toBeTruthy();
+    expect(screen.getByTestId(`configured-toggle`).getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('starts folded once the list would dominate the page, and remembers a choice', async () => {
+    vi.spyOn(api, 'sources').mockResolvedValue(many(5));
+    vi.spyOn(api, 'providers').mockResolvedValue({ providers: [], skipped: [] });
+    vi.spyOn(api, 'providerGroups').mockResolvedValue([]);
+    mount();
+    const toggle = await screen.findByTestId('configured-toggle');
+    // Five sources is past the threshold: the summary row is the default, so the
+    // page opens on its categories rather than 7000px of cards.
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByTestId('source-s0')).toBeNull();
+    // The count is still stated, so folding does not hide that sources exist.
+    expect(toggle.textContent).toContain('5');
+
+    fireEvent.click(toggle);
+    expect(await screen.findByTestId('source-s0')).toBeTruthy();
+    // The choice persists, so the page does not re-fold on every visit.
+    expect(window.localStorage.getItem('gateway.configured-sources')).toBe('open');
+  });
+
+  it('an explicit open overrides the threshold in the other direction too', async () => {
+    vi.spyOn(api, 'sources').mockResolvedValue(many(5));
+    vi.spyOn(api, 'providers').mockResolvedValue({ providers: [], skipped: [] });
+    vi.spyOn(api, 'providerGroups').mockResolvedValue([]);
+    window.localStorage.setItem('gateway.configured-sources', 'open');
+    mount();
+    expect(await screen.findByTestId('source-s0')).toBeTruthy();
   });
 });

@@ -6,6 +6,7 @@ mod auth;
 mod chat;
 mod device_flow;
 pub mod error;
+pub mod insights;
 mod keys;
 mod login;
 pub mod metrics;
@@ -148,6 +149,7 @@ pub fn router(state: GatewayContext) -> Router {
         )
         .route("/api/v1/keys/:id/rotate", post(keys::rotate))
         .route("/api/v1/requests", get(requests))
+        .route("/api/v1/insights", get(insights::insights))
         .route("/api/v1/routes", get(routes::list).put(routes::save))
         .route("/api/v1/routes/:id", axum::routing::delete(routes::delete))
         .route("/api/v1/metrics", get(metrics_endpoint))

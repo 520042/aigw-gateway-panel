@@ -79,6 +79,10 @@ struct Journal {
     record: RequestRecord,
     start: Instant,
     finished: bool,
+    /// Released when the journal is dropped, which is the same point that
+    /// settles the record. Keeping the two together is what stops the in-flight
+    /// gauge from drifting: every path that ends a request ends here.
+    _occupancy: crate::metrics::InFlightGuard,
 }
 impl Journal {
     fn finish(&mut self, status: &str, http_status: u16, error: Option<&str>) {
@@ -188,6 +192,10 @@ async fn execute_attributed(
         upstream_request.stream = true;
     }
     let request_id = new_id("req_");
+    // Counted from here, because this is where the gateway commits to actually
+    // calling this model: routing is resolved, the source is enabled and the
+    // credential is about to be fetched.
+    let occupancy = state.metrics.enter(&request.model);
     let mut journal = Journal {
         state: state.clone(),
         source_snapshot: SourceRecord {
@@ -210,6 +218,7 @@ async fn execute_attributed(
             usage: Usage::default(),
             created_at: now_ms(),
         },
+        _occupancy: occupancy,
     };
     // Task platforms (an agent session that must be polled) have a different
     // response lifecycle from a request/stream. Handle them before entering the
