@@ -14,6 +14,7 @@ import { GrantPanel } from './sources/GrantPanel';
 import { GROUP_LABEL, GROUP_HINT, PROVIDER_GROUPS, groupOf, providerCounts, providerPreset } from '../lib/providers';
 import { pluginText } from '../lib/pluginFields';
 import { sanitize } from '../lib/format';
+import { useNarrowLayout } from '../lib/useMediaQuery';
 
 /**
  * Collapse state for the "configured sources" block.
@@ -51,15 +52,6 @@ const CATALOGUE_PAGE = 30;
  * and the search box is right there for anything specific.
  */
 const CATALOGUE_PAGE_NARROW = 8;
-
-/** True when the layout is the single-column phone one. */
-function isNarrow(): boolean {
-  try {
-    return window.matchMedia('(max-width: 760px)').matches;
-  } catch {
-    return false;
-  }
-}
 
 function loadSourcesOpen(): boolean | null {
   try {
@@ -151,7 +143,7 @@ export function SourcesPage() {
   }, [grouped, group, needle]);
 
   const activeItems = grouped.find(entry => entry.group === activeGroup)?.items ?? [];
-  const pageSize = isNarrow() ? CATALOGUE_PAGE_NARROW : CATALOGUE_PAGE;
+  const pageSize = useNarrowLayout() ? CATALOGUE_PAGE_NARROW : CATALOGUE_PAGE;
   const visibleItems = showAll ? activeItems : activeItems.slice(0, pageSize);
   const hiddenCount = activeItems.length - visibleItems.length;
   const counts = providerCounts(catalogue, new Set(linkedByProvider.keys()));

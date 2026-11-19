@@ -112,3 +112,4 @@ it('keeps translated labels for unknown metrics and a long missing-source ID', (
     expect(cell.textContent).toBe(en.unknown);
   }
 });
+
