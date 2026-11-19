@@ -99,5 +99,26 @@ describe('page duties', () => {
     // And it must not present the platform catalogue either.
     const text = container.textContent ?? '';
     expect(text).not.toContain('api.openai.com');
+    // No creation surface at all: the form, the platform login panel and the
+    // generic authorization panel all moved to the sources page. Their testids are
+    // the cheapest way to assert that none of them came back.
+    for (const gone of ['subscription-name', 'subscription-platform', 'grant-panel', 'grant-form']) {
+      expect(document.querySelector(`[data-testid="${gone}"]`), gone).toBeNull();
+    }
+  });
+
+  it('the sources page owns every way a credential is obtained', async () => {
+    // One place creates, one place governs. If a creation entry reappears on the
+    // accounts page, the operator sees the duplication they objected to.
+    vi.spyOn(api, 'plugins').mockResolvedValue({ plugins: [plugin], skipped: [] });
+    vi.spyOn(api, 'sources').mockResolvedValue([]);
+    vi.spyOn(api, 'providers').mockResolvedValue({ providers: [provider], skipped: [] });
+    vi.spyOn(api, 'providerGroups').mockResolvedValue([]);
+    vi.spyOn(api, 'subscriptions').mockResolvedValue([]);
+    vi.spyOn(api, 'verification').mockResolvedValue({ settings: { enabled: false, models: [] }, revision: 1, checks: [], batches: [], automatic_attempts_today: 0, daily_limit: 20 });
+    mount(<SourcesPage />);
+    // The generic authorization panel is present here, which is the half that used
+    // to sit on the accounts page.
+    expect(await screen.findByTestId('grant-panel')).toBeTruthy();
   });
 });

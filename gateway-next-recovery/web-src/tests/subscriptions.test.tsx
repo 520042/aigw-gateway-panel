@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { PreferencesProvider } from '../src/components/Preferences';
 import { SubscriptionsPage } from '../src/pages/Subscriptions';
+import { GrantPanel } from '../src/pages/sources/GrantPanel';
 import { api } from '../src/lib/api';
 import type { SubscriptionAccount } from '../src/lib/types';
 
@@ -19,6 +20,15 @@ function mount() {
   render(
     <QueryClientProvider client={client}>
       <PreferencesProvider><SubscriptionsPage /></PreferencesProvider>
+    </QueryClientProvider>,
+  );
+}
+
+function mountGrant() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <PreferencesProvider><GrantPanel /></PreferencesProvider>
     </QueryClientProvider>,
   );
 }
@@ -56,8 +66,9 @@ describe('subscriptions page', () => {
   });
 
   it('creates an OAuth2 account through the form without echoing secrets', async () => {
+    // Creation lives on the sources page now, so this drives that panel.
     const created = vi.spyOn(api, 'createSubscription').mockResolvedValue({ ...account, id: 'sub_new', linked_source_ids: [] });
-    mount();
+    mountGrant();
     fireEvent.change(await screen.findByTestId('subscription-name'), { target: { value: '新账号' } });
     fireEvent.change(screen.getByTestId('subscription-token-endpoint'), { target: { value: 'https://auth.example.com/oauth/token' } });
     fireEvent.change(screen.getByTestId('subscription-client-id'), { target: { value: 'client' } });
@@ -71,7 +82,7 @@ describe('subscriptions page', () => {
 
   it('switches to the static credential form and sends the static payload', async () => {
     const created = vi.spyOn(api, 'createSubscription').mockResolvedValue({ ...staticAccount, id: 'sub_new' });
-    mount();
+    mountGrant();
     fireEvent.change(await screen.findByTestId('subscription-name'), { target: { value: '静态' } });
     fireEvent.change(screen.getByTestId('subscription-platform'), { target: { value: 'static_token' } });
     fireEvent.change(screen.getByTestId('subscription-static-credential'), { target: { value: 'st-input' } });

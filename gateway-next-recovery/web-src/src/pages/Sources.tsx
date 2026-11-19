@@ -10,6 +10,7 @@ import { SourceForm } from './sources/SourceForm';
 import { RoutePanel } from './sources/RoutePanel';
 import { ProviderCard, ProviderGroupHeader } from './sources/ProviderCard';
 import { LoginDrawer } from './sources/LoginDrawer';
+import { GrantPanel } from './sources/GrantPanel';
 import { GROUP_LABEL, GROUP_OPEN_BY_DEFAULT, PROVIDER_GROUPS, groupOf, providerCounts, providerPreset } from '../lib/providers';
 import { sanitize } from '../lib/format';
 
@@ -176,6 +177,7 @@ export function SourcesPage() {
     {login && <LoginDrawer provider={login} name={login.name.default}
       onClose={() => setLogin(null)}
       onAuthorized={() => { setLogin(null); setSaved(true); void query.refetch(); }} />}
+    <GrantPanel />
     <RoutePanel />
   </div>;
 }
