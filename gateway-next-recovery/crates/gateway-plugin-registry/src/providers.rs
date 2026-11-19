@@ -294,7 +294,12 @@ impl Provider {
                     "an anonymous source must not declare login parameters",
                 ))
             }
-            (LoginKind::OAuth | LoginKind::Device, None) => {
+            // `qr` belongs here: it is a driven flow, and without an endpoint to
+            // request the code from the button can only fail. Leaving it out let a
+            // manifest declare `login = "qr"` with no parameters, which loaded
+            // fine and then answered LOGIN_FLOW_UNSUPPORTED the moment an operator
+            // clicked it.
+            (LoginKind::OAuth | LoginKind::Device | LoginKind::Qr, None) => {
                 return Err(ProviderError::Invalid(
                     "a driven login flow requires login_params",
                 ))
@@ -697,11 +702,15 @@ mod catalog_tests {
         // The representative set exists to exercise the flows, so a kind with no
         // example would mean a code path nothing ever runs.
         let catalog = shipped();
+        // `qr` is implemented but has no shipped source: the reference project's
+        // `qr_scan` platforms hand the operator a Cookie to paste, so the gateway
+        // cannot drive their scan. Asserting a qr source exists would have meant
+        // keeping a button that answers LOGIN_FLOW_UNSUPPORTED when clicked — the
+        // exact defect this test would otherwise have hidden.
         for kind in [
             LoginKind::Manual,
             LoginKind::OAuth,
             LoginKind::Device,
-            LoginKind::Qr,
             LoginKind::None,
         ] {
             assert!(
@@ -710,6 +719,10 @@ mod catalog_tests {
                 kind.as_str()
             );
         }
+        assert!(
+            !catalog.providers().iter().any(|p| p.login == LoginKind::Qr),
+            "a qr source appeared: confirm its endpoint is real before shipping it"
+        );
     }
 
     #[test]

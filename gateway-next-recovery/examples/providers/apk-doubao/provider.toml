@@ -3,7 +3,7 @@
 id = "apk-doubao"
 name = { default = "豆包 网页版" }
 group = "client"
-login = "qr"
+login = "manual"
 base_url = "https://www.doubao.com"
 login_url = "https://www.doubao.com/"
 plugin_id = "doubao"

@@ -37,6 +37,13 @@ struct Args {
     /// descriptors are read: no plugin code is loaded or executed.
     #[arg(long, env = "GATEWAY_PLUGIN_DIR")]
     plugin_dir: Option<PathBuf>,
+    /// Believe `X-Forwarded-Host` / `Forwarded` when checking the request's host.
+    ///
+    /// Enable only when this gateway is reachable solely through a proxy that
+    /// overwrites those headers (a tunnel, a load balancer). Without a trusted
+    /// proxy in front, any client can set them and bypass the host allow-list.
+    #[arg(long, env = "GATEWAY_TRUST_PROXY")]
+    trust_proxy: bool,
     /// Directory scanned for `<name>/provider.toml` platform entries. Catalogue
     /// metadata only: no credential and no executable code is read.
     #[arg(long, env = "GATEWAY_PROVIDER_DIR")]
@@ -163,6 +170,7 @@ async fn main() -> anyhow::Result<()> {
         plugins: Arc::new(plugins),
         admin_token: args.admin_token.map(Arc::new),
         allowed_hosts: Arc::new(allowed_hosts),
+        trust_forwarded_host: args.trust_proxy,
         metrics: Arc::new(gateway_control::metrics::Metrics::new()),
         subscription_refresh: Arc::default(),
         auth_flows: Arc::default(),

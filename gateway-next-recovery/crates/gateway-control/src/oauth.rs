@@ -1032,6 +1032,8 @@ mod tests {
             plugins: Arc::new(gateway_plugin_registry::PluginCatalog::with_builtins()),
             admin_token: None,
             allowed_hosts: Arc::new(vec!["localhost".into()]),
+            // Tests exercise the direct case unless they say otherwise.
+            trust_forwarded_host: false,
             metrics: Arc::default(),
             subscription_refresh: Arc::default(),
             auth_flows: Arc::default(),

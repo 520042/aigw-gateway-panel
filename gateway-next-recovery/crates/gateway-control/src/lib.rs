@@ -42,6 +42,15 @@ pub struct GatewayContext {
     pub plugins: Arc<PluginCatalog>,
     pub admin_token: Option<Arc<String>>,
     pub allowed_hosts: Arc<Vec<String>>,
+    /// Whether to believe `X-Forwarded-Host` / `Forwarded` when deciding which
+    /// host a request was addressed to.
+    ///
+    /// Off by default, and that default is the safe one: those headers are set by
+    /// the client unless a proxy overwrites them, so honouring them unconditionally
+    /// would let any caller claim any host and walk straight through the host
+    /// allow-list. Turning it on is a statement that this gateway is reachable
+    /// only through a proxy that sets them.
+    pub trust_forwarded_host: bool,
     /// Process counters for the metrics endpoint.
     pub metrics: Arc<metrics::Metrics>,
     /// Per-account refresh locks so concurrent 401s drive one token request.
@@ -96,7 +105,10 @@ pub fn router(state: GatewayContext) -> Router {
         )
         // The platform redirects the browser here. Reached by a redirect, not the
         // console, so it carries a single-use flow id instead of the admin header.
-        .route("/api/v1/subscriptions/login/:id/callback", get(login::callback))
+        .route(
+            "/api/v1/subscriptions/login/:id/callback",
+            get(login::callback),
+        )
         .route("/api/v1/subscriptions/oauth/pkce", post(oauth::pkce_start))
         .route(
             "/api/v1/subscriptions/oauth/callback",

@@ -365,17 +365,18 @@ pub async fn callback(
     Path(id): Path<String>,
     Query(query): Query<std::collections::HashMap<String, String>>,
 ) -> Result<Response, ApiError> {
-    let Some(entry) = state.login_flows.get(&id).await else {
-        return Err(ApiError::new(410, "LOGIN_EXPIRED"));
+    // Claim before reading the flow out, for the same reason the poll does: a
+    // replayed callback would otherwise mint a second account from one grant.
+    let entry = match state.login_flows.claim(&id).await {
+        None => return Err(ApiError::new(410, "LOGIN_EXPIRED")),
+        Some(None) => return Err(ApiError::new(409, "LOGIN_IN_PROGRESS")),
+        Some(Some(entry)) => entry,
     };
     // Only a flow whose provider declared a direct callback may finish this way.
-    let Some(flow) = entry.provider.as_ref().filter(|flow| flow.token_direct) else {
+    // Checked after claiming so the claim is released on this path too.
+    let Some(_flow) = entry.provider.as_ref().filter(|flow| flow.token_direct) else {
+        state.login_flows.release(&id).await;
         return Err(ApiError::new(400, "LOGIN_FLOW_UNSUPPORTED"));
-    };
-    // Claim the flow before touching the credential: a replayed callback would
-    // otherwise mint a second account from the same grant.
-    let Some(Some(_)) = state.login_flows.claim(&id).await else {
-        return Err(ApiError::new(409, "LOGIN_IN_PROGRESS"));
     };
     let result = (|| -> Result<Outcome, ApiError> {
         // The credential is whatever the platform sent. Every field is treated as
@@ -396,7 +397,10 @@ pub async fn callback(
                 .get("refreshToken")
                 .filter(|value| !value.is_empty())
                 .cloned(),
-            domain: query.get("domain").filter(|value| !value.is_empty()).cloned(),
+            domain: query
+                .get("domain")
+                .filter(|value| !value.is_empty())
+                .cloned(),
         })
     })();
     let outcome = match result {
@@ -424,11 +428,7 @@ pub async fn callback(
             .and_then(Value::as_str)
             .unwrap_or("created")
     );
-    Ok((
-        [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
-        body,
-    )
-        .into_response())
+    Ok(([(header::CONTENT_TYPE, "text/html; charset=utf-8")], body).into_response())
 }
 
 /// Abandon a login without consuming it.

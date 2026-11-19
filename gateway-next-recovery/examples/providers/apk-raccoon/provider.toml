@@ -3,7 +3,7 @@
 id = "apk-raccoon"
 name = { default = "小浣熊（网页版）" }
 group = "client"
-login = "qr"
+login = "manual"
 base_url = "https://xiaohuanxiong.com"
 login_url = "https://xiaohuanxiong.com/"
 plugin_id = "openai-compatible"

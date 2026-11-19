@@ -110,6 +110,8 @@ fn context(dir: &std::path::Path) -> GatewayContext {
         plugins: Arc::new(PluginCatalog::with_builtins()),
         admin_token: None,
         allowed_hosts: Arc::new(vec!["localhost".into()]),
+        // Tests exercise the direct case unless they say otherwise.
+        trust_forwarded_host: false,
         metrics: Arc::new(gateway_control::metrics::Metrics::new()),
         subscription_refresh: Arc::default(),
         auth_flows: Arc::default(),

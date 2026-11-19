@@ -144,12 +144,18 @@ GROUP_OVERRIDE = {
 }
 
 # auth value -> login kind, when the reference project already knows how.
+# The reference project's `auth` says how the *operator* obtains a credential, not
+# what the gateway can drive. `qr_scan` is the clearest case: the operator scans
+# with their phone, then copies the resulting Cookie out of DevTools — so the
+# gateway cannot obtain it and the platform is `manual`. Mapping it to `qr` invented
+# three platforms the gateway could "scan" for, and each answered
+# LOGIN_FLOW_UNSUPPORTED the moment it was clicked.
 AUTH_LOGIN = {
     'anon': 'none',
     'api_key': 'manual',
     'cookie': 'manual',
-    'qr_scan': 'qr',
-    'o_auth_device': 'device',
+    'qr_scan': 'manual',
+    'o_auth_device': 'manual',
 }
 
 # The plugin that serves a provider, by the reference project's `upstream_kind`.
