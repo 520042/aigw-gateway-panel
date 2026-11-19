@@ -19,8 +19,53 @@ fn valid_alias(alias: &str) -> bool {
         && alias.chars().all(|c| !c.is_whitespace() && !c.is_control())
 }
 
-pub async fn list(State(state): State<GatewayContext>) -> Result<Json<Vec<ModelRoute>>, ApiError> {
-    Ok(Json(state.store.model_routes().map_err(ApiError::storage)?))
+/// One alias as the console reads it: its chain, in the order it will be tried.
+///
+/// The stored row only knows the primary target; the remaining entries live in a
+/// separate table. Returning the chain here is what lets the editor show and
+/// reorder what `resolve_route_target` will actually do, instead of showing the
+/// first target and silently dropping the rest.
+#[derive(serde::Serialize)]
+pub struct RouteView {
+    pub alias: String,
+    pub source_id: String,
+    pub model: String,
+    pub last_used_at: Option<u64>,
+    /// Always at least one entry; `[0]` repeats `source_id`/`model`.
+    pub targets: Vec<RouteTargetView>,
+}
+
+#[derive(serde::Serialize)]
+pub struct RouteTargetView {
+    pub source_id: String,
+    pub model: String,
+}
+
+pub async fn list(State(state): State<GatewayContext>) -> Result<Json<Vec<RouteView>>, ApiError> {
+    let routes = state.store.model_routes().map_err(ApiError::storage)?;
+    // One query for every fallback, rather than one per alias.
+    let mut extras = state
+        .store
+        .model_route_extra_targets()
+        .map_err(ApiError::storage)?;
+    let mut views = Vec::with_capacity(routes.len());
+    for route in routes {
+        let mut targets = vec![RouteTargetView {
+            source_id: route.source_id.clone(),
+            model: route.model.clone(),
+        }];
+        for (source_id, model) in extras.remove(&route.alias).unwrap_or_default() {
+            targets.push(RouteTargetView { source_id, model });
+        }
+        views.push(RouteView {
+            alias: route.alias,
+            source_id: route.source_id,
+            model: route.model,
+            last_used_at: route.last_used_at,
+            targets,
+        });
+    }
+    Ok(Json(views))
 }
 
 pub async fn save(

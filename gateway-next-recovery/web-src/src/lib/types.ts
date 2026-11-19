@@ -81,7 +81,16 @@ export type SubscriptionRefreshOutcome = 'renewed' | 'already_fresh' | 'not_refr
 /** Every connector kind this build can report; not every one is creatable here. */
 export type SubscriptionPlatform = 'oauth2' | 'static_token' | 'claude_code';
 /** Explicit model route: a stable alias pinned to one (source, model) pair. */
-export interface ModelRoute { alias: string; source_id: string; model: string; last_used_at: number | null }
+export interface ModelRouteTarget { source_id: string; model: string }
+
+export interface ModelRoute {
+  alias: string;
+  source_id: string;
+  model: string;
+  last_used_at: number | null;
+  /** The chain in the order it will be tried; always at least one entry. */
+  targets: ModelRouteTarget[];
+}
 
 /** PKCE authorization start: open the URL, the provider redirects to the gateway. */
 export interface PkceStartInput {

@@ -124,6 +124,40 @@ impl Store {
         Ok(chain)
     }
 
+    /// Every extra target, keyed by alias, in one query.
+    ///
+    /// The console lists all aliases at once; calling `model_route_chain` per
+    /// alias would be one query per alias, which grows with the operator's
+    /// configuration rather than with the request.
+    pub fn model_route_extra_targets(
+        &self,
+    ) -> Result<std::collections::HashMap<String, Vec<(String, String)>>> {
+        let connection = self.connection()?;
+        let mut statement = connection
+            .prepare(
+                "SELECT alias, source_id, model FROM model_route_targets
+                 ORDER BY alias, position",
+            )
+            .map_err(|_| anyhow!("route chain query failed"))?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            })
+            .map_err(|_| anyhow!("route chain query failed"))?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|_| anyhow!("route chain record invalid"))?;
+        let mut grouped: std::collections::HashMap<String, Vec<(String, String)>> =
+            std::collections::HashMap::new();
+        for (alias, source_id, model) in rows {
+            grouped.entry(alias).or_default().push((source_id, model));
+        }
+        Ok(grouped)
+    }
+
     /// Replace an alias's chain.
     ///
     /// `targets` is the full ordered list; the first element becomes the alias's

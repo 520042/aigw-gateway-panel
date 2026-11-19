@@ -1618,20 +1618,43 @@
                 "type": "object",
                 "additionalProperties": false,
                 "required": [
-                  "alias",
-                  "source_id",
-                  "model"
+                  "alias"
                 ],
                 "properties": {
                   "alias": {
                     "type": "string",
-                    "maxLength": 256
+                    "maxLength": 256,
+                    "description": "Stable model name an agent calls."
                   },
                   "source_id": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "Single-target form: the one source the alias is pinned to."
                   },
                   "model": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "Single-target form: the model to call on that source."
+                  },
+                  "targets": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 8,
+                    "description": "Ordered fallback chain. Tried in order: the next entry is used only when an earlier one is disabled or no longer lists the model. Strictly opt-in; omit it to keep the alias pinned to one destination.",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "source_id",
+                        "model"
+                      ],
+                      "properties": {
+                        "source_id": {
+                          "type": "string"
+                        },
+                        "model": {
+                          "type": "string"
+                        }
+                      }
+                    }
                   }
                 }
               }
@@ -3260,7 +3283,8 @@
           "alias",
           "source_id",
           "model",
-          "last_used_at"
+          "last_used_at",
+          "targets"
         ],
         "properties": {
           "alias": {
@@ -3268,16 +3292,27 @@
             "description": "Stable model name an agent calls; authoritative for exactly one upstream target."
           },
           "source_id": {
-            "type": "string"
+            "type": "string",
+            "description": "The primary target's source; repeats targets[0].source_id."
           },
           "model": {
-            "type": "string"
+            "type": "string",
+            "description": "The primary target's model; repeats targets[0].model."
           },
           "last_used_at": {
             "type": [
               "integer",
               "null"
             ]
+          },
+          "targets": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 8,
+            "description": "The fallback chain in the order it will be tried. Always at least one entry.",
+            "items": {
+              "$ref": "#/components/schemas/ModelRouteTarget"
+            }
           }
         }
       },
@@ -3714,6 +3749,22 @@
             "items": {
               "type": "string"
             }
+          }
+        }
+      },
+      "ModelRouteTarget": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "source_id",
+          "model"
+        ],
+        "properties": {
+          "source_id": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
           }
         }
       }
