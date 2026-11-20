@@ -50,11 +50,14 @@ describe('source workflows', () => {
     expect(screen.getByRole('dialog', { name: 'Add source' })).toBeTruthy();
     expect(document.documentElement.dataset.theme).toBe('light');
   });
-  it('cancels through both the cancel button and dialog cancel event', () => {
+  it('cancels through the cancel button and through Escape', () => {
     const close = vi.fn(); mount(<SourceForm onClose={close} onSaved={vi.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: '取消' }));
     expect(close).toHaveBeenCalledTimes(1);
-    fireEvent(screen.getByRole('dialog'), new Event('cancel', { bubbles: false, cancelable: true }));
+    // The panel used to be a native `<dialog>`, whose `cancel` event Escape fired
+    // for free. It is a drawer now — the same shell as the picker that leads here —
+    // so Escape is handled explicitly and that is what this asserts.
+    fireEvent.keyDown(document, { key: 'Escape' });
     expect(close).toHaveBeenCalledTimes(2);
   });
 });

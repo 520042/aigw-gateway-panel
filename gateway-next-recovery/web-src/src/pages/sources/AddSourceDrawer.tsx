@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react';
-import { ChevronRight, Search, X } from 'lucide-react';
+import { ChevronRight, Search } from 'lucide-react';
 import type { Provider, ProviderGroup } from '../../lib/types';
 import { usePreferences } from '../../components/Preferences';
 import { Badge, EmptyState } from '../../components/UI';
+import { Drawer } from '../../components/Drawer';
 import { GROUP_HINT, GROUP_LABEL, LOGIN_LABEL, PROVIDER_GROUPS, groupOf, loginIsDriven } from '../../lib/providers';
 import { pluginText } from '../../lib/pluginFields';
 import { sanitize } from '../../lib/format';
@@ -76,12 +77,9 @@ export function AddSourceDrawer({ providers, linked, onPick, onCustom, onClose }
   const shown = showAll || lower.length > 0 ? items : items.slice(0, PLATFORMS_PER_PAGE);
   const hidden = items.length - shown.length;
 
-  return <div className="drawer-backdrop" role="presentation" onClick={event => { if (event.target === event.currentTarget) onClose(); }}>
-    <aside className="drawer" role="dialog" aria-modal="true" aria-label={t('addSource')} data-testid="add-source-drawer">
-      <div className="drawer-head">
-        <h2>{t('addSource')}</h2>
-        <button className="icon-button" aria-label={t('close')} onClick={onClose}><X size={18} /></button>
-      </div>
+  // Same `Drawer` shell as the form it leads to: Escape, focus trap and scroll lock
+  // live in one place instead of being re-implemented per panel.
+  return <Drawer title={t('addSource')} onClose={onClose} wide testId="add-source-drawer">
       <p className="hint">{t('addSourceDrawerHint')}</p>
 
       <label className="search-field">
@@ -158,6 +156,5 @@ export function AddSourceDrawer({ providers, linked, onPick, onCustom, onClose }
             </div>}
         </div>
       </div>
-    </aside>
-  </div>;
+  </Drawer>;
 }

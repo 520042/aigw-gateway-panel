@@ -391,11 +391,17 @@ tbody tr:last-child td { border-bottom: 0; }
 
 @media (max-width: 760px) {
   .drawer { width: 100%; padding: 14px; }
-  .drawer-body { grid-template-columns: minmax(0, 1fr); }
-  .drawer-groups { flex-direction: row; overflow-x: auto; padding-bottom: 4px; }
+  /* One column, and the two halves get their own rows. As a `grid` with
+     `align-items: start` the category strip's horizontal scroller had no row height
+     of its own, so the platform list painted over it — visible as the strip cut in
+     half behind the first card. A flex column with `flex: none` on the strip and
+     `flex: 1` on the list makes the split explicit. */
+  .drawer-body { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+  .drawer-groups { flex: none; flex-direction: row; overflow-x: auto; overflow-y: hidden; padding-bottom: 4px; -webkit-overflow-scrolling: touch; }
   .drawer-group { flex: 0 0 auto; width: auto; }
   .drawer-group-label .hint { display: none; }
   .drawer-group-custom { border-top: 0; margin-top: 0; padding-top: 9px; }
+  .drawer-items { flex: 1 1 auto; min-height: 0; }
 }
 
 /* ── Animated disclosure ───────────────────────────────────────────────────
@@ -456,3 +462,25 @@ tbody tr:last-child td { border-bottom: 0; }
    line height. */
 .section-heading-tight { align-items: flex-start; }
 .section-heading-tight h2 { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+
+/* ── One drawer shell for every panel ──────────────────────────────────────
+   Wide variant for panels that hold a form or two columns; the base width fits a
+   single-column form. Both slide from the right and keep the page visible. */
+.drawer-wide { width: min(860px, 100%); }
+.drawer-tools { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+/* The form inside a drawer manages its own scrolling; the drawer is the scroller,
+   so the form must not add a second one. */
+.drawer > form { display: flex; flex-direction: column; gap: 14px; min-height: 0; }
+.drawer .modal-body { padding: 0; overflow: visible; }
+
+@media (max-width: 760px) {
+  /* A drawer on a phone is the whole screen. Anything less leaves a strip of page
+     beside it that looks tappable and is not. */
+  .drawer, .drawer-wide { width: 100%; max-width: 100%; height: 100%; max-height: 100%; padding: 12px; border-left: 0; }
+  .drawer-head h2 { font-size: 15px; }
+  .drawer-head { position: sticky; top: 0; z-index: 1; padding-bottom: 8px; background: var(--surface); }
+  /* Fields stack: two columns at 390px makes an input 170px wide, which is where
+     labels start overlapping their values. */
+  .drawer .form-grid { grid-template-columns: minmax(0, 1fr); }
+  .drawer .form-actions { position: sticky; bottom: 0; z-index: 1; padding-top: 10px; background: var(--surface); }
+}

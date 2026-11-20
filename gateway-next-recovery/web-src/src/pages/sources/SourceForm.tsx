@@ -8,7 +8,7 @@ import type { VerificationSettings } from '../../lib/types';
 import type { AdjustmentRule, LoginKind, Source, SourceInput } from '../../lib/types';
 import type { MessageKey } from '../../i18n';
 import { usePreferences } from '../../components/Preferences';
-import { Modal } from '../../components/Modal';
+import { Drawer } from '../../components/Drawer';
 import { ErrorNotice, Field } from '../../components/UI';
 import { PluginFields } from '../../components/PluginFields';
 import { AdjustmentEditor } from './AdjustmentEditor';
@@ -255,8 +255,10 @@ export function SourceForm({ source, preset, onClose, onSaved }: SourceFormProps
       ...(adjustments ? { adjustments } : {}),
       ...(!source || verificationEdit || verificationQuery.data ? { verification: savedVerification } : {}) });
   }
-  return <Modal title={t(source ? 'editSource' : 'addSource')} onClose={onClose} busy={mutation.isPending} wide>
-    <form className="modal-body stack" data-testid="source-form" onSubmit={submit}>
+  // A drawer, matching the picker that leads here. A centred dialog for the second
+  // step of a two-step flow made the flow look like two unrelated features.
+  return <Drawer title={t(source ? 'editSource' : 'addSource')} onClose={onClose} busy={mutation.isPending} wide testId="source-form-drawer">
+    <form className="stack" data-testid="source-form" onSubmit={submit}>
       <fieldset disabled={mutation.isPending} className="form-grid">
         <Field label={t('sourceName')}><input data-testid="source-name" autoFocus value={name} onChange={event => setName(event.target.value)} placeholder={t('namePlaceholder')} required maxLength={120} /></Field>
         {/* The platform and the adapter are decisions, not inputs: a catalogue
@@ -346,5 +348,5 @@ export function SourceForm({ source, preset, onClose, onSaved }: SourceFormProps
       {validation && <p role="alert" className="notice notice-error">{t(validation)}</p>}{mutation.error && <ErrorNotice error={mutation.error} />}
       <div className="actions form-actions"><button type="button" className="button" onClick={onClose} disabled={mutation.isPending}>{t('cancel')}</button><button data-testid="source-save" className="button button-primary" disabled={mutation.isPending || !name.trim() || !safePlugin}>{t(mutation.isPending ? 'saving' : source ? 'save' : 'addSource')}</button></div>
     </form>
-  </Modal>;
+  </Drawer>;
 }
