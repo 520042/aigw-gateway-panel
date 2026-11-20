@@ -1,7 +1,7 @@
 import { useMutation } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { FlaskConical, Network, Pencil, PlugZap, Power, RefreshCw, Trash2 } from 'lucide-react';
-import type { Source, SourceTest } from '../../lib/types';
+import type { ProviderGroup, Source, SourceTest } from '../../lib/types';
 import { api, sourceInput } from '../../lib/api';
 import { refreshRequests, refreshSources, refreshVerification, usePlugins, useVerification } from '../../lib/queries';
 import { validVerificationSelection } from '../../lib/verification';
@@ -15,8 +15,19 @@ import { usePreferences } from '../../components/Preferences';
 type Action = 'sync' | 'test' | 'probe' | 'toggle' | 'delete' | 'verify' | 'stop';
 const probeAuthLabels = { ok: 'probeAuthOk', rejected: 'probeAuthRejected', unproven: 'probeAuthUnproven' } as const;
 const probeModelsLabels = { ok: 'probeModelsOk', missing: 'probeModelsMissing', error: 'probeModelsError', untested: 'probeModelsUntested' } as const;
-export interface SourceCardProps { source: Source; onEdit: () => void }
-export function SourceCard({ source, onEdit }: SourceCardProps) {
+export interface SourceCardProps {
+  source: Source;
+  onEdit: () => void;
+  /**
+   * Where the source's credential comes from, from the catalogue.
+   *
+   * `undefined` when the source has no `provider_id`: a hand-typed endpoint's
+   * group is genuinely unknown, and guessing it from the address would be wrong in
+   * the cases that matter (a charity relay at a plausible-looking domain).
+   */
+  providerGroup?: ProviderGroup;
+}
+export function SourceCard({ source, onEdit, providerGroup }: SourceCardProps) {
   const { t, language } = usePreferences();
   const verification = useVerification(source.id);
   const mounted = useRef(true);
@@ -64,7 +75,13 @@ export function SourceCard({ source, onEdit }: SourceCardProps) {
   }
   return <article className="panel source-card" data-testid={`source-${source.id}`}>
     <div className="source-card-header"><span className="source-icon"><Network size={19} /></span><div className="source-identity"><h2>{source.name}</h2><code>{sanitize(source.base_url)}</code></div>
-      <div className="badges"><Badge tone={source.is_demo ? 'warning' : 'accent'}>{t(source.is_demo ? 'demo' : 'live')}</Badge>
+      <div className="badges">
+        {/* A charity relay's key is not issued by the vendor, so its availability
+            is nobody's promise. Stated on the card because that is where the
+            operator looks when a source dies — a note in the add drawer's category
+            hint is read once, months before it matters. */}
+        {providerGroup === 'charity' && <Badge tone="warning">{t('charityBadge')}</Badge>}
+        <Badge tone={source.is_demo ? 'warning' : 'accent'}>{t(source.is_demo ? 'demo' : 'live')}</Badge>
         {/* A demo source's status *is* "demo", so rendering it beside the type
             badge printed 演示 twice. The type badge already carries it. */}
         {!source.is_demo && <StatusBadge status={source.enabled ? source.status : 'disabled'} />}</div>

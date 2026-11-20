@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Network, Plus, Search } from 'lucide-react';
 import { filterSources, type SourceFilter } from '../lib/sourceFilters';
-import type { Provider, Source } from '../lib/types';
+import type { Provider, ProviderGroup, Source } from '../lib/types';
 import { useProviderGroups, useProviders, useSources } from '../lib/queries';
 import { usePreferences } from '../components/Preferences';
 import { Badge, EmptyState, ErrorNotice, Loading, PageHeading, RefreshButton, SuccessNotice } from '../components/UI';
@@ -12,7 +12,7 @@ import { LoginDrawer } from './sources/LoginDrawer';
 import { GrantPanel } from './sources/GrantPanel';
 import { AddSourceDrawer } from './sources/AddSourceDrawer';
 import { Collapse } from '../components/Collapse';
-import { providerCounts, providerPreset } from '../lib/providers';
+import { groupOf, providerCounts, providerPreset } from '../lib/providers';
 import { useNarrowLayout } from '../lib/useMediaQuery';
 
 /**
@@ -91,6 +91,12 @@ export function SourcesPage() {
     return counts;
   }, [query.data]);
 
+  // Group per provider id, for the card badges.
+  const groupByProvider = useMemo(() => {
+    const map = new Map<string, ProviderGroup>();
+    for (const provider of catalogue) map.set(provider.id, groupOf(provider));
+    return map;
+  }, [catalogue]);
   const counts = providerCounts(catalogue, new Set(linkedByProvider.keys()));
   const sourcesExpanded = sourcesOpen ?? ((query.data?.length ?? 0) <= SOURCES_FOLD_THRESHOLD);
 
@@ -163,7 +169,12 @@ export function SourcesPage() {
         <Collapse open={sourcesExpanded} testId="configured-body">
           {!visibleSources.length
             ? <EmptyState title={t('noSourceMatches')}><button className="button" onClick={() => { setSearch(''); setFilter('all'); }}>{t('clearFilter')}</button></EmptyState>
-            : <div className="source-grid" data-columns={narrow ? 1 : undefined}>{visibleSources.map(source => <SourceCard key={source.id} source={source} onEdit={() => { setSaved(false); setPreset(null); setEditing(source); }} />)}</div>}
+            : <div className="source-grid" data-columns={narrow ? 1 : undefined}>{visibleSources.map(source => <SourceCard
+              key={source.id}
+              source={source}
+              providerGroup={source.provider_id ? groupByProvider.get(source.provider_id) : undefined}
+              onEdit={() => { setSaved(false); setPreset(null); setEditing(source); }}
+            />)}</div>}
         </Collapse>
       </section>}
 

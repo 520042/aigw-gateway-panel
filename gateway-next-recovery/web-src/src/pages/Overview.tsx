@@ -3,6 +3,7 @@ import { ArrowUpRight, CheckCircle2, Circle, KeyRound, Network, Play, Radio, Rou
 import type { ComponentType } from 'react';
 import { useHealth, useInsights, useKeys, useSources } from '../lib/queries';
 import { usePreferences } from '../components/Preferences';
+import { formatDate } from '../lib/format';
 import { Badge, EmptyState, ErrorNotice, Loading, PageHeading, RefreshButton, StatusBadge } from '../components/UI';
 import { HealthPanel } from './overview/HealthPanel';
 import { OccupancyPanel, PipelinePanel } from './overview/InsightsPanels';
@@ -20,7 +21,7 @@ import type { MessageKey } from '../i18n';
  * the outcome, plus per-model occupancy.
  */
 export function OverviewPage() {
-  const { t } = usePreferences();
+  const { t, language } = usePreferences();
   const health = useHealth(); const sources = useSources(); const keys = useKeys();
   // One window drives both panels: a strip showing an hour beside a table
   // showing a day is the kind of mismatch nobody notices until they act on it.
@@ -40,6 +41,16 @@ export function OverviewPage() {
   return <div className="page stack">
     <section className="brand-banner"><div><p className="brand-kicker mono">{t('overviewKicker')}</p><h1>{t('overviewBrandTitle')}</h1><p>{t('overviewBrandDesc')}</p></div><div className="brand-orbit" aria-hidden="true"><span /><i /><b /></div></section>
     <PageHeading title={t('overview')} description={t('overviewDesc')}>
+      {/* Auto-refresh is stated, not silent: a panel that shows "0 running" is
+          only trustworthy if the reader knows when it was measured. Both controls
+          about time sit together. */}
+      <span className="hint" data-testid="insights-freshness">
+        {insights.isFetching
+          ? t('insightsRefreshing')
+          : insights.dataUpdatedAt
+            ? t('insightsUpdatedAt', { time: formatDate(insights.dataUpdatedAt, language, t('unknown')) })
+            : ''}
+      </span>
       <WindowSwitch value={window} onChange={setWindow} />
       <RefreshButton refresh={refresh} busy={health.isFetching || sources.isFetching || keys.isFetching || insights.isFetching} />
     </PageHeading>

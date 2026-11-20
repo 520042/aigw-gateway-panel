@@ -29,16 +29,42 @@ export const useRoutes = () => useQuery({ queryKey: queryKeys.routes, queryFn: a
 export const useRequests = () => useQuery({ queryKey: queryKeys.requests, queryFn: ({ signal }) => api.requests(signal) });
 /** Aggregated traffic for the overview. Keyed by window so switching windows is
  *  a cache hit after the first visit, and stale windows are dropped by gc. */
-export const useInsights = (window: InsightsWindowKey) => useQuery({
-  queryKey: [...queryKeys.insights, window],
-  queryFn: ({ signal }) => api.insights(window, signal),
-  // Switching the window mounts a different cache key, so without a placeholder
-  // the panels blank out to a loading state on every switch. `placeholderData`
-  // keeps the previous window on screen until the new one arrives, which is what
-  // a comparison control should do: the previous answer stays readable while the
-  // next is fetched.
-  placeholderData: (previous) => previous,
-});
+/**
+ * How often the overview refreshes itself while it is on screen.
+ *
+ * Thirty seconds, and only in the foreground. The overview shows in-flight
+ * requests — a number that is meaningless if it is a minute stale — so a static
+ * page would be actively misleading rather than merely unhelpful. Every other
+ * page stays manual, which is the existing rule: nothing refreshes under an
+ * operator who is reading it, except this one panel whose subject is "right now".
+ *
+ * A hidden tab stops polling: `usePageVisible` is false there, so a console left
+ * open overnight does not query a local box once a second for nothing.
+ */
+export const INSIGHTS_REFRESH_MS = 30_000;
+
+export const useInsights = (window: InsightsWindowKey) => {
+  const active = usePageVisible();
+  return useQuery({
+    queryKey: [...queryKeys.insights, window],
+    queryFn: ({ signal }) => api.insights(window, signal),
+    // Switching the window mounts a different cache key, so without a placeholder
+    // the panels blank out to a loading state on every switch. `placeholderData`
+    // keeps the previous window on screen until the new one arrives, which is what
+    // a comparison control should do: the previous answer stays readable while the
+    // next is fetched.
+    placeholderData: (previous) => previous,
+    enabled: active,
+    refetchInterval: active ? INSIGHTS_REFRESH_MS : false,
+    // False on purpose: a background tab is not "now", and the operators's
+    // activity is what makes the number worth reading.
+    refetchIntervalInBackground: false,
+    // A poll that fails should not replace a readable panel with an error; the
+    // stale figure plus its timestamp is more useful than a red box. The manual
+    // refresh button still reports failures.
+    refetchOnWindowFocus: true,
+  });
+};
 export const usePlugins = () => useQuery({ queryKey: queryKeys.plugins, queryFn: async ({ signal }) => {
   const data = await api.plugins(signal);
   if (!data || !Array.isArray(data.plugins) || !Array.isArray(data.skipped) || data.plugins.some(plugin =>
