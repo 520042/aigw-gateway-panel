@@ -13,3 +13,4 @@ nul
 /web-src/.mimosa/
 /.audit-target/
 /aigw-gnext-audit/
+/node_modules/
