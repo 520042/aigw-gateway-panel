@@ -8,9 +8,17 @@ export interface PluginFieldsProps {
   /** The selected profile, so the credential control can match its shape. */
   pluginId: string; plugin: Plugin | undefined;
   onChange: (binding: keyof HostFieldValues, value: string | boolean) => void;
+  /**
+   * Render the address and the private-network opt-in but not the secret field.
+   *
+   * A keyless lane still has an address to confirm. Hiding the whole block
+   * removed the URL input as well, which made the form unsubmittable — the
+   * failure only showed up by actually clicking through the flow.
+   */
+  hideCredential?: boolean;
 }
 /** Deliberately bounded: unsupported fields are visible but never accepted or persisted. */
-export function PluginFields({ fields, values, auth, hasStoredSecret, pluginId, plugin, onChange }: PluginFieldsProps) {
+export function PluginFields({ fields, values, auth, hasStoredSecret, pluginId, plugin, onChange, hideCredential = false }: PluginFieldsProps) {
   const { t, language } = usePreferences();
   const unsupported = unsupportedFields(fields);
   const shape = credentialShape(pluginId, plugin);
@@ -66,6 +74,8 @@ export function PluginFields({ fields, values, auth, hasStoredSecret, pluginId, 
         </Field>
       </div>;
     }
+    // A credential field on a keyless lane: nothing to type, so nothing to render.
+    if (hideCredential) return null;
     return <div className="span-all" key={`${field.id}-${index}`}>
       <Field label={optional && !showsSecret ? `${pluginText(field.label, language, field.id)} · ${t('optional')}` : label} hint={hint || shapeHint}>
         {showsSecret && (multiLine

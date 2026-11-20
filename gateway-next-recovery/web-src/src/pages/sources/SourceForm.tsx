@@ -78,7 +78,13 @@ export function SourceForm({ source, preset, onClose, onSaved }: SourceFormProps
         : preset.login === 'device' || preset.login === 'oauth' ? 'driven'
           : 'credential';
   const [secret, setSecret] = useState('');
-  const [models, setModels] = useState(source?.models.join('\n') ?? '');
+  // A preset carries the models the catalogue recorded for the platform. Ignoring
+  // them left every source added from the catalogue with an empty model list, so
+  // the operator had to retype nine model ids by hand and the verification panel
+  // opened on "no models yet" for a platform whose models were already known.
+  const [models, setModels] = useState(
+    source?.models.join('\n') ?? preset?.models?.join('\n') ?? '',
+  );
   const [enabled, setEnabled] = useState(source?.enabled ?? true);
   const [allowPrivate, setAllowPrivate] = useState(source?.allow_private ?? false);
   const [clearSecret, setClearSecret] = useState(false);
@@ -101,6 +107,11 @@ export function SourceForm({ source, preset, onClose, onSaved }: SourceFormProps
   const [verificationEdit, setVerificationEdit] = useState<VerificationSettings | null>(null);
   const settings = verificationEdit ?? verificationQuery.data?.settings ?? { enabled: false, models: [] };
   const modelList = parseModels(models);
+  // Deliberately empty on a new source. Pre-selecting every model would mean each
+  // add fires a real upstream call per model, which costs money and is exactly
+  // what the "off by default" rule exists to prevent. The panel says "0 / 20"
+  // beside a filled model list, so the hint below explains that the selection is
+  // an opt-in rather than a sign the models were not applied.
   const verification = { ...settings, models: [...new Set(settings.models)].filter(model => modelList.includes(model)) };
   const availablePlugins = plugins.data?.plugins ?? [];
   const selectablePlugins = availablePlugins.filter(pluginRunnable);
@@ -219,13 +230,13 @@ export function SourceForm({ source, preset, onClose, onSaved }: SourceFormProps
           {descriptor?.unavailable_reason && <p className="notice notice-warning">{sanitize(descriptor.unavailable_reason)}</p>}
         </div>
           </>}
-        {/* A keyless lane has no credential to enter, so the field block is
-            omitted rather than rendered empty. */}
-        {shape !== 'keyless' && <PluginFields fields={fields} values={values} auth={auth} hasStoredSecret={retainSecret} pluginId={selectedPlugin} plugin={descriptor} onChange={(binding, value) => {
+        {/* A keyless lane still confirms its address; only the credential field is
+            absent, because there is none to enter. */}
+        <PluginFields fields={fields} values={values} auth={auth} hasStoredSecret={retainSecret} pluginId={selectedPlugin} plugin={descriptor} hideCredential={shape === 'keyless'} onChange={(binding, value) => {
           if (binding === 'base_url') setUrl(String(value));
           else if (binding === 'allow_private') setAllowPrivate(Boolean(value));
           else { setSecret(String(value)); if (value) setClearSecret(false); }
-        }} />}
+        }} />
         {source?.has_secret && <label className="check-label span-all"><input type="checkbox" checked={clearSecret} disabled={pluginChanged} onChange={event => { setClearSecret(event.target.checked); if (event.target.checked) setSecret(''); }} />{t('clearSecret')}</label>}
         {lockedModels.length
           ? <div className="span-all"><Field label={t('manualModels')} hint={t('modelsFixedHint')}>
