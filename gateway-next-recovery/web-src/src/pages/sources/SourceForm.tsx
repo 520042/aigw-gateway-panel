@@ -26,7 +26,17 @@ import { sanitize } from '../../lib/format';
  * - `credential` those plus the one secret field the plugin declares
  * - `driven`     those plus a login button; nothing to type until it succeeds
  */
-type FormShape = 'full' | 'keyless' | 'credential' | 'driven';
+type FormShape =
+  /** Editing an existing source: every field, including the platform link. */
+  | 'full'
+  /** A hand-typed endpoint: adapter is a choice, the platform link is optional. */
+  | 'manual'
+  /** A keyless catalogue entry: no credential field at all. */
+  | 'keyless'
+  /** A catalogue entry whose credential the operator pastes. */
+  | 'credential'
+  /** A catalogue entry whose credential comes from a login flow. */
+  | 'driven';
 
 /** A catalogue entry to start from. Pre-fills the fields the platform already
  *  knows, so adding a source is "pick the platform, paste the credential". */
@@ -72,8 +82,13 @@ export function SourceForm({ source, preset, onClose, onSaved }: SourceFormProps
     ? (providers.data?.providers.find(provider => provider.id === preset.id)?.name
       ?? { default: preset.name })
     : { default: '' };
+  // `manual` exists so a hand-typed endpoint does not use a *different* form from
+  // a catalogue platform. It did: choosing 自定义 opened the fully-featured form
+  // with two extra dropdowns, which read as a separate window that happened to use
+  // the same drawer. The only thing a hand-typed source genuinely needs beyond a
+  // platform one is the adapter choice, because there is no platform to imply it.
   const shape: FormShape = source ? 'full'
-    : !preset ? 'full'
+    : !preset ? 'manual'
       : preset.login === 'none' ? 'keyless'
         : preset.login === 'device' || preset.login === 'oauth' ? 'driven'
           : 'credential';
@@ -267,10 +282,30 @@ export function SourceForm({ source, preset, onClose, onSaved }: SourceFormProps
             a full form (edit, or a custom endpoint) lets them change. */}
         {shape !== 'full'
           ? <div className="span-all source-fixed">
-            <p className="hint">{t('sourceFixedPlatform', { platform: pluginText(presetName, language, providerId) })}</p>
-            <p className="hint">{t('sourceFixedAdapter', { adapter: sanitize(selectedPlugin) })}</p>
+            {preset
+              ? <>
+                <p className="hint">{t('sourceFixedPlatform', { platform: pluginText(presetName, language, providerId) })}</p>
+                <p className="hint">{t('sourceFixedAdapter', { adapter: sanitize(selectedPlugin) })}</p>
+              </>
+              /* A hand-typed endpoint has no platform, so the adapter is the one
+                 decision it cannot inherit. It gets the same select it would have
+                 had on the full form, in the same place, without the other fields
+                 that only an edit needs. */
+              : <Field label={t('plugin')} hint={t('pluginHint')}>
+                <select data-testid="source-plugin" value={selectedPlugin} onChange={event => changePlugin(event.target.value)} disabled={!catalogReady || !selectablePlugins.length}>
+                  {!selectablePlugins.some(plugin => plugin.id === selectedPlugin) && <option disabled value={selectedPlugin}>{selectedPlugin ? t('pluginCurrentUnavailable', { id: sanitize(selectedPlugin) }) : t('pluginChoose')}</option>}
+                  {selectablePlugins.map(plugin => <option key={plugin.id} value={plugin.id}>{pluginText(plugin.name_i18n, language, plugin.name)} · {sanitize(plugin.id)}</option>)}
+                </select>
+              </Field>}
+            {/* How the credential is sent belongs on every shape that has one: it is
+                the adapter's decision, and it reads the same whether the source came
+                from the catalogue or was typed by hand. */}
+            {shape !== 'keyless' && <p className="hint" data-testid="auth-placement-hint">{authHint}</p>}
             {shape === 'keyless' && <p className="hint">{t('sourceKeylessNoCredential')}</p>}
             {shape === 'driven' && <p className="notice notice-warning">{t('sourceNeedsLogin')}</p>}
+            {plugins.error && <><ErrorNotice error={plugins.error} retry={() => { void plugins.refetch(); }} /><p className="hint">{t('pluginListUnavailable')}</p></>}
+            {schemaUnsupported && <p role="alert" className="notice notice-error">{t('pluginUnsupportedFields')}</p>}
+            {descriptor?.unavailable_reason && <p className="notice notice-warning">{sanitize(descriptor.unavailable_reason)}</p>}
           </div>
           : <>
             <div className="span-all"><Field label={t('sourceProvider')} hint={t('sourceProviderHint')}>

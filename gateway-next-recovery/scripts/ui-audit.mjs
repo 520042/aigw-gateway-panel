@@ -288,6 +288,65 @@ for (const state of STATES) {
   console.log(`ok   ${state.name} (${width}x${height}, document ${documentHeight}px)`);
 }
 
+// The drawers are where the layout defects actually were: a category strip that
+// pushed the list to 59% width, and a sticky header over a field. Scanning only the
+// five page shells would have reported PASS through both, so each drawer is opened
+// and probed in the same pass.
+const DRAWERS = [
+  { name: 'drawer-picker', open: `document.querySelector('[data-testid="source-add"]')?.click()`, ready: '[data-testid="add-source-drawer"]' },
+  { name: 'drawer-picker-charity', open: `document.querySelector('[data-testid="drawer-group-charity"]')?.click()`, ready: '[data-testid="add-source-drawer"] .drawer-item' },
+  // The keyless platform lives in a different category than the charity one above,
+  // so the category has to be switched first. A drawer step that cannot reach its
+  // platform is a broken step, not a passing one.
+  { name: 'drawer-form-keyless', open: `document.querySelector('[data-testid="drawer-group-free"]')?.click(); setTimeout(() => document.querySelector('[data-testid="drawer-provider-anon-ovh"]')?.click(), 250)`, ready: '[data-testid="source-form-drawer"]', wait: 2000 },
+];
+
+await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 760 });
+await send('Page.navigate', { url: `http://127.0.0.1:${port}/app/#sources` });
+await sleep(1800);
+await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 760 });
+await sleep(400);
+for (const drawer of DRAWERS) {
+  await evaluate(drawer.open);
+  await sleep(drawer.wait ?? 1200);
+  await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 760 });
+  await sleep(300);
+  const present = await evaluate(`Boolean(document.querySelector(${JSON.stringify(drawer.ready)}))`);
+  if (!present) {
+    // A drawer that did not open is not a pass: it is an untested surface.
+    failures += 1;
+    console.log(`FAIL ${drawer.name}: did not open (${drawer.ready} missing)`);
+    continue;
+  }
+  // Scope the probes to the open panel: the page behind a translucent backdrop
+  // yields "overlaps" that are only dimmed text.
+  const panelSelector = await evaluate(`(() => {
+    const d = document.querySelector('[data-testid="source-form-drawer"]') || document.querySelector('[data-testid="add-source-drawer"]');
+    if (!d) return null;
+    d.dataset.auditScope = '1';
+    return '[data-audit-scope="1"]';
+  })()`);
+  for (const [label, probe] of Object.entries(PROBES)) {
+    // The scoped root is applied by the probe itself; set it before each call.
+    // The trailing `null` matters: assigning a DOM node makes Runtime.evaluate try
+    // to serialise it by value, which fails with "object reference chain is too long".
+    await evaluate(`window.__auditRoot = document.querySelector(${JSON.stringify(panelSelector)}); null`);
+    const found = await evaluate(probe);
+    if (Array.isArray(found) && found.length) {
+      failures += found.length;
+      console.log(`FAIL ${drawer.name} ${label}: ${JSON.stringify(found).slice(0, 260)}`);
+    }
+  }
+  const widths = await evaluate(`(() => {
+    const root = window.__auditRoot;
+    const list = root.querySelector('.drawer-item');
+    return JSON.stringify({ panel: Math.round(root.getBoundingClientRect().width), card: list ? Math.round(list.getBoundingClientRect().width) : null });
+  })()`);
+  console.log(`ok   ${drawer.name} ${widths}`);
+  await evaluate(`document.querySelector('[data-testid="source-form-drawer"] .drawer-head button[aria-label]')?.click(); document.querySelector('[data-testid="add-source-drawer"] .drawer-head button[aria-label]')?.click(); window.__auditRoot = null; null`);
+  await sleep(600);
+}
+
 console.log(failures === 0 ? 'PASS ui-audit: no overflow, no covered controls, no sibling overlap.' : `FAIL ui-audit: ${failures} finding(s).`);
 ws.close();
 chrome.kill();

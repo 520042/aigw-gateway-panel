@@ -165,6 +165,10 @@ for (i, j) if (intersect(kids[i], kids[j])) report('sibling overlap');
 | 测试文件并行共享状态 | 单独跑必过、`verify` 里偶发超时 | `fileParallelism: false` |
 | 用 `innerWidth` 当溢出基准 | 注入缺陷后基准被撑大，探测报 0 | 用 `documentElement.clientWidth` |
 | 探针没验过就信它 | 空页面/登录页也报 PASS | 注入已知缺陷，证明能抓到 |
+| 只扫页面不扫弹层 | 抽屉里的宽度/遮挡缺陷完全漏掉 | 抽屉逐个打开后单独扫 |
+| column flex 里用 `align-items: start` | 子元素按内容收缩而非铺满（列表只有 59% 宽） | 用默认 `stretch` |
+| column flex 里给滚动条 `width: 0` | 变成 `flex-basis: 0`，元素被推到容器末尾 | 用 `min-width: 0` + `max-width: 100%` |
+| `Runtime.evaluate` 返回 DOM 节点 | 报 "object reference chain is too long" | 表达式末尾加 `; null` |
 
 ---
 
@@ -181,6 +185,10 @@ node scripts/ui-audit.mjs --port 18815 --token <admin token> --width 390
 | `overflow` | 元素超出视口且不在滚动容器内 |
 | `covered` | 控件中心被**其它元素**盖住（`elementFromPoint` 命中别人） |
 | `sibling` | 同一容器内两个**在流内**的子元素相交 |
+
+覆盖范围：五个页面各扫一遍，**外加三个抽屉**（选择抽屉、公益分类、免 Key 表单）。抽屉必须单独扫——这次的宽度缺陷就只在抽屉里出现，只扫页面会一路 PASS。
+
+**抽屉步骤打不开是失败，不是跳过。** 探测到不了的地方等于没测。
 
 ### 6.1 这个工具本身必须被验证
 

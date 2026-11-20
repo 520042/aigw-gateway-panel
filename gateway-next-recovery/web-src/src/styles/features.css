@@ -399,8 +399,18 @@ tbody tr:last-child td { border-bottom: 0; }
      of its own, so the platform list painted over it — visible as the strip cut in
      half behind the first card. A flex column with `flex: none` on the strip and
      `flex: 1` on the list makes the split explicit. */
-  .drawer-body { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
-  .drawer-groups { flex: none; flex-direction: row; overflow-x: auto; overflow-y: hidden; padding-bottom: 4px; -webkit-overflow-scrolling: touch; }
+  /* `align-items: stretch` (the default) is required: in a column flex container
+     `align-items` controls the *horizontal* sizing, so `align-items: start` — which
+     the desktop grid needs — made each row shrink to its content. The platform list
+     came out 230px wide inside a 388px drawer because of that one word. */
+  .drawer-body { display: flex; flex-direction: column; align-items: stretch; gap: 10px; min-height: 0; }
+  /* The strip is a row of categories that scrolls sideways. It must not claim the
+     width of its content: `min-width: 0` lets it shrink below that, and
+     `align-self: stretch` (from the parent's `align-items`) gives it the full row.
+     An earlier attempt used `width: 0` for this, which in a column flex container
+     is a flex-basis of zero — it pushed the strip to the bottom of the drawer and
+     left a screen of blank space above it. */
+  .drawer-groups { flex: none; min-width: 0; max-width: 100%; flex-direction: row; overflow-x: auto; overflow-y: hidden; padding-bottom: 4px; -webkit-overflow-scrolling: touch; }
   .drawer-group { flex: 0 0 auto; width: auto; }
   .drawer-group-label .hint { display: none; }
   .drawer-group-custom { border-top: 0; margin-top: 0; padding-top: 9px; }
