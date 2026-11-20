@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { ExternalLink, LoaderCircle, X } from 'lucide-react';
+import { ExternalLink, LoaderCircle } from 'lucide-react';
 import { api } from '../../lib/api';
 import { usePreferences } from '../../components/Preferences';
 import { ErrorNotice } from '../../components/UI';
+import { Drawer } from '../../components/Drawer';
 import { sanitize } from '../../lib/format';
 import type { LoginStart, Provider } from '../../lib/types';
 
@@ -132,14 +133,13 @@ export function LoginDrawer({ provider, name, onClose, onAuthorized }: LoginDraw
   // A QR payload is either raw base64 or already a data URI; accept both rather
   // than requiring the platform to normalise it.
   const qrSrc = qr ? (qr.startsWith('data:') ? qr : `data:image/png;base64,${qr}`) : null;
-  return <div className="login-drawer panel" role="dialog" aria-label={t('loginDrawerTitle', { name: provider.id })} data-testid="login-drawer">
-    <div className="login-drawer-head">
-      <div>
-        <h2>{t('loginDrawerTitle', { name: provider.name.default })}</h2>
-        <p className="hint">{t('loginDrawerHint')}</p>
-      </div>
-      <button className="icon-button" onClick={() => { void cancel(); }} aria-label={t('cancel')} data-testid="login-cancel"><X size={16} /></button>
-    </div>
+  // A drawer, like the picker and the form. It used to be an inline `panel`
+  // rendered at the bottom of the sources page: on a phone, tapping "log in"
+  // appeared to do nothing at all, because the panel was 3000px down the page. The
+  // operator had to scroll to the very bottom to discover the code they were
+  // supposed to act on.
+  return <Drawer title={t('loginDrawerTitle', { name: provider.name.default })} onClose={() => { void cancel(); }} testId="login-drawer">
+    <p className="hint">{t('loginDrawerHint')}</p>
 
     {phase === 'starting' && <p className="hint" role="status"><LoaderCircle size={15} className="spin" /> {t('loginStarting')}</p>}
 
@@ -172,7 +172,7 @@ export function LoginDrawer({ provider, name, onClose, onAuthorized }: LoginDraw
     {Boolean(error) && phase === 'waiting' && <p className="hint" role="status">{t('loginTransient')}</p>}
 
     <div className="actions">
-      <button className="button" onClick={() => { void cancel(); }}>{t('cancel')}</button>
+      <button className="button" data-testid="login-cancel" onClick={() => { void cancel(); }}>{t('cancel')}</button>
     </div>
-  </div>;
+  </Drawer>;
 }
