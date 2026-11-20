@@ -1,5 +1,7 @@
 param(
-  [ValidateSet('verify','build','release','format')][string]$Task = 'verify',
+  # `ui-audit` is separate from `verify`: it needs a *running* gateway and a
+  # browser, and a gate that cannot run everywhere stops being run at all.
+  [ValidateSet('verify','build','release','format','ui-audit')][string]$Task = 'verify',
   [switch]$Offline,
   [switch]$SkipWeb,
   [string]$TargetDir = (Join-Path $env:USERPROFILE '.cache\gateway-next-recovery\target'),
@@ -10,7 +12,10 @@ param(
   # while it is mapped, and the failure reads as "access denied", not "the service
   # is running" — which sends you looking for a permissions problem that is not
   # there.
-  [switch]$StopRunning
+  [switch]$StopRunning,
+  # Admin token for `ui-audit`, and the port it should talk to.
+  [string]$AdminToken = '',
+  [int]$Port = 0
 )
 $ErrorActionPreference = 'Stop'
 $project = Split-Path $PSScriptRoot -Parent
@@ -31,6 +36,18 @@ function Run-Cargo([string[]]$Arguments) {
   if ($LASTEXITCODE -ne 0) { throw "Cargo failed: $($Arguments -join ' ')" }
 }
 if ($Task -eq 'format') { Run-Cargo -Arguments @('fmt','--manifest-path',$manifest,'--all'); exit 0 }
+if ($Task -eq 'ui-audit') {
+  # Layout probes against a live gateway: overflow, covered controls, sibling
+  # overlap, at a phone viewport and a desktop one. See UI-VERIFY.md.
+  if (!$AdminToken) { throw 'Pass -AdminToken <token>; the audited page must be authenticated.' }
+  $audit = Join-Path $project 'scripts\ui-audit.mjs'
+  $targetPort = if ($Port -gt 0) { $Port } else { 18815 }
+  foreach ($viewport in @(@(390, 844), @(1440, 900))) {
+    & node $audit --port $targetPort --token $AdminToken --width $viewport[0] --height $viewport[1]
+    if ($LASTEXITCODE -ne 0) { throw "UI audit failed at $($viewport[0])x$($viewport[1])." }
+  }
+  exit 0
+}
 if ($StopRunning) {
   $running = Get-Process gatewayd -ErrorAction SilentlyContinue
   if ($running) {

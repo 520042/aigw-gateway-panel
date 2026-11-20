@@ -4,6 +4,16 @@
 
 **每次改动、每个已完成的部分都记在 [CHANGELOG.md](CHANGELOG.md)**——按时间倒序，含原因、证据、剩余项。改完不记等于没改完。
 
+**每次 UI 整改之后按 [UI-VERIFY.md](UI-VERIFY.md) 现测一遍**——那份文件记录了三类反复出错的判据（"存在"不等于"可见"、"没报重叠"不等于"没有重叠"、测量口径错了会造出假缺陷）、必测清单、以及可执行的探测工具：
+
+```bash
+node scripts/ui-audit.mjs --port 18815 --token <admin token> --width 390
+# 或
+powershell -File scripts/build.ps1 -Task ui-audit -AdminToken <token>
+```
+
+它检查越界、被遮挡的控件、同容器子元素重叠。工具本身必须用"注入一个已知缺陷"验证过——否则 PASS 只说明它运行过。
+
 ## 使用范围
 
 当前目标是**个人自托管的 OpenAI-compatible 文本 Chat 与 function tools 传输网关**，不是完整多协议平台，也不是公共商业 SaaS。网关只传输工具定义、调用与结果，不执行工具、不代替客户端完成工具循环。

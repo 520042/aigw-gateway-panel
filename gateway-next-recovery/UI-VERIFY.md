@@ -1,0 +1,221 @@
+# 验收方法 · UI-VERIFY
+
+> **这份文件解决的问题**：我反复犯同一类错误——只断言"元素在 DOM 里"就宣称改好了，而真正的问题是它在屏幕外、被遮住、或根本没渲染。
+>
+> 后续**每一次 UI 整改之后**，按本文件第 3 节的清单逐条执行，不许跳。清单之外的新入口，先补进清单再测。
+
+---
+
+## 1. 三条铁律（每一条都来自一次真实误判）
+
+### 1.1 「存在」不等于「可见」
+
+登录面板的 `present: true` 骗过了所有测试：它是内联 `panel`，渲染在页面 `top: 3037` 处，屏幕只有 844 高。用户点"登录"屏幕上什么都没发生。
+
+**因此每次都要量 `getBoundingClientRect()`，判断 `top >= 0 && bottom <= innerHeight`**，而不是查 `querySelector` 是否为 null。
+
+### 1.2 「没报重叠」不等于「没有重叠」
+
+我的第一版重叠探测只比较**不同元素的矩形**，漏掉了两种真实情况：
+
+| 漏掉的情况 | 为什么 | 怎么补 |
+|---|---|---|
+| 同一容器的两个子元素相交 | 探测只看跨元素 | 逐容器比较**直接子元素**之间 |
+| 一个元素被另一个**覆盖**（z-index / sticky） | 矩形本身不重叠也可能被盖住 | 用 `elementFromPoint(中心)` 判断命中的是不是它自己 |
+
+### 1.3 测量口径错了会造出假缺陷
+
+两次触发：
+
+- 把页面 + **半透明抽屉**一起扫，报出 11 处"重叠"——全是抽屉后面被压暗的页面文字
+- `controlsOutside: 8` 看着像遮挡——那是**滚动容器内的控件超出视口**，就是滚动本身
+
+**因此每次测量前先问：我这个扫描范围/判据，真的在测我想测的东西吗？**
+
+---
+
+## 2. 环境与方法
+
+### 2.1 视口
+
+| 场景 | 尺寸 | deviceScaleFactor | 备注 |
+|---|---|---|---|
+| 桌面 | 1440×900 | 1 | 基准 |
+| 手机 | 390×844 | 2 | 断点 `max-width: 760px` 生效区 |
+| 窄屏临界 | 761×900 | 1 | 检查断点两侧行为 |
+
+**必须每次重新设置 `Emulation.setDeviceMetricsOverride`**：`Page.navigate` 会清除覆盖，实测 `window.innerWidth` 会从 390 变回 1407，导致所有手机检查在桌面布局上跑而毫无察觉。
+
+### 2.2 登录与重置
+
+```js
+sessionStorage.setItem('gateway.console.admin', '<token>');   // 注意是 sessionStorage
+localStorage.setItem('gateway.console.theme', 'dark');        // 注意键名是 gateway.console.theme
+localStorage.removeItem('gateway.console.sources-groups');    // 折叠状态，测折叠要清
+```
+
+**`gateway.theme` 不是正确键名**（我曾用它，导致"浅色截图"实际全是深色）。
+
+### 2.3 截图
+
+```js
+// 视口截图（推荐：短页面）
+Page.captureScreenshot { format: 'png' }
+
+// 元素放大截图：必须用**文档坐标** + captureBeyondViewport
+const r = el.getBoundingClientRect();
+clip = { x: r.left + scrollX, y: r.top + scrollY, width: r.width, height: r.height }
+```
+
+**两个坑**：
+- 用视口坐标 + `captureBeyondViewport` → 截到空白
+- `deviceScaleFactor: 2` 时 JPEG 压缩会让相邻文字看着像粘连，**先放大到 2x 再判断**，别在 1x 缩略图上判重叠
+
+### 2.4 判定函数
+
+```js
+// 越界：元素超出视口且不在滚动容器里
+for (const el of root.querySelectorAll('*')) {
+  const r = el.getBoundingClientRect();
+  if (r.right > vw + 1 || r.left < -1) {
+    let p = el.parentElement, scrollable = false;
+    while (p && p !== root.parentElement) {
+      const o = getComputedStyle(p).overflowX;
+      if (o === 'auto' || o === 'scroll') { scrollable = true; break; }
+      p = p.parentElement;
+    }
+    if (!scrollable) report(el);
+  }
+}
+
+// 覆盖：中心点命中的是不是自己
+const r = el.getBoundingClientRect();
+const hit = document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+if (hit && hit !== el && !el.contains(hit)) report('covered', el);
+
+// 同容器子元素相交
+const kids = [...container.children];
+for (i, j) if (intersect(kids[i], kids[j])) report('sibling overlap');
+```
+
+---
+
+## 3. 必测清单（每次 UI 整改后逐条走）
+
+### 3.1 页面 × 状态
+
+| 页面 | 必测状态 | 截图数 |
+|---|---|---|
+| 概览 | 顶部 / 中部 / 底部 | 3 |
+| 上游源 | 折叠 / 已配置展开 / 授权展开 / 模型路由展开 / 全部展开 | 5 |
+| 模型与分组 | 折叠 / 每个源各自展开 / 订阅账号展开 / 全展开 | 3+ |
+| 访问密钥 | 列表 / 一次性密钥弹窗 | 2 |
+| 请求记录 | 列表 / 详情弹窗 | 2 |
+
+### 3.2 弹层（**每个都要单独测，不许只测一个**）
+
+| 弹层 | 组件 | 触发路径 |
+|---|---|---|
+| 选择抽屉 | `AddSourceDrawer` | 上游源 → 添加上游 |
+| 表单抽屉 | `SourceForm` | 上一步 → 选平台 / 选「自定义」 |
+| 登录抽屉 | `LoginDrawer` | 上一步 → 选 device/oauth 平台 |
+| 一次性密钥弹窗 | `SecretDialog` | 访问密钥 → 创建 |
+| 请求详情弹窗 | `RequestDetails` | 请求记录 → 详情 |
+
+**每个弹层都要验**：`aria-modal`、背景滚动锁定、Escape 关闭、内容在屏内、内部滚动到底部（`scrollTop = 99999`）后无遮挡。
+
+### 3.3 折叠与细节
+
+- 每处 `Collapse`（`configured` / `grant` / `route` / `account-admin` / 每个源）
+- 每处 `<details>`（源卡片「模型验证」、表单「高级选项」）
+- 长列表的分页按钮（「再显示 N 个」）
+
+### 3.4 数据状态
+
+- 空态（无源、无密钥、无记录、空分组）
+- 单条 / 多条
+- 超长文本（模型名 40+ 字符、URL、错误码）
+- 查询失败（后端停掉或改 mock）
+
+---
+
+## 4. 记录要求
+
+每次整改后，在 `CHANGELOG.md` 写清：
+
+1. **测了哪些入口/状态**（用第 3 节编号）
+2. **每个状态的结果**（通过 / 发现什么）
+3. **截图目录**（`.local/<批次>/`）
+4. **发现但未修的问题**，标为遗留，不许写成"已修复"
+
+**不许出现**："应该没问题"、"看起来正常"（没量过就不许说）、"测试通过"（哪个测试、几条）。
+
+---
+
+## 5. 已知的测量陷阱（持续补充）
+
+| 陷阱 | 现象 | 正确做法 |
+|---|---|---|
+| `Page.navigate` 清除视口覆盖 | `innerWidth` 变回 1407，手机检查跑在桌面布局上 | 每次操作后重设 `setDeviceMetricsOverride` |
+| 截图 clip 用视口坐标 | 截出全黑或错位 | 用文档坐标 `+= scrollX/Y` |
+| 1x 截图判断重叠 | JPEG 压缩让相邻行看似粘连 | 放大到 2x 再看，或量坐标 |
+| 扫描含半透明遮罩的页面 | 报出大量"重叠"，实为背景文字 | 有弹层时只扫弹层内部 |
+| 把"滚出视口"当遮挡 | `controlsOutside` 虚高 | 判断"被覆盖"用 `elementFromPoint` |
+| sticky 元素压内容 | 负边距 + `scroll-padding` 都无法修 | sticky 在流中占位，内容会从下面穿过；要么不用 sticky，要么给内容留出等高空间 |
+| 测试文件并行共享状态 | 单独跑必过、`verify` 里偶发超时 | `fileParallelism: false` |
+| 用 `innerWidth` 当溢出基准 | 注入缺陷后基准被撑大，探测报 0 | 用 `documentElement.clientWidth` |
+| 探针没验过就信它 | 空页面/登录页也报 PASS | 注入已知缺陷，证明能抓到 |
+
+---
+
+## 6. 自动化工具
+
+```bash
+node scripts/ui-audit.mjs --port 18815 --token <admin token> --width 390
+```
+
+零依赖（自带最小 WebSocket 客户端，不引 npm 包）。对五个页各跑三项探测，有任何发现即以退出码 1 结束，可直接做门禁。
+
+| 探测 | 抓什么 |
+|---|---|
+| `overflow` | 元素超出视口且不在滚动容器内 |
+| `covered` | 控件中心被**其它元素**盖住（`elementFromPoint` 命中别人） |
+| `sibling` | 同一容器内两个**在流内**的子元素相交 |
+
+### 6.1 这个工具本身必须被验证
+
+第一版跑出 `PASS`，但它其实什么都没测：
+
+1. 页面停在登录界面（`document 844px`），探测扫的是空壳；
+2. 修好加载后仍报 0，因为 `overflow` 用了 `window.innerWidth` 当基准——**注入 900px 元素会把 `innerWidth` 从 390 撑到 932，基准跟着缺陷跑**，于是 931 < 932 判定为没溢出。
+
+两处都修好后，做了**注入验证**：往干净页面塞一个 `900px` 宽的 div，探测必须报出来。
+
+```
+clean:    []
+injected: [{"tag":"div","right":931}]   ← PASS
+```
+
+> **规矩**：任何"检测类"工具写完，必须构造一个已知缺陷证明它能抓到。只看到 `PASS` 不能说明工具有效，只能说明它运行过。
+
+### 6.2 还没自动化的
+
+| 项 | 现状 | 说明 |
+|---|---|---|
+| 弹层内部状态 | 手动 | 弹层需要点击打开，工具目前只扫五页的初始态 |
+| 折叠展开态 | 手动 | 同上 |
+| 截图对比 | 人工 | 界面还在改版，像素对比误报多；逐张看能发现"排得难看"这类自动化测不出的问题 |
+
+**因此：工具跑 PASS 之后，第 3 节的清单仍要人工过一遍。**
+
+---
+
+## 7. 一次完整检查的最短可执行版本
+
+当时间紧、只能做最小验证时，**不许省掉**这三项：
+
+1. **每个侧栏页在 390px 下各截一屏**，肉眼确认没有内容跑到框外
+2. **每个弹层打开一次**，验 `onScreen`（`top>=0 && bottom<=innerHeight`）与 `aria-modal`
+3. **把表单抽屉滚到底**，确认最后一行没被吸底按钮压住
+
+这三项覆盖了本文件记录的全部真实缺陷（登录面板在屏外、分类条被压、吸头挡住字段）。
