@@ -218,6 +218,57 @@ injected: [{"tag":"div","right":931}]   ← PASS
 
 ---
 
+## 6.3 远程访问（隧道）也要验
+
+手机和外部访问走的是 DevBridge 隧道，它有一个不报错的失效方式：
+
+| 现象 | 原因 |
+|---|---|
+| 本地 `200`、隧道 `404` | `devbridge host` 进程已退出 |
+| 日志 `host already connected for this tunnel` | 上一个进程还在占用，新进程连不上；五次重连失败后**自己退出** |
+| 后台启动后悄悄失效 | 没有进程看护，退出后无人发现 |
+
+**每次改完 UI 都要单独验隧道，不能只看本地：**
+
+```bash
+curl -s -o /dev/null -w '%{http_code}
+' https://<tunnel-host>/app/
+curl -s -o /dev/null -w '%{http_code}
+' -H "Origin: https://<tunnel-host>"   -H "x-gateway-admin: <token>" https://<tunnel-host>/api/v1/sources
+curl -s -o /dev/null -w '%{http_code}
+' -H "Origin: https://evil.example"   -H "x-gateway-admin: <token>" https://<tunnel-host>/api/v1/sources   # 必须是 403
+```
+
+第二项验的是**代理下同源判定**：隧道把 `Host` 改写成后端地址，若同源规则写错，这一项会 403 而页面看起来正常。
+
+**跑隧道要用 supervisor 循环重启**：`scripts/tunnel-supervisor.sh`。
+
+```bash
+DEVBRIDGE_KEY=... bash scripts/tunnel-supervisor.sh apm67uku 18815
+```
+
+### 这个脚本踩过的两个坑（都会造成"隧道打不开"）
+
+**坑一：重复启动产生的进程互相占位**
+
+每次"修隧道"我都 `nohup` 起一个新 supervisor，旧的没停。最多时同时存在 **9 个** supervisor，它们互相争抢同一个隧道，日志里满屏 `host already connected for this tunnel`，而其中一个恰好能提供服务，所以 `curl` 又是 200 —— 看起来"能用"但极不稳定。
+
+**检查数量，不是检查响应码：**
+
+```bash
+powershell -Command "(Get-Process devbridge -ErrorAction SilentlyContinue | Measure-Object).Count"   # 必须是 1
+```
+
+启动前先确认是 0，否则先全部停掉再起。
+
+**坑二：长期 API key 出现在命令行**
+
+`devbridge host ... --api-key devbridge_xxx` 会把凭据写进进程命令行，`ps` 和 `Win32_Process.CommandLine` 都能读到。
+
+`devbridge token <id> --scope host` **从 stdin 读 key**，签发有效期很短的 JWT，再用 `--token` 启动。脚本现在这么做，密钥只存在于环境变量与 stdin。
+
+**验收要覆盖 API，不只是页面**：页面返回 200 不代表同源判定正确——隧道把 `Host` 改写成后端地址，规则写错时页面正常而 API 403。
+
 ## 7. 一次完整检查的最短可执行版本
 
 当时间紧、只能做最小验证时，**不许省掉**这三项：
