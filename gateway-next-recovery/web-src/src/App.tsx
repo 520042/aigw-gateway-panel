@@ -5,8 +5,7 @@ import { PageVisibilityContext } from './components/PageVisibility';
 const routeComponents = {
   overview: lazy(() => import('./pages/Overview').then(module => ({ default: module.OverviewPage }))),
   sources: lazy(() => import('./pages/Sources').then(module => ({ default: module.SourcesPage }))),
-  plugins: lazy(() => import('./pages/Plugins').then(module => ({ default: module.PluginsPage }))),
-  subscriptions: lazy(() => import('./pages/Subscriptions').then(module => ({ default: module.SubscriptionsPage }))),
+  modelGroups: lazy(() => import('./pages/Models').then(module => ({ default: module.ModelsPage }))),
   keys: lazy(() => import('./pages/Keys').then(module => ({ default: module.KeysPage }))),
   activity: lazy(() => import('./pages/Activity').then(module => ({ default: module.ActivityPage }))),
 };

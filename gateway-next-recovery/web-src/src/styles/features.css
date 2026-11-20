@@ -399,3 +399,36 @@ tbody tr:last-child td { border-bottom: 0; }
    outcome is readable without hovering anything. */
 .model-fetch { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 7px; }
 .model-fetch .hint { margin: 0; }
+
+/* ── Models & groups ────────────────────────────────────────────────────────
+   The model row already wraps; grouping the membership badge and the assign
+   button pushes them to the right without breaking that wrap. */
+.model-row-actions { display: flex; align-items: center; gap: 7px; margin-left: auto; flex-wrap: wrap; }
+
+/* Adapter facts: a definition list, because each row is a name/value pair and a
+   table would imply rows that relate to each other. */
+.models-adapter { margin-bottom: 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface-subtle); }
+.models-adapter dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 6px 16px; margin: 0; }
+.models-adapter dl > div { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.models-adapter dt { font-size: 10px; color: var(--muted); }
+.models-adapter dd { margin: 0; font-size: 11px; overflow-wrap: anywhere; }
+.models-adapter code { font-size: 10px; }
+
+/* A group is a block: name, count, ordered members, then the add row. */
+.group-row { display: flex; flex-direction: column; gap: 9px; padding: 12px 13px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-subtle); }
+.group-row + .group-row { margin-top: 10px; }
+.group-head { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
+.group-head strong { font-size: 13px; }
+.group-members { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.group-members li { display: flex; align-items: center; gap: 8px; padding: 5px 7px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); font-size: 11px; min-width: 0; }
+.group-members li .mono { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.group-members li .icon-button { margin-left: auto; }
+/* The position is the routing order, so it is a labelled column rather than
+   decoration. */
+.group-position { flex-shrink: 0; min-width: 18px; height: 18px; display: grid; place-items: center; border-radius: 5px; background: var(--accent-soft); color: var(--accent-text); font-size: 10px; font-weight: 650; }
+/* Bounded, not full-width. Stretched across a 1100px panel the two selects read as
+   empty fields with a button floating at the far right; the add row is a compact
+   control, so it keeps a compact width and sits at the start. */
+.group-add { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; max-width: 720px; }
+.group-add select { flex: 1 1 180px; min-width: 0; max-width: 300px; font-size: 11px; }
+.group-add .button { flex-shrink: 0; }

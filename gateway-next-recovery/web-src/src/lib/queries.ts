@@ -2,7 +2,7 @@ import { QueryClient, useQuery } from '@tanstack/react-query';
 import { usePageVisible } from '../components/PageVisibility';
 import { api, ApiError } from './api';
 import type { InsightsWindowKey } from './types';
-export const queryKeys = { health: ['health'], insights: ['insights'], sources: ['sources'], keys: ['keys'], requests: ['requests'], plugins: ['plugins'], subscriptions: ['subscriptions'], routes: ['routes'], providers: ['providers'], providerGroups: ['providerGroups'] } as const;
+export const queryKeys = { health: ['health'], groups: ['groups'], insights: ['insights'], sources: ['sources'], keys: ['keys'], requests: ['requests'], plugins: ['plugins'], subscriptions: ['subscriptions'], routes: ['routes'], providers: ['providers'], providerGroups: ['providerGroups'] } as const;
 export const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
@@ -17,6 +17,7 @@ export const useHealth = () => useQuery({ queryKey: queryKeys.health, queryFn: (
 export const useSources = () => useQuery({ queryKey: queryKeys.sources, queryFn: ({ signal }) => api.sources(signal) });
 export const useKeys = () => useQuery({ queryKey: queryKeys.keys, queryFn: ({ signal }) => api.keys(signal) });
 export const useSubscriptions = () => useQuery({ queryKey: queryKeys.subscriptions, queryFn: ({ signal }) => api.subscriptions(signal) });
+export const useGroups = () => useQuery({ queryKey: queryKeys.groups, queryFn: ({ signal }) => api.groups(signal) });
 export const useRoutes = () => useQuery({ queryKey: queryKeys.routes, queryFn: async ({ signal }) => {
   const data = await api.routes(signal);
   if (!Array.isArray(data) || data.some(route =>

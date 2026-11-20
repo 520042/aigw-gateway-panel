@@ -21,13 +21,29 @@ describe('navigation labels', () => {
     }
   });
 
-  it('the accounts page heading is the nav label, not a second name for it', () => {
-    // The page now renders `t('subscriptions')`; a separate `accountsPageTitle`
-    // existed and said the same thing twice.
-    expect(zh.subscriptions).toBe('凭据与授权');
-    expect(en.subscriptions).toBe('Credentials');
+  it('the models page heading is the nav label, and has no second name', () => {
+    // The page renders `t('modelGroups')`. The key is not `models` because that
+    // word is already the plain label for "models", and two keys rendering the
+    // same nav item is the duplication this test has always guarded against.
+    expect(zh.modelGroups).toBe('模型与分组');
+    expect(en.modelGroups).toBe('Models & groups');
     expect('accountsPageTitle' in zh).toBe(false);
     expect('accountsPageTitle' in en).toBe(false);
+    // The old page is gone; its label survives only for the account panel inside
+    // the new page, so it must no longer name a page.
+    expect(pages).not.toContain('plugins');
+    expect(pages).not.toContain('subscriptions');
+  });
+
+  it('every nav page has a heading key that is not reused by another page', () => {
+    // A nav entry whose key doubles as a plain word elsewhere is how the labels
+    // drifted before; `modelGroups` exists precisely to keep `models` free.
+    const labels = pages.map(page => page as keyof typeof zh);
+    expect(new Set(labels).size).toBe(labels.length);
+    for (const page of pages) {
+      expect(zh[page as keyof typeof zh]?.trim(), `zh ${page}`).toBeTruthy();
+      expect(en[page as keyof typeof en]?.trim(), `en ${page}`).toBeTruthy();
+    }
   });
 
   it('the plugins page is named after what it lists', () => {

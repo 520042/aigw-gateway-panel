@@ -1,5 +1,5 @@
 import { adminToken, notifyAuthRequired } from './auth';
-import type { AccessKey, Insights, ProbeModelsInput, ProbeModelsReport, InsightsWindowKey, DevicePoll, DeviceStart, DeviceStartInput, EndpointProbe, Health, KeyCreated, ModelRoute, ModelRouteTarget, PkceStart, PkceStartInput, AdjustmentRule, ProviderGroupCount, ProviderList, LoginPoll, LoginPlatform, LoginStart, PluginList, PresetPlatform, PresetStart, RequestRecord, Source, SourceInput, SourceTest, SubscriptionAccount, SubscriptionInput, SubscriptionRefreshOutcome, VerificationState, VerificationBatch, VerificationSettings } from './types';
+import type { AccessKey, Insights, ProbeModelsInput, ProbeModelsReport, RouteGroup, RouteGroupMember, InsightsWindowKey, DevicePoll, DeviceStart, DeviceStartInput, EndpointProbe, Health, KeyCreated, ModelRoute, ModelRouteTarget, PkceStart, PkceStartInput, AdjustmentRule, ProviderGroupCount, ProviderList, LoginPoll, LoginPlatform, LoginStart, PluginList, PresetPlatform, PresetStart, RequestRecord, Source, SourceInput, SourceTest, SubscriptionAccount, SubscriptionInput, SubscriptionRefreshOutcome, VerificationState, VerificationBatch, VerificationSettings } from './types';
 import type { MessageKey } from '../i18n';
 
 export class ApiError extends Error {
@@ -81,6 +81,10 @@ export const api = {
   providerGroups: (signal?: AbortSignal) => json<ProviderGroupCount[]>('/providers/groups', { signal }),
   insights: (window: InsightsWindowKey, signal?: AbortSignal) => json<Insights>(`/insights?window=${window}`, { signal }),
   routes: (signal?: AbortSignal) => json<ModelRoute[]>('/routes', { signal }),
+  groups: (signal?: AbortSignal) => json<RouteGroup[]>('/groups', { signal }),
+  saveGroup: (input: { name: string; description?: string | null; members: RouteGroupMember[] }) =>
+    json<RouteGroup>('/groups', { method: 'PUT', body: body(input) }),
+  deleteGroup: (name: string) => json<void>(idPath('groups', name), { method: 'DELETE' }),
   saveRoute: (input: { alias: string; source_id: string; model: string }) => json<ModelRoute>('/routes', { method: 'PUT', body: body(input) }),
   /** Replace an alias's whole ordered chain. The first target becomes primary. */
   saveRouteChain: (input: { alias: string; targets: ModelRouteTarget[] }) => json<ModelRoute>('/routes', { method: 'PUT', body: body(input) }),

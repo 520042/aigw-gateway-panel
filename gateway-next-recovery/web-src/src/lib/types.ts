@@ -290,3 +290,12 @@ export interface ProbeModelsReport {
   duration_ms: number;
   error_code: string | null;
 }
+
+export interface RouteGroupMember { source_id: string; model: string }
+
+export interface RouteGroup {
+  name: string;
+  description: string | null;
+  /** Tried in order; the first whose source is enabled and still serves the model. */
+  members: RouteGroupMember[];
+}
