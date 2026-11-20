@@ -481,9 +481,18 @@ tbody tr:last-child td { border-bottom: 0; }
      beside it that looks tappable and is not. */
   .drawer, .drawer-wide { width: 100%; max-width: 100%; height: 100%; max-height: 100%; padding: 12px; border-left: 0; }
   .drawer-head h2 { font-size: 15px; }
-  .drawer-head { position: sticky; top: 0; z-index: 1; padding-bottom: 8px; background: var(--surface); }
+  /* The header and the action row are not sticky on a phone.
+   *
+   * I made them sticky twice and both versions covered the form: a sticky element
+   * still occupies its place in the flow, so the scrolling content passes
+   * *underneath* it and the field behind it is unreadable. `scroll-padding` does
+   * not help either — it only affects scroll-into-view, not free scrolling.
+   *
+   * A long form on a phone is scrolled normally: the header goes away with the
+   * content, and the action row sits at the bottom of the form where the flow puts
+   * it. Nothing overlaps, and nothing floats over an input. */
   /* Fields stack: two columns at 390px makes an input 170px wide, which is where
      labels start overlapping their values. */
   .drawer .form-grid { grid-template-columns: minmax(0, 1fr); }
-  .drawer .form-actions { position: sticky; bottom: 0; z-index: 1; padding-top: 10px; background: var(--surface); }
+  .drawer .form-actions { margin-top: 4px; padding-top: 10px; border-top: 1px solid var(--border); }
 }
