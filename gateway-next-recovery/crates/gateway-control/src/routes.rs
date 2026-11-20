@@ -243,6 +243,16 @@ pub(crate) fn select_source(
         return resolve_route_target(state, &route);
     }
 
+    // ---- 2b. route group ------------------------------------------------
+    // Placed after the alias check and before the direct match on purpose. A real
+    // model name must win over a group of the same name, otherwise adding a
+    // model could silently capture traffic that used to reach a group — or the
+    // reverse. The save path also refuses a name that collides, so this ordering
+    // is a second line of defence rather than the only one.
+    if let Some(group) = resolve_group(state, requested)? {
+        return Ok(group);
+    }
+
     // ---- 3./4. direct match, or ambiguity without a pin ------------------
     let candidates: Vec<_> = state
         .store
@@ -271,6 +281,55 @@ pub(crate) fn select_source(
 /// How many fallback targets one alias may carry. A cap keeps a single client
 /// call from turning into an unbounded series of upstream attempts.
 pub const MAX_ROUTE_TARGETS: usize = 8;
+
+/// Resolve a group name to its first available member.
+///
+/// Returns `Ok(None)` when the name is not a group at all, so the caller can fall
+/// through to the direct match. An existing but empty group is an error, not a
+/// miss: the operator created it and expects calls to reach it, so silently
+/// treating `auto` as "some model called auto" would hide the real problem.
+fn resolve_group(
+    state: &GatewayContext,
+    name: &str,
+) -> Result<Option<(gateway_domain::SourceRecord, String)>, ApiError> {
+    let members = state
+        .store
+        .route_group_members(name)
+        .map_err(ApiError::storage)?;
+    if !state
+        .store
+        .route_group_exists(name)
+        .map_err(ApiError::storage)?
+    {
+        return Ok(None);
+    }
+    if members.is_empty() {
+        return Err(ApiError::new(409, "GROUP_EMPTY"));
+    }
+    let mut unavailable = 0usize;
+    for (source_id, model) in members {
+        match state.store.source(&source_id).map_err(ApiError::storage)? {
+            // Same availability rule as an alias chain: enabled and still serving
+            // the model. A runtime rate limit is deliberately *not* part of this —
+            // the pool and the retry path own transient failures, and letting them
+            // move a group would change routing on a blip.
+            Some(record)
+                if record.source.enabled && record.source.models.iter().any(|m| m == &model) =>
+            {
+                return Ok(Some((record, model)));
+            }
+            _ => unavailable += 1,
+        }
+    }
+    // Every member is gone or disabled. Reporting the count keeps the operator from
+    // hunting: "7 members, none usable" is a different fix from "the group is
+    // empty".
+    eprintln!(
+        "route_group_unavailable group={name:?} members={}",
+        unavailable
+    );
+    Err(ApiError::new(409, "GROUP_UNAVAILABLE"))
+}
 
 /// Resolve an alias to its first *available* target.
 ///

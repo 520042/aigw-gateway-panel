@@ -1,3 +1,4 @@
+pub mod groups;
 mod keys;
 mod migrations;
 mod plugin_execution;

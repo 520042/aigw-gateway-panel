@@ -46,10 +46,16 @@ export function AddSourceDrawer({ providers, linked, onPick, onCustom, onClose }
     || provider.name.default.toLowerCase().includes(lower)
     || (provider.name.translations?.[language === 'zh' ? 'zh-CN' : 'en'] ?? '').toLowerCase().includes(lower)), [providers, lower, language]);
 
-  const byGroup = useMemo(() => PROVIDER_GROUPS.map(entry => ({
-    group: entry,
-    items: matched.filter(provider => groupOf(provider) === entry),
-  })), [matched]);
+  // `custom` is not a catalogue group: it is the "endpoint the catalogue does not
+  // list" path, which has its own entry at the bottom of the rail. Rendering it
+  // from the group list as well produced two rows with the same label, and the
+  // generated one did nothing when clicked (its member list is always empty).
+  const byGroup = useMemo(() => PROVIDER_GROUPS
+    .filter(entry => entry !== 'custom')
+    .map(entry => ({
+      group: entry,
+      items: matched.filter(provider => groupOf(provider) === entry),
+    })), [matched]);
 
   // A search overrides the category choice: if the operator typed a name, showing
   // "no matches" while the platform sits in another category would be a lie.

@@ -273,3 +273,20 @@ export interface AdjustmentRule {
   value?: unknown;
   to?: string | null;
 }
+
+export interface ProbeModelsInput {
+  provider_id?: string | null;
+  base_url?: string | null;
+  plugin_id?: string | null;
+  /** Sent only for this call; never stored. */
+  secret?: string | null;
+  allow_private?: boolean;
+}
+
+export interface ProbeModelsReport {
+  base_url: string;
+  models: string[];
+  status: string;
+  duration_ms: number;
+  error_code: string | null;
+}

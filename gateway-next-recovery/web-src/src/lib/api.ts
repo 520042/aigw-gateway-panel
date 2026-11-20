@@ -1,5 +1,5 @@
 import { adminToken, notifyAuthRequired } from './auth';
-import type { AccessKey, Insights, InsightsWindowKey, DevicePoll, DeviceStart, DeviceStartInput, EndpointProbe, Health, KeyCreated, ModelRoute, ModelRouteTarget, PkceStart, PkceStartInput, AdjustmentRule, ProviderGroupCount, ProviderList, LoginPoll, LoginPlatform, LoginStart, PluginList, PresetPlatform, PresetStart, RequestRecord, Source, SourceInput, SourceTest, SubscriptionAccount, SubscriptionInput, SubscriptionRefreshOutcome, VerificationState, VerificationBatch, VerificationSettings } from './types';
+import type { AccessKey, Insights, ProbeModelsInput, ProbeModelsReport, InsightsWindowKey, DevicePoll, DeviceStart, DeviceStartInput, EndpointProbe, Health, KeyCreated, ModelRoute, ModelRouteTarget, PkceStart, PkceStartInput, AdjustmentRule, ProviderGroupCount, ProviderList, LoginPoll, LoginPlatform, LoginStart, PluginList, PresetPlatform, PresetStart, RequestRecord, Source, SourceInput, SourceTest, SubscriptionAccount, SubscriptionInput, SubscriptionRefreshOutcome, VerificationState, VerificationBatch, VerificationSettings } from './types';
 import type { MessageKey } from '../i18n';
 
 export class ApiError extends Error {
@@ -47,6 +47,8 @@ export const api = {
   plugins: (signal?: AbortSignal) => json<PluginList>('/plugins', { signal }),
   sources: (signal?: AbortSignal) => json<Source[]>('/sources', { signal }),
   saveSource: (input: SourceInput, id?: string) => json<Source>(id ? idPath('sources', id) : '/sources', { method: id ? 'PUT' : 'POST', body: body(input) }),
+  /** Ask an unsaved endpoint what models it serves. Nothing is stored. */
+  probeModels: (input: ProbeModelsInput) => json<ProbeModelsReport>('/sources/probe-models', { method: 'POST', body: body(input) }),
   deleteSource: (id: string) => json<void>(idPath('sources', id), { method: 'DELETE' }),
   syncSource: (id: string) => json<Source>(`${idPath('sources', id)}/sync`, { method: 'POST' }),
   probeSource: (id: string) => json<EndpointProbe>(`${idPath('sources', id)}/probe`, { method: 'POST' }),

@@ -2572,6 +2572,206 @@
           }
         ]
       }
+    },
+    "/api/v1/groups": {
+      "get": {
+        "operationId": "listGroups",
+        "description": "Route groups, name-ordered, with their ordered members. `auto` and `free` are created empty by the schema migration.",
+        "responses": {
+          "200": {
+            "description": "Successful operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/RouteGroup"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Gateway error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ]
+      },
+      "put": {
+        "operationId": "saveGroup",
+        "description": "Create or replace a group. The member list is replaced wholesale. Every member must be callable now: its source enabled and still listing the model.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "name",
+                  "members"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "maxLength": 256
+                  },
+                  "description": {
+                    "type": "string"
+                  },
+                  "members": {
+                    "type": "array",
+                    "maxItems": 16,
+                    "items": {
+                      "$ref": "#/components/schemas/RouteGroupMember"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RouteGroup"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Gateway error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ]
+      }
+    },
+    "/api/v1/groups/{name}": {
+      "parameters": [
+        {
+          "name": "name",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "delete": {
+        "operationId": "deleteGroup",
+        "description": "Delete a group and its members.",
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "default": {
+            "description": "Gateway error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ]
+      }
+    },
+    "/api/v1/sources/probe-models": {
+      "post": {
+        "operationId": "probeModels",
+        "description": "List the models an unsaved endpoint serves. Nothing is persisted: the request builds an in-memory source and runs it through the same validation the save path uses, so a probe cannot succeed for a source that could not be created. Reports failures as 200 with status=failed rather than an error response, because the form keeps its previous model list and simply says it could not fetch.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "provider_id": {
+                    "type": "string",
+                    "description": "Catalogue entry; supplies the address and adapter when they are not sent."
+                  },
+                  "base_url": {
+                    "type": "string",
+                    "description": "Explicit address, overriding the catalogue's."
+                  },
+                  "plugin_id": {
+                    "type": "string",
+                    "description": "Adapter to probe with. Defaults to the catalogue's, then to openai-compatible."
+                  },
+                  "secret": {
+                    "type": "string",
+                    "description": "Credential for this call only. Never stored and never echoed."
+                  },
+                  "allow_private": {
+                    "type": "boolean",
+                    "description": "Allow a private-network destination, exactly as a saved source would need."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Probe result, successful or not",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProbeModelsReport"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Gateway error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -4045,6 +4245,91 @@
           },
           "cancelled": {
             "type": "integer"
+          }
+        }
+      },
+      "RouteGroupMember": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "source_id",
+          "model"
+        ],
+        "properties": {
+          "source_id": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          }
+        }
+      },
+      "RouteGroup": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "description",
+          "members"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "A model name the client calls. Cannot contain @ or whitespace, and cannot collide with an existing alias or model."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "members": {
+            "type": "array",
+            "maxItems": 16,
+            "description": "Tried in order; the first member whose source is enabled and still serves the model is used.",
+            "items": {
+              "$ref": "#/components/schemas/RouteGroupMember"
+            }
+          }
+        }
+      },
+      "ProbeModelsReport": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "base_url",
+          "models",
+          "status",
+          "duration_ms",
+          "error_code"
+        ],
+        "properties": {
+          "base_url": {
+            "type": "string",
+            "description": "The address actually probed."
+          },
+          "models": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Model ids the endpoint listed, sorted and de-duplicated. Empty when the probe failed."
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "failed"
+            ]
+          },
+          "duration_ms": {
+            "type": "integer"
+          },
+          "error_code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Stable code when the probe failed; never upstream text."
           }
         }
       }

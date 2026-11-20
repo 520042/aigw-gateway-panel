@@ -14,10 +14,14 @@ const domain = lf(await readFile(new URL('crates/gateway-domain/src/lib.rs', roo
 const pluginRust = lf(await readFile(new URL('crates/gateway-plugin-api/src/lib.rs', root), 'utf8'));
 const methods = ['get', 'post', 'put', 'patch', 'delete'];
 const routes = [...rust.matchAll(/\.route\(\s*"([^"]+)"\s*,([\s\S]*?)(?=\n\s*\.route(?:_layer)?\(|\n\s*\.layer\()/g)];
-assert.deepEqual(routes.map(m => m[1].replace(/:id/g, '{id}')).sort(), Object.keys(api.paths).sort(), 'Mounted API paths drifted');
+// Normalise every axum path parameter, not just `:id`. The first version only
+// rewrote `:id`, so a route named `:name` compared as a literal string and the
+// gate failed for a correct mount.
+const normalisePath = path => path.replace(/:([A-Za-z_][A-Za-z0-9_]*)/g, '{$1}');
+assert.deepEqual(routes.map(m => normalisePath(m[1])).sort(), Object.keys(api.paths).sort(), 'Mounted API paths drifted');
 const operationIds = new Set();
 for (const [, mountedPath, handlers] of routes) {
-  const path = mountedPath.replace(/:id/g, '{id}');
+  const path = normalisePath(mountedPath);
   const item = api.paths[path];
   assert.deepEqual(methods.filter(method => new RegExp(`\\b${method}\\(`).test(handlers)), methods.filter(method => item[method]), `${path} methods drifted`);
   for (const method of methods.filter(method => item[method])) {

@@ -78,6 +78,14 @@ export function SourceForm({ source, preset, onClose, onSaved }: SourceFormProps
         : preset.login === 'device' || preset.login === 'oauth' ? 'driven'
           : 'credential';
   const [secret, setSecret] = useState('');
+  /**
+   * Result of asking the endpoint for its models.
+   *
+   * `idle` before the first attempt, `running` while it is in flight, `done` when
+   * it succeeded, `failed` when it could not — a failure is not fatal: the email
+   * style `catalogue` list stays and the operator can edit it.
+   */
+  const [modelFetch, setModelFetch] = useState<{ state: 'idle' | 'running' | 'done' | 'failed'; count: number; error?: string }>({ state: 'idle', count: 0 });
   // A preset carries the models the catalogue recorded for the platform. Ignoring
   // them left every source added from the catalogue with an empty model list, so
   // the operator had to retype nine model ids by hand and the verification panel
@@ -146,6 +154,28 @@ export function SourceForm({ source, preset, onClose, onSaved }: SourceFormProps
     appliedDefault.current = selectedPlugin;
     setUrl(known);
   }, [descriptor, selectedPlugin, source, url]);
+  /**
+   * Try once, automatically, when the form opens with a usable address.
+   *
+   * Guarded by a ref rather than state so it cannot loop: the fetch updates
+   * `models`, which re-renders, and a state-based guard would fire again on the
+   * next render. A hand-typed endpoint (no preset) still gets the button.
+   */
+  const autoFetched = useRef(false);
+  useEffect(() => {
+    if (autoFetched.current) return;
+    if (source) return;
+    if (!url.trim() || !selectedPlugin) return;
+    // Wait for the plugin descriptor: without it the adapter id is unknown and the
+    // probe would run against the passthrough plugin for a platform that has its
+    // own.
+    if (!descriptor) return;
+    autoFetched.current = true;
+    void fetchModels();
+    // `fetchModels` closes over the current url/secret; re-running on every change
+    // would fire a request per keystroke.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [descriptor, selectedPlugin, source, url]);
   // A closed model list is a set of choices, not a text box. Typing a name that
   // is not on it fails at save time with PLUGIN_MODEL_NOT_ALLOWED, which the
   // operator cannot act on from a free-text field.
@@ -165,6 +195,38 @@ export function SourceForm({ source, preset, onClose, onSaved }: SourceFormProps
     if (nextFixed.length) setModels(nextFixed.join('\n'));
   }
   const [validation, setValidation] = useState<MessageKey | null>(null);
+  /**
+   * Fetch the model list from the endpoint.
+   *
+   * Adding a source used to require retyping every model id even though the
+   * endpoint will list them on request. Called once when a platform is picked,
+   * and available as a button for a hand-typed address or after fixing a typo.
+   * It never blocks saving: a failed fetch leaves whatever is in the box.
+   */
+  async function fetchModels() {
+    if (!url.trim() || modelFetch.state === 'running') return;
+    setModelFetch({ state: 'running', count: 0 });
+    try {
+      const report = await api.probeModels({
+        provider_id: preset?.id ?? null,
+        base_url: url.trim(),
+        plugin_id: selectedPlugin || null,
+        // The credential is used for this one call and never stored. Sending it
+        // matters: a keyed endpoint answers 401 without it, so the fetch would
+        // fail for every keyed source and look like a broken button.
+        secret: secret.trim() || null,
+        allow_private: allowPrivate,
+      });
+      if (report.status === 'ok' && report.models.length) {
+        setModels(report.models.join('\n'));
+        setModelFetch({ state: 'done', count: report.models.length });
+      } else {
+        setModelFetch({ state: 'failed', count: 0, error: report.error_code ?? undefined });
+      }
+    } catch (error) {
+      setModelFetch({ state: 'failed', count: 0, error: error instanceof Error ? error.message : undefined });
+    }
+  }
   const mutation = useMutation({
     mutationFn: (input: SourceInput) => api.saveSource(input, source?.id),
     onSuccess: saved => { setSecret(''); void refreshSources(); void refreshVerification(saved.id); onSaved(); },
@@ -244,7 +306,25 @@ export function SourceForm({ source, preset, onClose, onSaved }: SourceFormProps
               {lockedModels.map(model => <label className="check-label" key={model}><input type="checkbox" checked={modelList.includes(model)} onChange={event => pickFixed(model, event.target.checked)} /><code>{sanitize(model)}</code></label>)}
             </div>
           </Field></div>
-          : <div className="span-all"><Field label={t('manualModels')} hint={t('modelsHint')}><textarea data-testid="source-models" rows={3} value={models} onChange={event => setModels(event.target.value)} placeholder="gpt-4o-mini" spellCheck={false} /></Field></div>}
+          : <div className="span-all"><Field label={t('manualModels')} hint={t('modelsHint')}>
+            <textarea data-testid="source-models" rows={3} value={models} onChange={event => setModels(event.target.value)} placeholder="gpt-4o-mini" spellCheck={false} />
+            <div className="model-fetch">
+              <button type="button" className="button button-small" data-testid="fetch-models"
+                onClick={() => { void fetchModels(); }}
+                disabled={modelFetch.state === 'running' || !url.trim() || mutation.isPending}>
+                {t(modelFetch.state === 'running' ? 'fetchModelsRunning' : 'fetchModels')}
+              </button>
+              {/* State is stated, not implied by a spinner: "got 91 from the
+                  endpoint" and "could not reach it, using the catalogue list" are
+                  different situations and the operator acts differently. */}
+              {modelFetch.state === 'done' && <span className="hint" data-testid="fetch-models-ok">
+                {t('fetchModelsOk', { count: modelFetch.count })}
+              </span>}
+              {modelFetch.state === 'failed' && <span className="hint" data-testid="fetch-models-failed">
+                {t('fetchModelsFailed', { code: sanitize(modelFetch.error ?? '') })}
+              </span>}
+            </div>
+          </Field></div>}
         <div className="span-all stack"><h3>{t('verificationTitle')}</h3><p className="hint">{t('verificationCost')}</p>
           {verificationQuery.error && <ErrorNotice error={verificationQuery.error} />}
           <label className="check-label"><input type="checkbox" checked={verification.enabled && !source?.is_demo} disabled={Boolean(source?.is_demo || (source && !verificationQuery.data))} onChange={event => setVerificationEdit({ ...verification, enabled: event.target.checked })} />{t('verificationAutomatic')}</label>

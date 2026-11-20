@@ -6,12 +6,14 @@ mod auth;
 mod chat;
 mod device_flow;
 pub mod error;
+pub mod groups;
 pub mod insights;
 mod keys;
 mod login;
 pub mod metrics;
 mod oauth;
 mod pool;
+pub mod probe_models;
 pub mod reqlog;
 mod routes;
 mod sources;
@@ -150,7 +152,16 @@ pub fn router(state: GatewayContext) -> Router {
         .route("/api/v1/keys/:id/rotate", post(keys::rotate))
         .route("/api/v1/requests", get(requests))
         .route("/api/v1/insights", get(insights::insights))
+        .route(
+            "/api/v1/sources/probe-models",
+            post(probe_models::probe_models),
+        )
         .route("/api/v1/routes", get(routes::list).put(routes::save))
+        .route("/api/v1/groups", get(groups::list).put(groups::save))
+        .route(
+            "/api/v1/groups/:name",
+            axum::routing::delete(groups::delete),
+        )
         .route("/api/v1/routes/:id", axum::routing::delete(routes::delete))
         .route("/api/v1/metrics", get(metrics_endpoint))
         .route("/api/v1/chat/completions", post(chat::chat))

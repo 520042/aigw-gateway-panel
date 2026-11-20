@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Plus, Search } from 'lucide-react';
+import { Network, Plus, Search } from 'lucide-react';
 import { filterSources, type SourceFilter } from '../lib/sourceFilters';
 import type { Provider, Source } from '../lib/types';
 import { useProviderGroups, useProviders, useSources } from '../lib/queries';
@@ -147,18 +147,22 @@ export function SourcesPage() {
     </section>}
 
     {query.isPending || providers.isPending ? <Loading /> : <>
-      {Boolean(query.data?.length) && <section className="stack" data-testid="configured-sources">
+      {/* Same shell as the grant and route panels: a `panel` wrapping the heading,
+          so all three read as siblings. As a bare `section.stack` this one had no
+          border, no padding and no icon, which is why it looked like a different
+          kind of thing from the two below it. */}
+      {Boolean(query.data?.length) && <section className="panel" data-testid="configured-sources">
         <div className="section-heading">
           <button type="button" className="category-toggle" aria-expanded={sourcesExpanded} onClick={toggleSources} data-testid="configured-toggle">
             <span className={sourcesExpanded ? 'category-chevron open' : 'category-chevron'} aria-hidden="true">▸</span>
-            <h2>{t('configuredSources')}</h2>
+            <h2><Network size={18} />{t('configuredSources')}</h2>
             <Badge tone="neutral">{query.data?.length ?? 0}</Badge>
           </button>
           {!sourcesExpanded && <span className="hint">{t('configuredFoldedHint')}</span>}
         </div>
         <Collapse open={sourcesExpanded} testId="configured-body">
           {!visibleSources.length
-            ? <section className="panel"><EmptyState title={t('noSourceMatches')}><button className="button" onClick={() => { setSearch(''); setFilter('all'); }}>{t('clearFilter')}</button></EmptyState></section>
+            ? <EmptyState title={t('noSourceMatches')}><button className="button" onClick={() => { setSearch(''); setFilter('all'); }}>{t('clearFilter')}</button></EmptyState>
             : <div className="source-grid" data-columns={narrow ? 1 : undefined}>{visibleSources.map(source => <SourceCard key={source.id} source={source} onEdit={() => { setSaved(false); setPreset(null); setEditing(source); }} />)}</div>}
         </Collapse>
       </section>}

@@ -395,3 +395,7 @@ tbody tr:last-child td { border-bottom: 0; }
 @media (prefers-reduced-motion: reduce) {
   .collapse { transition: none; }
 }
+/* The fetch control sits under the model box with its result beside it, so the
+   outcome is readable without hovering anything. */
+.model-fetch { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 7px; }
+.model-fetch .hint { margin: 0; }

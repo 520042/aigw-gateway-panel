@@ -17,7 +17,21 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/013_source_adjustments.sql"),
     // Additive: no rewrite of existing rows, no default, no heuristic backfill.
     include_str!("../migrations/014_source_provider.sql"),
+    // Groups are a new table pair plus two seeded empty rows. No existing route
+    // is rewritten: an alias keeps meaning what it meant.
+    include_str!("../migrations/015_route_groups.sql"),
 ];
+
+/// The version a fully migrated database reports.
+///
+/// Exposed so tests assert against the migration list instead of a literal. Three
+/// tests hardcoded `14`, and adding one migration turned a correct schema into
+/// three failures — the assertion was testing its own duplicate of the number.
+// `allow(dead_code)`: it is read only by tests, but hiding it behind `cfg(test)`
+// would make the doc comment unreachable from the crate that maintains it. A
+// non-test caller (a future `--schema-version` flag) is expected.
+#[allow(dead_code)]
+pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
 
 pub fn apply(connection: &mut Connection) -> Result<()> {
     // Read the version while holding the write reservation so concurrent opens
