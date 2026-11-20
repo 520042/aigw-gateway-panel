@@ -193,6 +193,13 @@ export function SourcesPage() {
       onClose={() => setAdding(false)}
     />}
     {editing && <SourceForm
+      /* The form keeps its own draft state, and `useState` initialisers only run on
+         the first mount. Without a key React reuses the same instance for the next
+         platform, so opening 自定义 after OVHcloud showed OVHcloud's name, address
+         and models — every window looked like the previous one. Keying by the
+         platform (or "new" for a hand-typed endpoint) forces a fresh instance per
+         opening. */
+      key={editing === 'new' ? `new-${preset?.id ?? 'custom'}` : editing.id}
       source={editing === 'new' ? undefined : editing}
       preset={editing === 'new' && preset ? providerPreset(preset, language) : undefined}
       onClose={() => { setEditing(null); setPreset(null); }}

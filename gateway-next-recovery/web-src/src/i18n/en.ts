@@ -155,6 +155,7 @@ export const en = {
   sourceModelsHint: 'Expand a source to see its models and the adapter it uses. Protocol information no longer has its own page.',
   pluginChatPath: 'Chat path', pluginModelsPath: 'Models path', pluginCredentialPlacement: 'Credential placement',
   pluginHeaderAuth: 'Sent in {header}. Internally the source stores authentication as bearer; the protocol profile selects the actual header.',
+  pluginKeyOptionalUnset: 'No key entered, so no credential is sent; once one is filled in it is sent as a Bearer token.',
   pluginBearerAuth: 'Sent in Authorization as a Bearer token.', pluginNoAuth: 'This profile sends no upstream credentials. Choose no authentication.',
   pluginFreshSecret: 'The adapter changed. Any draft secret was cleared; authenticated sources require a fresh secret.',
   adjustmentsTitle: 'Request field adjustments',

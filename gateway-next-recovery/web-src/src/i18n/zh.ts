@@ -156,6 +156,7 @@ export const zh: Dictionary = {
   sourceModelsHint: '按来源展开，可看到该来源的模型与它使用的适配器。协议信息不再单独占一页。',
   pluginChatPath: '对话路径', pluginModelsPath: '模型路径', pluginCredentialPlacement: '凭据放置方式',
   pluginHeaderAuth: '通过 {header} 发送。上游认证在内部仍存为 bearer，由协议配置选择实际请求头。',
+  pluginKeyOptionalUnset: '当前未填写密钥，因此不会发送凭据；填写后将以 Bearer 令牌发送。',
   pluginBearerAuth: '通过 Authorization 以 Bearer 令牌发送。', pluginNoAuth: '此协议不发送上游凭据，请选择无需认证。',
   pluginFreshSecret: '已更换适配器并清空草稿密钥；需要认证的上游必须重新填写密钥。',
   adjustmentsTitle: '请求字段调整',

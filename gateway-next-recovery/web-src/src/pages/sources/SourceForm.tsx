@@ -154,9 +154,24 @@ export function SourceForm({ source, preset, onClose, onSaved }: SourceFormProps
   const auth = authKindFor(descriptor, fields, retainSecret ? 'stored' : secret);
   const placement = descriptor?.protocol_profile?.auth_placement ?? 'bearer';
   const lockedModels = fixedModels(descriptor);
+  /**
+   * What will actually be sent, not what the protocol is capable of.
+   *
+   * `authKindFor` returns `none` when the secret box is empty, so the old wording
+   * ("this protocol does not send an upstream credential") appeared next to a
+   * visible, fillable key field: the form said one thing and offered the opposite.
+   * A profile with an *optional* secret is a keyless local endpoint until a key is
+   * typed, so the hint now names the state.
+   */
+  const secretField = fields.find(field => fieldBinding(field) === 'secret');
+  const secretOptional = Boolean(secretField) && !secretField?.required;
   const authHint = placement === 'header'
     ? t('pluginHeaderAuth', { header: sanitize(descriptor?.protocol_profile?.auth_header ?? '') })
-    : t(auth === 'none' ? 'pluginNoAuth' : 'pluginBearerAuth');
+    : !secretField
+      ? t('pluginNoAuth')
+      : auth === 'none'
+        ? t(secretOptional ? 'pluginKeyOptionalUnset' : 'pluginNoAuth')
+        : t('pluginBearerAuth');
   // A profile with a known vendor origin fills it in, so adding that source is
   // "pick the adapter, paste the key". The value stays editable: it is a
   // starting point, and the host still validates whatever is saved.
@@ -322,7 +337,6 @@ export function SourceForm({ source, preset, onClose, onSaved }: SourceFormProps
             {selectablePlugins.map(plugin => <option key={plugin.id} value={plugin.id}>{pluginText(plugin.name_i18n, language, plugin.name)} · {sanitize(plugin.id)}</option>)}
           </select>
         </Field>
-          <p className="hint">{authHint}</p>
           {source && source.plugin_id !== selectedPlugin && <p className="hint">{t('pluginChangeResetsVerification')}</p>}
           {plugins.error && <><ErrorNotice error={plugins.error} retry={() => { void plugins.refetch(); }} /><p className="hint">{t('pluginListUnavailable')}</p></>}
           {schemaUnsupported && <p role="alert" className="notice notice-error">{t('pluginUnsupportedFields')}</p>}
