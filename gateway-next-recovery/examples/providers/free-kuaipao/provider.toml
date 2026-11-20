@@ -2,7 +2,7 @@
 # copied from it; `group` and `login` are this repo classification.
 id = "free-kuaipao"
 name = { default = "快跑 API（公益）" }
-group = "free"
+group = "charity"
 login = "manual"
 base_url = "https://kuaipao.ai/v1"
 login_url = "https://kuaipao.ai/register?aff=tOJg"

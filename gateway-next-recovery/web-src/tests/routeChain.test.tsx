@@ -48,6 +48,12 @@ function mount() {
   );
 }
 
+/** The panel is folded by default, so reveal it before asserting on its content. */
+async function openPanel() {
+  fireEvent.click(await screen.findByTestId('route-toggle'));
+  return screen.findByTestId('route-body');
+}
+
 beforeEach(() => {
   Object.defineProperty(window, 'localStorage', { configurable: true, value: storage() });
   Object.defineProperty(window, 'sessionStorage', { configurable: true, value: storage() });
@@ -60,6 +66,7 @@ describe('route chain editor', () => {
   it('shows every target in the chain, not just the primary one', async () => {
     vi.spyOn(api, 'routes').mockResolvedValue([chainRoute]);
     mount();
+    await openPanel();
     const chain = await screen.findByTestId('route-chain-main');
     // Both targets are visible; a single-target view would show only 主账号.
     expect(within(chain).getByText(/主账号/)).toBeTruthy();
@@ -70,6 +77,7 @@ describe('route chain editor', () => {
     vi.spyOn(api, 'routes').mockResolvedValue([chainRoute]);
     const save = vi.spyOn(api, 'saveRouteChain').mockResolvedValue(chainRoute);
     mount();
+    await openPanel();
     fireEvent.click(await screen.findByTestId('route-edit-main'));
     // Move the fallback up; the primary must become the second entry, not vanish.
     const chain = screen.getByTestId('route-chain-main');
@@ -88,6 +96,7 @@ describe('route chain editor', () => {
   it('refuses a duplicate target, which the backend would reject anyway', async () => {
     vi.spyOn(api, 'routes').mockResolvedValue([chainRoute]);
     mount();
+    await openPanel();
     fireEvent.click(await screen.findByTestId('route-edit-main'));
     const [sourceSelect, modelSelect] = screen.getAllByRole('combobox') as HTMLSelectElement[];
     fireEvent.change(sourceSelect, { target: { value: 'src_a' } });
@@ -101,6 +110,7 @@ describe('route chain editor', () => {
     vi.spyOn(api, 'routes').mockResolvedValue([chainRoute]);
     const save = vi.spyOn(api, 'saveRouteChain').mockResolvedValue({ ...chainRoute, targets: [chainRoute.targets[0]] });
     mount();
+    await openPanel();
     fireEvent.click(await screen.findByTestId('route-edit-main'));
     const chain = screen.getByTestId('route-chain-main');
     fireEvent.click(within(chain).getAllByLabelText('移除备选目标')[1]);
@@ -112,6 +122,7 @@ describe('route chain editor', () => {
   it('cancelling an edit discards the draft instead of showing it as saved', async () => {
     vi.spyOn(api, 'routes').mockResolvedValue([chainRoute]);
     mount();
+    await openPanel();
     fireEvent.click(await screen.findByTestId('route-edit-main'));
     const chain = screen.getByTestId('route-chain-main');
     fireEvent.click(within(chain).getAllByLabelText('移除备选目标')[1]);

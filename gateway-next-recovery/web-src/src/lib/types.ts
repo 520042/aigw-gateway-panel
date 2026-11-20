@@ -242,7 +242,7 @@ export interface LoginPoll {
 export interface PresetStart { authorization_id: string; authorization_url: string; expires_in: number; redirect_uri: string; manual_code: boolean }
 
 /** Where a source's credential comes from. Mirrors the provider catalogue. */
-export type ProviderGroup = 'official' | 'sub' | 'client' | 'free' | 'custom';
+export type ProviderGroup = 'official' | 'sub' | 'client' | 'charity' | 'free' | 'custom';
 /** Whether the gateway can obtain the credential itself. */
 export type LoginKind = 'one_click' | 'qr' | 'device' | 'oauth' | 'manual' | 'none';
 /** How a device flow answers "not yet". Qoder says 404, MiniMax says 400. */

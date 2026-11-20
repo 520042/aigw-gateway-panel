@@ -2,7 +2,7 @@
 # copied from it; `group` and `login` are this repo classification.
 id = "free-cmapi"
 name = { default = "CM-API 公益站（公益）" }
-group = "free"
+group = "charity"
 login = "manual"
 base_url = "https://api.chengmo.cc.cd/v1"
 login_url = "https://api.chengmo.cc.cd/sign-up?aff=lz0Q"

@@ -5,6 +5,7 @@ import { api } from '../../lib/api';
 import { queryClient, queryKeys, useRoutes, useSources } from '../../lib/queries';
 import { usePreferences } from '../../components/Preferences';
 import { ErrorNotice, Field } from '../../components/UI';
+import { Collapse } from '../../components/Collapse';
 import { formatDate, sanitize } from '../../lib/format';
 import type { ModelRoute, ModelRouteTarget } from '../../lib/types';
 
@@ -15,6 +16,9 @@ export function RoutePanel() {
   const { t } = usePreferences();
   const routes = useRoutes();
   const sources = useSources();
+  // Folded by default for the same reason as the grant panel: an alias is set up
+  // once, while the source list is read on every visit.
+  const [open, setOpen] = useState(false);
   const [alias, setAlias] = useState('');
   const [sourceId, setSourceId] = useState('');
   const [model, setModel] = useState('');
@@ -36,7 +40,14 @@ export function RoutePanel() {
     if (alias.trim() && sourceId && model && !save.isPending) save.mutate();
   }
   return <section className="panel" data-testid="route-panel">
-    <h2><Route size={18} />{t('routesTitle')}</h2>
+    <div className="section-heading">
+      <button type="button" className="category-toggle" aria-expanded={open} onClick={() => setOpen(value => !value)} data-testid="route-toggle">
+        <span className={open ? 'category-chevron open' : 'category-chevron'} aria-hidden="true">▸</span>
+        <h2><Route size={18} />{t('routesTitle')}</h2>
+        {!open && <span className="hint">{t('grantPanelFolded')}</span>}
+      </button>
+    </div>
+    <Collapse open={open} testId="route-body">
     <p className="hint">{t('routesHint')}</p>
     {routes.data?.length ? <div className="key-list">{routes.data.map(route =>
       <RouteRow
@@ -68,6 +79,7 @@ export function RoutePanel() {
     {save.error && <ErrorNotice error={save.error} />}
     {remove.error && <ErrorNotice error={remove.error} />}
     {routes.error && <ErrorNotice error={routes.error} retry={() => { void routes.refetch(); }} />}
+    </Collapse>
   </section>;
 }
 

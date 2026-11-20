@@ -2,7 +2,7 @@
 # copied from it; `group` and `login` are this repo classification.
 id = "free-onomeo"
 name = { default = "onomeo（公益）" }
-group = "free"
+group = "charity"
 login = "manual"
 base_url = "https://onomeo.com/v1"
 login_url = "https://onomeo.com/?ref=AC-U4P69Q"

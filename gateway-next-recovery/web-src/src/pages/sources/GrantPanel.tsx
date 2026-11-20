@@ -5,6 +5,7 @@ import { api } from '../../lib/api';
 import { queryClient, queryKeys } from '../../lib/queries';
 import { usePreferences } from '../../components/Preferences';
 import { ErrorNotice, Field } from '../../components/UI';
+import { Collapse } from '../../components/Collapse';
 import type { SubscriptionInput } from '../../lib/types';
 import { AuthorizationPanel } from '../subscriptions/AuthorizationPanel';
 import { PlatformLoginPanel } from '../subscriptions/PlatformLoginPanel';
@@ -46,6 +47,11 @@ const emptyDraft: DraftForm = {
 export function GrantPanel() {
   const { t } = usePreferences();
   const [draft, setDraft] = useState<DraftForm>(emptyDraft);
+  // Folded by default: signing in a new account is something an operator does
+  // occasionally, while reading the page is what they do every visit. Left open,
+  // its three forms filled the whole screen and pushed the actual source list out
+  // of sight.
+  const [open, setOpen] = useState(false);
   const create = useMutation({
     mutationFn: async (input: SubscriptionInput) => api.createSubscription(input),
     onSuccess: () => {
@@ -74,9 +80,14 @@ export function GrantPanel() {
 
   return <section className="panel stack" data-testid="grant-panel">
     <div className="section-heading">
-      <h2><UserCheck size={18} />{t('grantPanelTitle')}</h2>
-      <span className="hint">{t('grantPanelHint')}</span>
+      <button type="button" className="category-toggle" aria-expanded={open} onClick={() => setOpen(value => !value)} data-testid="grant-toggle">
+        <span className={open ? 'category-chevron open' : 'category-chevron'} aria-hidden="true">▸</span>
+        <h2><UserCheck size={18} />{t('grantPanelTitle')}</h2>
+        {!open && <span className="hint">{t('grantPanelFolded')}</span>}
+      </button>
+      {open && <span className="hint">{t('grantPanelHint')}</span>}
     </div>
+    <Collapse open={open} testId="grant-body">
     <p className="notice notice-warning">{t('subscriptionPlatformNotice')}</p>
 
     {/* A catalogue platform logs in from its own card. This section is for a
@@ -119,7 +130,8 @@ export function GrantPanel() {
     </form>
     {create.error && <ErrorNotice error={create.error} />}
 
-    <PlatformLoginPanel onAuthorized={() => { void queryClient.invalidateQueries({ queryKey: queryKeys.subscriptions }); }} />
-    <AuthorizationPanel />
+      <PlatformLoginPanel onAuthorized={() => { void queryClient.invalidateQueries({ queryKey: queryKeys.subscriptions }); }} />
+      <AuthorizationPanel />
+    </Collapse>
   </section>;
 }

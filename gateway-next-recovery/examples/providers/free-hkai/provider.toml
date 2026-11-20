@@ -2,7 +2,7 @@
 # copied from it; `group` and `login` are this repo classification.
 id = "free-hkai"
 name = { default = "hkai（公益）" }
-group = "free"
+group = "charity"
 login = "manual"
 base_url = "https://share.hkai25.top/v1"
 login_url = "https://share.hkai25.top/sign-up?aff=0qe8"

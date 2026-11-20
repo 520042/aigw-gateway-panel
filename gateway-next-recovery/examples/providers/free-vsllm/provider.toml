@@ -2,7 +2,7 @@
 # copied from it; `group` and `login` are this repo classification.
 id = "free-vsllm"
 name = { default = "维云模型（公益）" }
-group = "free"
+group = "charity"
 login = "manual"
 base_url = "https://vsllm.cc/v1"
 login_url = "https://vsllm.cc/i/z2IN"

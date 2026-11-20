@@ -2,7 +2,7 @@
 # copied from it; `group` and `login` are this repo classification.
 id = "free-newapi"
 name = { default = "New API 福利站（公益）" }
-group = "free"
+group = "charity"
 login = "manual"
 base_url = "https://new-api.abrdns.com/v1"
 login_url = "https://new-api.abrdns.com/register?aff=klPR"

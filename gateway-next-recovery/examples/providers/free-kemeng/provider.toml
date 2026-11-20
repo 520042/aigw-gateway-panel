@@ -2,7 +2,7 @@
 # copied from it; `group` and `login` are this repo classification.
 id = "free-kemeng"
 name = { default = "可萌中转站（公益）" }
-group = "free"
+group = "charity"
 login = "manual"
 base_url = "https://api456.me/v1"
 login_url = "https://api456.me/register?aff=76S3"

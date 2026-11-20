@@ -31,6 +31,9 @@ function mountGrant() {
       <PreferencesProvider><GrantPanel /></PreferencesProvider>
     </QueryClientProvider>,
   );
+  // The panel is folded by default: signing an account in is occasional, reading
+  // the page is constant, and open by default it buried the source list.
+  fireEvent.click(screen.getByTestId('grant-toggle'));
 }
 
 const storage = () => {

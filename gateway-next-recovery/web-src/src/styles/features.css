@@ -158,7 +158,12 @@ tbody tr:last-child td { border-bottom: 0; }
 .provider-kpis span { font-size: 11px; color: var(--muted); }
 /* Cards, not rows: a platform is chosen by scanning names, and a two-column grid
    reads faster than a list when the names carry the decision. */
-.provider-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 12px; }
+/* Fixed column counts, not `auto-fit`. With auto-fit the number of columns
+   changes at an arbitrary container width, so two cards can become three when the
+   window grows by ten pixels — the "jumping" the operator called untidy. One
+   breakpoint makes the change happen once, at a width that was chosen. */
+.provider-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 900px) { .provider-grid { grid-template-columns: minmax(0, 1fr); } }
 .provider-card { display: flex; flex-direction: column; gap: 8px; padding: 14px; }
 .provider-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; min-width: 0; }
 .provider-identity { min-width: 0; }
@@ -334,3 +339,59 @@ tbody tr:last-child td { border-bottom: 0; }
 }
 .catalogue-more { display: flex; justify-content: center; margin-top: 12px; }
 .occupancy-more { display: flex; justify-content: center; margin-top: 10px; }
+
+/* ── Add-source drawer ──────────────────────────────────────────────────────
+   A right-hand drawer, not a modal: it holds two columns (categories, then the
+   platforms inside the chosen one) and a centred dialog cannot give either
+   enough width without covering the page it is meant to complement. */
+.drawer-backdrop { position: fixed; inset: 0; background: rgba(8, 6, 16, .55); backdrop-filter: blur(2px); display: flex; justify-content: flex-end; z-index: 60; }
+.drawer { display: flex; flex-direction: column; gap: 12px; width: min(760px, 100%); height: 100%; padding: 18px 20px; overflow-y: auto; background: var(--surface); border-left: 1px solid var(--border-strong); box-shadow: -24px 0 60px rgba(0, 0, 0, .35); }
+.drawer-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.drawer-head h2 { margin: 0; }
+.drawer-body { display: grid; grid-template-columns: minmax(180px, 220px) minmax(0, 1fr); align-items: start; gap: 14px; min-height: 0; }
+.drawer-groups { display: flex; flex-direction: column; gap: 3px; }
+.drawer-group { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 9px 10px; border: 1px solid transparent; border-radius: 9px; background: none; color: var(--text); text-align: left; cursor: pointer; min-width: 0; }
+.drawer-group:hover { background: var(--surface-hover); }
+.drawer-group.active { border-color: var(--border-strong); background: var(--accent-soft); }
+.drawer-group:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.drawer-group-label { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.drawer-group-label strong { font-size: 12px; font-weight: 600; }
+.drawer-group-label .hint { font-size: 10px; line-height: 1.3; }
+.drawer-group.active .drawer-group-label strong { color: var(--accent-text); }
+.drawer-group-count { display: flex; align-items: center; gap: 4px; flex-shrink: 0; color: var(--muted); }
+.drawer-group-custom { border-top: 1px solid var(--border); border-radius: 0 0 9px 9px; margin-top: 3px; padding-top: 11px; }
+.drawer-items { min-width: 0; }
+.drawer-list { display: flex; flex-direction: column; gap: 2px; }
+.drawer-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; padding: 9px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-subtle); color: var(--text); text-align: left; cursor: pointer; min-width: 0; }
+.drawer-item:hover { border-color: var(--border-strong); background: var(--surface-hover); }
+.drawer-item:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.drawer-item-name { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.drawer-item-name strong { font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.drawer-item-name code { font-size: 10px; color: var(--muted); }
+.drawer-item-meta { display: flex; align-items: center; gap: 5px; flex-shrink: 0; }
+/* A narrowed form shows the platform and adapter as text, not as two more
+   questions: the platform was already chosen one step earlier. */
+.source-fixed { display: flex; flex-direction: column; gap: 3px; padding: 9px 11px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-subtle); }
+.source-fixed .hint { margin: 0; }
+
+@media (max-width: 760px) {
+  .drawer { width: 100%; padding: 14px; }
+  .drawer-body { grid-template-columns: minmax(0, 1fr); }
+  .drawer-groups { flex-direction: row; overflow-x: auto; padding-bottom: 4px; }
+  .drawer-group { flex: 0 0 auto; width: auto; }
+  .drawer-group-label .hint { display: none; }
+  .drawer-group-custom { border-top: 0; margin-top: 0; padding-top: 9px; }
+}
+
+/* ── Animated disclosure ───────────────────────────────────────────────────
+   `grid-template-rows: 0fr -> 1fr` is the only CSS-only way to animate to a
+   content-derived height: `height: auto` is not interpolable, and a fixed
+   max-height either clips a long list or leaves a gap under a short one. The
+   inner wrapper needs `overflow: hidden` and `min-height: 0` for the row track to
+   be able to shrink below the content's intrinsic size. */
+.collapse { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 180ms ease; }
+.collapse[data-open='true'] { grid-template-rows: 1fr; }
+.collapse-inner { min-height: 0; overflow: hidden; }
+@media (prefers-reduced-motion: reduce) {
+  .collapse { transition: none; }
+}

@@ -32,7 +32,13 @@ ENTRIES = [
     ('wb-gateway', 'wb-gateway', 'client', 'device', 'wb-gateway'),
     ('wb-gateway-intl', 'wb-gateway-intl', 'client', 'device', 'wb-gateway-intl'),
     ('cline', 'cline', 'client', 'device', 'cline'),
-    ('apk-doubao', 'apk-doubao', 'client', 'qr', 'doubao'),
+    # Not `qr`: the gateway cannot drive 豆包's scan. The operator scans with the
+    # phone app and then pastes the resulting Cookie, which is `manual`. This row
+    # was missed when the automatic `qr_scan -> manual` mapping was fixed, so
+    # regenerating reintroduced a `qr` entry with no `login_params` — a button that
+    # fails with LOGIN_FLOW_UNSUPPORTED on click, and a manifest the loader now
+    # rejects outright.
+    ('apk-doubao', 'apk-doubao', 'client', 'manual', 'doubao'),
     ('web-qwen', 'web-qwen', 'client', 'manual', 'web-qwen'),
     ('web-trae', 'web-trae', 'client', 'manual', 'trae'),
     ('apk-qoder', 'apk-qoder', 'client', 'device', 'qoder'),
@@ -127,6 +133,33 @@ PREFIX_GROUPS = [
     ('free-', 'free'),
     ('anon-', 'free'),
 ]
+
+# The `free-` prefix covers two different things, and the difference is what the
+# operator has to do, not a matter of taste:
+#
+#   * a charity relay (公益站) issues a key, but the key is not from the vendor and
+#     the service promises nothing — the operator pastes a credential;
+#   * a free lane (anon lane, keyless pool) has no credential at all.
+#
+# Filing them together made "free" mean both "paste a key" and "paste nothing",
+# so the group could not be used to decide anything. Classification is by the
+# name the reference project gave it: every charity entry carries 公益 or 福利.
+CHARITY_MARKERS = ('公益', '福利')
+FREE_LANE_IDS = {'anon-ovh', 'anon-zen', 'kilo', 'pollinations'}
+
+
+def _refine_free(pid, name, group):
+    """Split the `free-` prefix into charity relays and credential-free lanes."""
+    if group != 'free':
+        return group
+    if pid in FREE_LANE_IDS:
+        return 'free'
+    if any(marker in (name or '') for marker in CHARITY_MARKERS):
+        return 'charity'
+    # No marker and not a known keyless lane: leave it as `free` rather than
+    # guessing. A charity relay misfiled as a free lane shows the wrong form
+    # (no credential field), which fails at the first call.
+    return group
 
 # Sources whose prefix lies about them, decided by hand.
 GROUP_OVERRIDE = {
@@ -226,9 +259,11 @@ def bulk_entries():
             # connection that fails on the first request.
             if kind and kind not in KIND_PLUGIN:
                 continue
+        name = data.get('name') or pid
+        group = _refine_free(pid, name, group)
         out.append({
             'id': pid,
-            'name': data.get('name') or pid,
+            'name': name,
             'group': group,
             'login': login,
             'base_url': base,

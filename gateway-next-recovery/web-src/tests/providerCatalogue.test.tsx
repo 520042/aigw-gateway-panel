@@ -11,7 +11,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { PreferencesProvider } from '../src/components/Preferences';
 import { SourcesPage } from '../src/pages/Sources';
 import { api } from '../src/lib/api';
-import { GROUP_OPEN_BY_DEFAULT, groupOf, loginIsDriven, providerCounts, providerPreset } from '../src/lib/providers';
+import { GROUP_HINT, GROUP_LABEL, GROUP_OPEN_BY_DEFAULT, PROVIDER_GROUPS, groupOf, loginIsDriven, providerCounts, providerPreset } from '../src/lib/providers';
 import type { Provider, Source } from '../src/lib/types';
 
 beforeAll(() => {
@@ -47,6 +47,12 @@ function mount() {
   return render(<QueryClientProvider client={client}><PreferencesProvider><SourcesPage /></PreferencesProvider></QueryClientProvider>);
 }
 
+/** Open the add drawer, where the catalogue now lives. */
+async function openDrawer() {
+  fireEvent.click(await screen.findByTestId('source-add'));
+  return screen.findByTestId('add-source-drawer');
+}
+
 const catalogue: Provider[] = [
   provider({ id: 'api-one', name: { default: 'Official One' }, group: 'official', login: 'manual' }),
   provider({ id: 'sub-one', name: { default: 'Sub One' }, group: 'sub', login: 'oauth', login_params: { token_endpoint: 'https://a.example/token' } }),
@@ -56,28 +62,28 @@ const catalogue: Provider[] = [
 ];
 
 describe('platform catalogue', () => {
-  it('shows one category at a time, chosen from a category rail', async () => {
+  it('shows one category at a time, chosen inside the add drawer', async () => {
     vi.spyOn(api, 'sources').mockResolvedValue([]);
     vi.spyOn(api, 'providers').mockResolvedValue({ providers: catalogue, skipped: [] });
     vi.spyOn(api, 'providerGroups').mockResolvedValue([
       { group: 'official', count: 1 }, { group: 'sub', count: 1 }, { group: 'client', count: 2 },
-      { group: 'free', count: 1 }, { group: 'custom', count: 0 },
+      { group: 'charity', count: 0 }, { group: 'free', count: 1 }, { group: 'custom', count: 0 },
     ]);
     mount();
-    await screen.findByText('平台目录');
-    // Every category is listed in the rail, with its count.
-    for (const group of ['official', 'sub', 'client', 'free', 'custom'] as const) {
-      expect(screen.getByTestId(`catalogue-group-${group}`)).toBeTruthy();
+    await openDrawer();
+    // Every category is offered, including charity and the custom-endpoint path.
+    for (const group of ['official', 'sub', 'client', 'charity', 'free'] as const) {
+      expect(screen.getByTestId(`drawer-group-${group}`)).toBeTruthy();
     }
-    // Only one category's platforms are rendered. The first non-empty one is
-    // selected automatically so a fresh install never lands on an empty pane.
-    expect(screen.getByTestId('provider-api-one')).toBeTruthy();
-    expect(screen.queryByTestId('provider-client-one')).toBeNull();
-    expect(screen.queryByTestId('provider-free-one')).toBeNull();
+    expect(screen.getByTestId('drawer-custom')).toBeTruthy();
+    // Only one category's platforms are listed. The first non-empty one is chosen
+    // so the drawer never opens on an empty pane.
+    expect(screen.getByTestId('drawer-provider-api-one')).toBeTruthy();
+    expect(screen.queryByTestId('drawer-provider-client-one')).toBeNull();
     // Picking another category replaces the list rather than adding to it.
-    fireEvent.click(screen.getByTestId('catalogue-group-client'));
-    expect(await screen.findByTestId('provider-client-one')).toBeTruthy();
-    expect(screen.queryByTestId('provider-api-one')).toBeNull();
+    fireEvent.click(screen.getByTestId('drawer-group-client'));
+    expect(await screen.findByTestId('drawer-provider-client-one')).toBeTruthy();
+    expect(screen.queryByTestId('drawer-provider-api-one')).toBeNull();
   });
 
   it('moves the category selection to wherever a search hits', async () => {
@@ -85,59 +91,70 @@ describe('platform catalogue', () => {
     vi.spyOn(api, 'providers').mockResolvedValue({ providers: catalogue, skipped: [] });
     vi.spyOn(api, 'providerGroups').mockResolvedValue([]);
     mount();
-    await screen.findByText('平台目录');
+    await openDrawer();
     // `sub-one` is not in the currently shown category. Searching must switch to
     // it rather than reporting "no matches" while it sits one click away.
     fireEvent.change(screen.getByLabelText('搜索名称、地址或模型 ID'), { target: { value: 'Sub One' } });
-    expect(await screen.findByTestId('provider-sub-one')).toBeTruthy();
-    expect(screen.queryByTestId('provider-api-one')).toBeNull();
+    // Same label as the page search: one name for one action.
+    expect(await screen.findByTestId('drawer-provider-sub-one')).toBeTruthy();
+    expect(screen.queryByTestId('drawer-provider-api-one')).toBeNull();
   });
 
-  it('offers a login button only for a flow it can drive, and none for a free lane', async () => {
+  it('routes a driven platform to its login and a keyed one to the form', async () => {
     vi.spyOn(api, 'sources').mockResolvedValue([]);
     vi.spyOn(api, 'providers').mockResolvedValue({ providers: catalogue, skipped: [] });
     vi.spyOn(api, 'providerGroups').mockResolvedValue([]);
     mount();
-    await screen.findByText('平台目录');
-    // device and qr are driven; each is in the client category.
-    fireEvent.click(screen.getByTestId('catalogue-group-client'));
-    expect(await screen.findByTestId('provider-login-client-one')).toBeTruthy();
-    expect(screen.getByTestId('provider-login-qr-one')).toBeTruthy();
-    // A credential-free lane must state it, not show a disabled control.
-    fireEvent.click(screen.getByTestId('catalogue-group-free'));
-    expect(await screen.findByTestId('provider-nocred-free-one')).toBeTruthy();
-    expect(screen.queryByTestId('provider-login-free-one')).toBeNull();
+    await openDrawer();
+    // A device-code platform cannot be created from a form: the credential comes
+    // out of the login, so picking it must start the login instead.
+    fireEvent.click(screen.getByTestId('drawer-group-client'));
+    fireEvent.click(await screen.findByTestId('drawer-provider-client-one'));
+    expect(await screen.findByTestId('login-drawer')).toBeTruthy();
+    expect(screen.queryByTestId('source-form')).toBeNull();
+  });
+
+  it('opens the form for a platform whose credential is pasted', async () => {
+    vi.spyOn(api, 'sources').mockResolvedValue([]);
+    vi.spyOn(api, 'providers').mockResolvedValue({ providers: catalogue, skipped: [] });
+    vi.spyOn(api, 'providerGroups').mockResolvedValue([]);
+    mount();
+    await openDrawer();
+    fireEvent.click(await screen.findByTestId('drawer-provider-api-one'));
+    expect(await screen.findByTestId('source-form')).toBeTruthy();
   });
 
   it('pre-fills the form from the platform the operator picked', async () => {
     vi.spyOn(api, 'sources').mockResolvedValue([]);
-    vi.spyOn(api, 'providers').mockResolvedValue({ providers: [provider({ id: 'client-two', name: { default: 'Client Two' }, group: 'client' })], skipped: [] });
+    vi.spyOn(api, 'providers').mockResolvedValue({ providers: [provider({ id: 'client-two', name: { default: 'Client Two' }, group: 'client', login: 'manual' })], skipped: [] });
     vi.spyOn(api, 'providerGroups').mockResolvedValue([]);
     mount();
-    await screen.findByTestId('provider-add-client-two');
-    fireEvent.click(screen.getByTestId('provider-add-client-two'));
+    await openDrawer();
+    fireEvent.click(await screen.findByTestId('drawer-provider-client-two'));
     await waitFor(() => expect(screen.getByTestId('source-form')).toBeTruthy());
     expect((screen.getByTestId('source-name') as HTMLInputElement).value).toBe('Client Two');
-    expect((screen.getByTestId('source-url') as HTMLInputElement).value).toBe('https://api.example/v1');
+    // The platform is already decided, so the narrowed form states it instead of
+    // offering a second dropdown that could disagree with the first one.
+    expect(document.querySelector('[data-testid="source-provider"]')).toBeNull();
   });
 
-  it('keeps configured sources above the catalogue', async () => {
+  it('shows the configured sources and no catalogue on the page itself', async () => {
     const source: Source = { id: 's1', name: 'Existing', base_url: 'https://a.example/v1', auth_kind: 'none', plugin_id: 'openai-compatible', enabled: true, allow_private: false, is_demo: false, models: [], has_secret: false, status: 'untested', last_error: null, updated_at: 0 };
     vi.spyOn(api, 'sources').mockResolvedValue([source]);
     vi.spyOn(api, 'providers').mockResolvedValue({ providers: catalogue, skipped: [] });
     vi.spyOn(api, 'providerGroups').mockResolvedValue([]);
     mount();
-    // Configured sources come first: an operator who already has sources wants to
-    // manage them, not to re-read the catalogue. One source is below the fold
-    // threshold, so the block starts expanded.
+    // One source is below the fold threshold, so the block starts expanded.
     expect(await screen.findByTestId('configured-sources')).toBeTruthy();
     // The source's own card, addressed by id: its name also appears elsewhere on
     // the page (route and pool selectors), so matching on text finds several.
     expect(screen.getByTestId('source-s1')).toBeTruthy();
     expect(screen.getByTestId('provider-summary')).toBeTruthy();
-    const order = [...document.querySelectorAll('[data-testid="configured-sources"],[data-testid="provider-catalogue"]')]
-      .map(node => node.getAttribute('data-testid'));
-    expect(order).toEqual(['configured-sources', 'provider-catalogue']);
+    // The catalogue is not on the page at all: browsing platforms is a creation
+    // activity and lives behind the add button. This assertion is what keeps the
+    // two from drifting back into one page.
+    expect(document.querySelector('[data-testid="provider-catalogue"]')).toBeNull();
+    expect(screen.queryByTestId('provider-api-one')).toBeNull();
   });
 });
 
@@ -166,7 +183,12 @@ describe('catalogue helpers', () => {
     expect(counts.driven).toBe(3);
   });
   it('has a default fold state for every group', () => {
-    expect(Object.keys(GROUP_OPEN_BY_DEFAULT).sort()).toEqual(['client', 'custom', 'free', 'official', 'sub']);
+    // Derived from PROVIDER_GROUPS rather than a second hardcoded list: adding a
+    // group without a default would otherwise surface as `undefined` at runtime,
+    // which reads as "closed" and hides the new category silently.
+    expect(Object.keys(GROUP_OPEN_BY_DEFAULT).sort()).toEqual([...PROVIDER_GROUPS].sort());
+    expect(Object.keys(GROUP_LABEL).sort()).toEqual([...PROVIDER_GROUPS].sort());
+    expect(Object.keys(GROUP_HINT).sort()).toEqual([...PROVIDER_GROUPS].sort());
   });
 });
 

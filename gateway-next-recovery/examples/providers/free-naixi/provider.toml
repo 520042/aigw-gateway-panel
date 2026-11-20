@@ -2,7 +2,7 @@
 # copied from it; `group` and `login` are this repo classification.
 id = "free-naixi"
 name = { default = "奶昔 New API（公益）" }
-group = "free"
+group = "charity"
 login = "manual"
 base_url = "https://newapi.naixi.net/v1"
 login_url = "https://newapi.naixi.net/login"

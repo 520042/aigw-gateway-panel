@@ -2,7 +2,7 @@
 # copied from it; `group` and `login` are this repo classification.
 id = "free-token"
 name = { default = "Token 能量站（公益）" }
-group = "free"
+group = "charity"
 login = "manual"
 base_url = "https://factory.pub/v1"
 login_url = "https://factory.pub/sign-up?aff=6oZK"

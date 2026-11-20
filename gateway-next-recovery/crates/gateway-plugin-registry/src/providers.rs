@@ -34,7 +34,17 @@ pub enum ProviderGroup {
     /// Upstream serves only its own client; the gateway proxies that client's
     /// protocol using a client-issued login state.
     Client,
-    /// No credential, or a key that costs nothing.
+    /// A third-party charity relay: it does issue a key, but the key is not from
+    /// the vendor and the service makes no availability promise.
+    ///
+    /// Separate from `Official` because the two answer different questions. An
+    /// official key comes from the company that runs the models, so its quota,
+    /// billing and support are contractual. A charity relay is someone else's
+    /// shared endpoint: the credential is still real, but it can disappear, rate
+    /// limit without notice, or forward a different model than it claims. Filing
+    /// them together would make "official key" mean nothing.
+    Charity,
+    /// No credential at all: an anonymous lane or a keyless free pool.
     Free,
     /// The operator's own endpoint, not a known platform.
     Custom,
@@ -46,10 +56,26 @@ impl ProviderGroup {
             Self::Official => "official",
             Self::Sub => "sub",
             Self::Client => "client",
+            Self::Charity => "charity",
             Self::Free => "free",
             Self::Custom => "custom",
         }
     }
+
+    /// Every group, in display order.
+    ///
+    /// One definition, used by `group_counts` and by the tests. A second
+    /// hand-written list is how `Charity` was silently omitted from the counts
+    /// while the providers themselves loaded fine: the catalogue looked complete
+    /// and one group's number was simply missing.
+    pub const ALL: [Self; 6] = [
+        Self::Official,
+        Self::Sub,
+        Self::Client,
+        Self::Charity,
+        Self::Free,
+        Self::Custom,
+    ];
 
     /// Display order: the lane this gateway exists for, then adjacent abilities.
     pub const fn order(self) -> u8 {
@@ -57,8 +83,12 @@ impl ProviderGroup {
             Self::Official => 0,
             Self::Sub => 1,
             Self::Client => 2,
-            Self::Free => 3,
-            Self::Custom => 4,
+            // Charity before Free: a charity relay needs a key, so it is closer to
+            // the official lane in what the operator has to do, while a free lane
+            // needs nothing and is the last thing worth scanning.
+            Self::Charity => 3,
+            Self::Free => 4,
+            Self::Custom => 5,
         }
     }
 }
@@ -411,23 +441,17 @@ impl ProviderCatalog {
     /// Count per group in display order, including empty groups so the console
     /// does not silently drop a lane.
     pub fn group_counts(&self) -> Vec<GroupCount> {
-        [
-            ProviderGroup::Official,
-            ProviderGroup::Sub,
-            ProviderGroup::Client,
-            ProviderGroup::Free,
-            ProviderGroup::Custom,
-        ]
-        .into_iter()
-        .map(|group| GroupCount {
-            group: group.as_str(),
-            count: self
-                .providers
-                .iter()
-                .filter(|provider| provider.group == group)
-                .count(),
-        })
-        .collect()
+        ProviderGroup::ALL
+            .into_iter()
+            .map(|group| GroupCount {
+                group: group.as_str(),
+                count: self
+                    .providers
+                    .iter()
+                    .filter(|provider| provider.group == group)
+                    .count(),
+            })
+            .collect()
     }
 
     pub fn get(&self, id: &str) -> Option<&Provider> {
@@ -633,7 +657,10 @@ mod tests {
         let mut catalog = ProviderCatalog::default();
         catalog.insert(provider("one"));
         let counts = catalog.group_counts();
-        assert_eq!(counts.len(), 5);
+        // Derived from ALL rather than a literal: the count was hardcoded when the
+        // enum had five variants, so adding `Charity` made this fail instead of
+        // simply covering the new lane.
+        assert_eq!(counts.len(), ProviderGroup::ALL.len());
         assert_eq!(
             counts
                 .iter()

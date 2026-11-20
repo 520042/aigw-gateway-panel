@@ -2,7 +2,7 @@
 # copied from it; `group` and `login` are this repo classification.
 id = "free-huan"
 name = { default = "Huan API（公益）" }
-group = "free"
+group = "charity"
 login = "manual"
 base_url = "https://ai.huan666.de/v1"
 login_url = "https://ai.huan666.de/sign-up?aff=npLD"

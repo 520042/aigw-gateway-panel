@@ -145,7 +145,10 @@ describe('protected session teardown', () => {
     window.history.replaceState(null, '', '#sources');
     mount(); login();
     fireEvent.click(await screen.findByTestId('source-add'));
-    fireEvent.change(screen.getByTestId('source-name'), { target: { value: 'private draft' } });
+    // The add button opens the picker, not a form: the form's shape depends on
+    // the platform, so there is nothing to fill until one is chosen.
+    fireEvent.click(await screen.findByTestId('drawer-custom'));
+    fireEvent.change(await screen.findByTestId('source-name'), { target: { value: 'private draft' } });
     navigate('keys');
     await screen.findByTestId('key-label');
     fetchMock.mockImplementation(async (path, init) => {
@@ -171,8 +174,13 @@ describe('protected session teardown', () => {
     login('another-admin'); await screen.findByTestId('key-label');
     expect(screen.queryByRole('dialog')).toBeNull();
     expect((screen.getByTestId('key-label') as HTMLInputElement).value).toBe('');
-    navigate('sources'); fireEvent.click(await screen.findByTestId('source-add'));
-    expect((screen.getByTestId('source-name') as HTMLInputElement).value).toBe('');
+    // Same path as the first draft: the add button opens the picker, and a custom
+    // endpoint is what it was. The assertion is that the *draft is gone*, which is
+    // what this test is about — not how the form is reached.
+    navigate('sources');
+    fireEvent.click(await screen.findByTestId('source-add'));
+    fireEvent.click(await screen.findByTestId('drawer-custom'));
+    expect((await screen.findByTestId('source-name') as HTMLInputElement).value).toBe('');
     expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1);
   });
   it('fails closed on a protected mutation 401 and never replays it after reauthentication', async () => {

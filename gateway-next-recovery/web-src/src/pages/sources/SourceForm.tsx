@@ -5,7 +5,7 @@ import { refreshSources, refreshVerification, usePlugins, useProviders, useVerif
 import { ModelSelection } from '../../components/Verification';
 import { parseModels, validVerificationSelection } from '../../lib/verification';
 import type { VerificationSettings } from '../../lib/types';
-import type { AdjustmentRule, Source, SourceInput } from '../../lib/types';
+import type { AdjustmentRule, LoginKind, Source, SourceInput } from '../../lib/types';
 import type { MessageKey } from '../../i18n';
 import { usePreferences } from '../../components/Preferences';
 import { Modal } from '../../components/Modal';
@@ -18,10 +18,30 @@ import {
 } from '../../lib/pluginFields';
 import { sanitize } from '../../lib/format';
 
+/**
+ * How much of the form a source needs.
+ *
+ * - `full`       every field, for an edit or a hand-typed endpoint
+ * - `keyless`    name / address / models only: the lane has no credential
+ * - `credential` those plus the one secret field the plugin declares
+ * - `driven`     those plus a login button; nothing to type until it succeeds
+ */
+type FormShape = 'full' | 'keyless' | 'credential' | 'driven';
+
 /** A catalogue entry to start from. Pre-fills the fields the platform already
  *  knows, so adding a source is "pick the platform, paste the credential". */
 export interface SourcePreset {
   id: string; name: string; base_url: string; plugin_id: string; models?: string[];
+  /**
+   * How the platform's credential is obtained.
+   *
+   * The form uses this to decide which fields exist at all. A keyless lane has no
+   * credential to type, so showing it an empty password box invites the operator
+   * to invent one; a device-code platform has nothing to type until the login
+   * finishes. One template for all three was the operator's objection, and it was
+   * correct: the fields a platform needs are a property of that platform.
+   */
+  login?: LoginKind;
 }
 export interface SourceFormProps { source?: Source; preset?: SourcePreset; onClose: () => void; onSaved: () => void }
 export function SourceForm({ source, preset, onClose, onSaved }: SourceFormProps) {
@@ -39,6 +59,24 @@ export function SourceForm({ source, preset, onClose, onSaved }: SourceFormProps
   // is an explicit, optional field: a source for an unlisted endpoint simply has
   // no platform, and that is different from "nobody said".
   const [providerId, setProviderId] = useState(source?.provider_id ?? preset?.id ?? '');
+  /**
+   * Which shape this form takes.
+   *
+   * Editing an existing source always uses the full form: it has a stored
+   * credential and the operator may be correcting any field. Only a *new* source
+   * from a catalogue entry narrows to what that platform actually needs.
+   */
+  // The platform's display name, resolved for the read-only summary a narrowed
+  // form shows in place of the two selectors.
+  const presetName = preset
+    ? (providers.data?.providers.find(provider => provider.id === preset.id)?.name
+      ?? { default: preset.name })
+    : { default: '' };
+  const shape: FormShape = source ? 'full'
+    : !preset ? 'full'
+      : preset.login === 'none' ? 'keyless'
+        : preset.login === 'device' || preset.login === 'oauth' ? 'driven'
+          : 'credential';
   const [secret, setSecret] = useState('');
   const [models, setModels] = useState(source?.models.join('\n') ?? '');
   const [enabled, setEnabled] = useState(source?.enabled ?? true);
@@ -148,15 +186,27 @@ export function SourceForm({ source, preset, onClose, onSaved }: SourceFormProps
     <form className="modal-body stack" data-testid="source-form" onSubmit={submit}>
       <fieldset disabled={mutation.isPending} className="form-grid">
         <Field label={t('sourceName')}><input data-testid="source-name" autoFocus value={name} onChange={event => setName(event.target.value)} placeholder={t('namePlaceholder')} required maxLength={120} /></Field>
-        <div className="span-all"><Field label={t('sourceProvider')} hint={t('sourceProviderHint')}>
-          <select data-testid="source-provider" value={providerId} onChange={event => setProviderId(event.target.value)}>
-            <option value="">{t('sourceProviderNone')}</option>
-            {providers.data?.providers.map(provider => <option key={provider.id} value={provider.id}>
-              {pluginText(provider.name, language, provider.id)}
-            </option>)}
-          </select>
-        </Field></div>
-        <div className="span-all"><Field label={t('plugin')} hint={t('pluginHint')}>
+        {/* The platform and the adapter are decisions, not inputs: a catalogue
+            entry already names both. Asking again is the duplicate entry point the
+            operator objected to, so a narrowed form shows them read-only and only
+            a full form (edit, or a custom endpoint) lets them change. */}
+        {shape !== 'full'
+          ? <div className="span-all source-fixed">
+            <p className="hint">{t('sourceFixedPlatform', { platform: pluginText(presetName, language, providerId) })}</p>
+            <p className="hint">{t('sourceFixedAdapter', { adapter: sanitize(selectedPlugin) })}</p>
+            {shape === 'keyless' && <p className="hint">{t('sourceKeylessNoCredential')}</p>}
+            {shape === 'driven' && <p className="notice notice-warning">{t('sourceNeedsLogin')}</p>}
+          </div>
+          : <>
+            <div className="span-all"><Field label={t('sourceProvider')} hint={t('sourceProviderHint')}>
+              <select data-testid="source-provider" value={providerId} onChange={event => setProviderId(event.target.value)}>
+                <option value="">{t('sourceProviderNone')}</option>
+                {providers.data?.providers.map(provider => <option key={provider.id} value={provider.id}>
+                  {pluginText(provider.name, language, provider.id)}
+                </option>)}
+              </select>
+            </Field></div>
+            <div className="span-all"><Field label={t('plugin')} hint={t('pluginHint')}>
           <select data-testid="source-plugin" value={selectedPlugin} onChange={event => changePlugin(event.target.value)} disabled={!catalogReady || !selectablePlugins.length}>
             {!selectablePlugins.some(plugin => plugin.id === selectedPlugin) && <option disabled value={selectedPlugin}>{selectedPlugin ? t('pluginCurrentUnavailable', { id: sanitize(selectedPlugin) }) : t('pluginChoose')}</option>}
             {selectablePlugins.map(plugin => <option key={plugin.id} value={plugin.id}>{pluginText(plugin.name_i18n, language, plugin.name)} · {sanitize(plugin.id)}</option>)}
@@ -168,11 +218,14 @@ export function SourceForm({ source, preset, onClose, onSaved }: SourceFormProps
           {schemaUnsupported && <p role="alert" className="notice notice-error">{t('pluginUnsupportedFields')}</p>}
           {descriptor?.unavailable_reason && <p className="notice notice-warning">{sanitize(descriptor.unavailable_reason)}</p>}
         </div>
-        <PluginFields fields={fields} values={values} auth={auth} hasStoredSecret={retainSecret} pluginId={selectedPlugin} plugin={descriptor} onChange={(binding, value) => {
+          </>}
+        {/* A keyless lane has no credential to enter, so the field block is
+            omitted rather than rendered empty. */}
+        {shape !== 'keyless' && <PluginFields fields={fields} values={values} auth={auth} hasStoredSecret={retainSecret} pluginId={selectedPlugin} plugin={descriptor} onChange={(binding, value) => {
           if (binding === 'base_url') setUrl(String(value));
           else if (binding === 'allow_private') setAllowPrivate(Boolean(value));
           else { setSecret(String(value)); if (value) setClearSecret(false); }
-        }} />
+        }} />}
         {source?.has_secret && <label className="check-label span-all"><input type="checkbox" checked={clearSecret} disabled={pluginChanged} onChange={event => { setClearSecret(event.target.checked); if (event.target.checked) setSecret(''); }} />{t('clearSecret')}</label>}
         {lockedModels.length
           ? <div className="span-all"><Field label={t('manualModels')} hint={t('modelsFixedHint')}>

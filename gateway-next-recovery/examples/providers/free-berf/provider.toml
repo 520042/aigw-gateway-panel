@@ -2,7 +2,7 @@
 # copied from it; `group` and `login` are this repo classification.
 id = "free-berf"
 name = { default = "BER分公益站（公益）" }
-group = "free"
+group = "charity"
 login = "manual"
 base_url = "https://ai.berf1.cn/v1"
 login_url = "https://ai.berf1.cn/sign-up?aff=RQvt"

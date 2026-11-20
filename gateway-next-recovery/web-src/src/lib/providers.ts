@@ -6,17 +6,22 @@ import type { SourcePreset } from '../pages/sources/SourceForm';
  * Display order of the source classes.
  *
  * The three classes this project exists for come first (official key,
- * subscription relay, client relay), then two derived ones: free lanes and the
- * operator's own endpoint. A free lane is separate on purpose — filing an
- * anonymous lane under "official key" sends someone looking for a key that does
- * not exist.
+ * subscription relay, client relay). Then two derived ones that answer "what do
+ * I have to do": a charity relay needs a key, a free lane needs nothing, and the
+ * operator's own endpoint is last because it is not a platform at all.
+ *
+ * `charity` is separate from both `official` and `free` on purpose. It is not
+ * official: the key is not issued by the vendor that runs the models, so quota,
+ * billing and support are not contractual. It is not a free lane either: it does
+ * need a credential. Merging it into either one makes that group's label false.
  */
-export const PROVIDER_GROUPS: ProviderGroup[] = ['official', 'sub', 'client', 'free', 'custom'];
+export const PROVIDER_GROUPS: ProviderGroup[] = ['official', 'sub', 'client', 'charity', 'free', 'custom'];
 
 export const GROUP_LABEL: Record<ProviderGroup, MessageKey> = {
   official: 'groupOfficial',
   sub: 'groupSub',
   client: 'groupClient',
+  charity: 'groupCharity',
   free: 'groupFree',
   custom: 'groupCustom',
 };
@@ -25,6 +30,7 @@ export const GROUP_HINT: Record<ProviderGroup, MessageKey> = {
   official: 'groupOfficialHint',
   sub: 'groupSubHint',
   client: 'groupClientHint',
+  charity: 'groupCharityHint',
   free: 'groupFreeHint',
   custom: 'groupCustomHint',
 };
@@ -35,6 +41,7 @@ export const GROUP_OPEN_BY_DEFAULT: Record<ProviderGroup, boolean> = {
   official: false,
   sub: false,
   client: true,
+  charity: true,
   free: true,
   custom: true,
 };
@@ -92,5 +99,8 @@ export function providerPreset(provider: Provider, language: string): SourcePres
     base_url: provider.base_url,
     plugin_id: provider.plugin_id,
     models: provider.models ?? [],
+    // Carried so the form can decide which fields to show. Without it every
+    // platform gets the same form, which is exactly what the operator objected to.
+    login: provider.login,
   };
 }

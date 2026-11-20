@@ -2,7 +2,7 @@
 # copied from it; `group` and `login` are this repo classification.
 id = "free-zerocat"
 name = { default = "ZeroCat（公益）" }
-group = "free"
+group = "charity"
 login = "manual"
 base_url = "https://zero.cat/v1"
 login_url = "https://zero.cat/sign-up?aff=esyf"
