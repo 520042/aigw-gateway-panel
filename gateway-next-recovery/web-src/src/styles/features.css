@@ -229,16 +229,31 @@ tbody tr:last-child td { border-bottom: 0; }
 
 /* The strip: oldest on the left so reading order matches the direction of time. */
 .pipeline-strip { display: flex; align-items: flex-end; gap: 3px; height: 132px; padding: 10px 2px 0; border-bottom: 1px solid var(--border); }
-/* A bar may not outgrow `max-width` when there are few calls, so the strip keeps
-   a fixed slot per bar instead of stretching two bars across 1100px. The slots
-   are left-aligned, matching the oldest-on-the-left reading order. */
+/* Slots stay left-aligned, matching the oldest-on-the-left reading order. */
 .pipeline-strip { justify-content: flex-start; }
 /* Colour alone must not carry the outcome: measured luminance contrast between
    the success and failure fills is 1.23 in dark and 1.02 in light, i.e. in light
    mode the two are indistinguishable by brightness, and a colour-blind reader
    loses the distinction entirely. Failures therefore also carry diagonal
    hatching and a square top edge, which survives both problems. */
-.pipeline-bar { flex: 0 0 20px; width: 20px; min-width: 6px; border-radius: 3px 3px 0 0; transition: opacity 120ms ease; }
+/* Bars are narrow marks, and the strip is allowed to be wider than they need.
+ *
+ * Three attempts, each wrong in a different way, because this is a judgement about
+ * how a chart should look and not a value a test can assert:
+ *   1. fixed 20px  — four bars drew 100px in a 1100px panel, leaving a mostly
+ *                    empty box;
+ *   2. `flex: 1` with a 64px cap — 256px, still two thirds empty;
+ *   3. `flex: 1` with no cap      — four 273px blocks, which stop reading as
+ *                    duration bars and become background panels.
+ *
+ * What actually works is a narrow mark with a minimum width so it stays visible,
+ * and the leftover space left alone: a chart with four data points legitimately
+ * does not fill its frame, and padding it out is what looked broken. The right fix
+ * for "too much empty space" is more calls, not wider bars. */
+.pipeline-bar { flex: 0 0 10px; min-width: 3px; border-radius: 3px 3px 0 0; transition: opacity 120ms ease; }
+/* With many calls the gap closes up and the bars form a dense strip, which is what
+   a traffic chart should look like once there is traffic. */
+.pipeline-strip[data-count='many'] .pipeline-bar { flex: 1 1 0; }
 .pipeline-bar:hover { opacity: .78; }
 .pipeline-legend { display: flex; justify-content: space-between; gap: 12px; margin-top: 6px; }
 .pipeline-recent { display: flex; flex-direction: column; gap: 1px; margin-top: 12px; }
@@ -414,9 +429,13 @@ tbody tr:last-child td { border-bottom: 0; }
 .models-adapter dd { margin: 0; font-size: 11px; overflow-wrap: anywhere; }
 .models-adapter code { font-size: 10px; }
 
-/* A group is a block: name, count, ordered members, then the add row. */
-.group-row { display: flex; flex-direction: column; gap: 9px; padding: 12px 13px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-subtle); }
-.group-row + .group-row { margin-top: 10px; }
+/* A group is a block: name, count, ordered members, then the add row.
+ *
+ * Tightened from 12px padding / 9px gap: an empty group is only a name and one
+ * select row, and two of them at that spacing consumed 300px of vertical space for
+ * about 60px of information. */
+.group-row { display: flex; flex-direction: column; gap: 7px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-subtle); }
+.group-row + .group-row { margin-top: 8px; }
 .group-head { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
 .group-head strong { font-size: 13px; }
 .group-members { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; list-style: none; }
@@ -432,3 +451,8 @@ tbody tr:last-child td { border-bottom: 0; }
 .group-add { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; max-width: 720px; }
 .group-add select { flex: 1 1 180px; min-width: 0; max-width: 300px; font-size: 11px; }
 .group-add .button { flex-shrink: 0; }
+/* A badge that belongs to a heading sits inline with it, not against the far edge
+   of the panel. `align-items: center` keeps the row from growing to the badge's
+   line height. */
+.section-heading-tight { align-items: flex-start; }
+.section-heading-tight h2 { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }

@@ -37,11 +37,18 @@ export function OccupancyPanel({ data, error, pending, onRetry }: {
   const [expanded, setExpanded] = useState(false);
   const shown = expanded ? models : models.slice(0, MODEL_ROWS);
   return <section className="panel" data-testid="occupancy-panel">
-    <div className="section-heading">
-      <div><h2><Gauge size={18} />{t('occupancyTitle')}</h2><p className="hint">{t('occupancyHint')}</p></div>
-      {data && <Badge tone={models.some(model => model.in_flight > 0) ? 'good' : 'neutral'}>
-        {t('occupancyRunning', { count: models.reduce((sum, model) => sum + model.in_flight, 0) })}
-      </Badge>}
+    <div className="section-heading section-heading-tight">
+      <div>
+        <h2><Gauge size={18} />{t('occupancyTitle')}
+          {/* The running count answers the panel's own title, so it sits against
+              it. Pushed to the far edge of a 1100px card it read as a separate,
+              unrelated number. */}
+          {data && <Badge tone={models.some(model => model.in_flight > 0) ? 'good' : 'neutral'}>
+            {t('occupancyRunning', { count: models.reduce((sum, model) => sum + model.in_flight, 0) })}
+          </Badge>}
+        </h2>
+        <p className="hint">{t('occupancyHint')}</p>
+      </div>
     </div>
     {error ? <ErrorNotice error={error} retry={onRetry} />
       : !data && pending ? <Loading />
@@ -129,7 +136,11 @@ export function PipelinePanel({ data, error, pending, onRetry }: {
       : !data && pending ? <Loading />
         : !calls.length ? <EmptyState title={t('pipelineEmpty')} description={t('pipelineEmptyDesc')} />
           : <>
-            <div className="pipeline-strip" role="img" aria-label={t('pipelineAria', { count: calls.length })}>
+            {/* With enough calls the bars switch from fixed marks to a dense strip
+                (`data-count="many"`); a handful stays a handful of marks and does
+                not pretend to fill the frame. */}
+            <div className="pipeline-strip" role="img" data-count={calls.length >= 24 ? 'many' : 'few'}
+              aria-label={t('pipelineAria', { count: calls.length })}>
               {/* Oldest on the left, newest on the right: reading order matches
                   the direction time runs, so a worsening trend visibly rises or
                   reddens toward the right. */}
