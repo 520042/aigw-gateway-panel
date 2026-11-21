@@ -14,6 +14,32 @@
 
 ## 2026-11-21
 
+### 自定义入口：被列表溢出压住，又被剩余空间甩到底部
+
+操作员两次指出「自定义」不对：先是它作为分类条里的一个 chip，点开就离开列表、手机上还滚出屏幕；我把它移进列表，测得 `top: 928`、`inView: false`（要滚过 58 个平台才够得着）；再移到 `.drawer-body` 之外，截图里**「再显示 78 个（共 90 个）」的按钮压在它身上**。
+
+**根因不是位置，是滚动。** `.drawer-items` 在手机上只有 `flex: 1 1 auto; min-height: 0`，**没有 `overflow-y`**，所以列表内容 727px 撑不进 652px 的盒子时并不滚动，而是向下溢出 75px 画在自定义行上（`.drawer-list` 底边 918，自定义行 862–903，重叠 15px）。Playwright 直接报 `elementHandle.click: ... <button class="drawer-custom-row"> intercepts pointer events`——这不是观感问题，是**「再显示」按钮点不动**。
+
+三处一起修：
+
+1. `.drawer-items` 变成真正的滚动容器（`min-height: 0` + `overflow-y: auto` + `overscroll-behavior: contain`）。证据：`overflowY: "auto"`、`scrollH 729 > clientH 660`、`scrollTop` 设 400 → 实际变 69（到底了），抽屉本身 `scrollTop` 设 200 → 0（不再整页滚）。
+2. `.drawer-body` 从 `flex: 1 1 auto` 改为 `flex: 0 1 auto`。改前免费车道（4 项）下自定义行被钉在 `862`，中间空 400px；改后 `431`，紧贴第 4 项。长分类仍在 `862`（不把行顶出屏幕）。
+3. 桌面端自定义行与平台列同宽：`width: calc(100% - var(--drawer-rail) - var(--drawer-rail-gap))`，两个值来自 `.drawer` 上新增的 `--drawer-rail: 220px` / `--drawer-rail-gap: 14px`，和 `.drawer-body` 的网格轨道共用同一组变量（先写过 `calc(100% - 234px)`，手算的 234 正是这两个数之和，漂移只是时间问题）。实测桌面 585px = 列表宽度；手机 388px = 全宽。
+
+**顺带修了探针自己的假阳性**：改完后 `ui-audit` 报两条 `covered`（`show-all` 被 `drawer-custom-row` 遮挡）。查下来 `.catalogue-more` 的矩形有 15px 在裁剪区外，中心点落在自定义行上——**那个按钮根本没渲染出来**。探针改成只测「可视部分」的中心（与所有裁剪祖先求交集，交不出 4px 就跳过）。改完必须证明它还抓得住真事：注入一个 `position: absolute` 浮到「再显示」按钮上的自定义行，`clean: []` → `injected: [{tag:"button","by":"button.drawer-custom-row"}]`，说明裁剪逻辑没有把真实遮挡一起吞掉。
+
+另修一个假 flake：`tests/auth.test.tsx` 里「注销后草稿被清空」那步在和 cargo 并行时偶发失败、单跑必过。该测试自己写明「断言的是草稿没了，不是表单怎么到达」，1s 默认轮询让它变成机器负载的测量。三处 `findByTestId` 显式放宽到 5000ms。
+
+证据：
+- `verify` 通过（`REAL_EXIT=0`）：前端 215 tests / 31 files、40 API paths / 49 operations。
+- `ui-audit` 三个视口全 PASS（412×915、1440×900、761×900），每个都含 5 页 + 3 抽屉。
+- 截图：`.local/custom/H-phone-*.png`、`H-desktop-*.png`（两视口各 open / list-bottom / expanded / form）、`J-{official,subscription,client,charity,free}.png`（五个分类逐个切换）、`I-injected-occlusion.png`（注入遮挡，证明探针有效）。
+- 五个分类实测行位置：免费车道 `rowTop 431`，其余 `862`；`gap` 一律 12px；`rowW` 手机 388 / 桌面 585。
+
+新增到 `UI-VERIFY.md` 的陷阱：设了 `flex: 1` 但没设 `overflow`（溢出压住下层并抢点击）、对裁剪区外元素做命中测试（假阳性）、内容区用 `flex: 1 1 auto`（短内容撑出空白）、`cd` 不跨调用保留（`REAL_EXIT=127`）、把 `findBy*` 的 1s 当结论、只看进程数不看父子关系、隧道 `host already connected` 其实是本机旧 supervisor 在占用。
+
+剩余：隧道核对时发现本机有两支 supervisor（11/21 01:17 起的 45040/10480 一直在维持隧道，我 10:42 又起了一支 6720），已停掉多余的那支，只留原来一支 + 1 个 `devbridge`，隧道实测 200。这支旧 supervisor 的启动方式（key 从 stdin 传入）没有留下记录，下次重启前需要按 `scripts/tunnel-supervisor.sh` 头部说明重新注入 `DEVBRIDGE_KEY`。
+
 ### 抽屉空白：flex 把剩余空间分给了搜索框
 
 操作员截图里，选中「免费车道」后搜索框和分类条之间有一大段空白。我一开始测不出来，因为**只在默认的「官方 Key」分类下测**——那个分类有 12 项，列表填满，没有剩余空间可分配。

@@ -363,11 +363,17 @@ tbody tr:last-child td { border-bottom: 0; }
 /* Full height on desktop, where the panel is a column beside the page. On a phone
    it is full screen (see the media query) — a short panel there would be a floating
    card with a tappable-looking sliver of page beneath it. */
-.drawer { display: flex; flex-direction: column; gap: 12px; width: min(760px, 100%); height: 100%; padding: 18px 20px; overflow-y: auto; overscroll-behavior: contain; background: var(--surface); border-left: 1px solid var(--border-strong); box-shadow: -24px 0 60px rgba(0, 0, 0, .35); }
+.drawer { display: flex; flex-direction: column; gap: 12px; width: min(760px, 100%); height: 100%; padding: 18px 20px; overflow-y: auto; overscroll-behavior: contain; background: var(--surface); border-left: 1px solid var(--border-strong); box-shadow: -24px 0 60px rgba(0, 0, 0, .35);
+  /* The category column's width, in one place: the grid track and the custom row's
+     offset below it are two readings of the same number, and they drifted apart the
+     moment one was written as a literal. */
+  --drawer-rail: 220px;
+  --drawer-rail-gap: 14px;
+}
 .drawer-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .drawer-head h2 { margin: 0; }
-.drawer-body { display: grid; grid-template-columns: minmax(180px, 220px) minmax(0, 1fr); align-items: start; gap: 14px; min-height: 0; }
-.drawer-groups { display: flex; flex-direction: column; gap: 3px; }
+.drawer-body { display: grid; grid-template-columns: minmax(180px, var(--drawer-rail)) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); align-items: stretch; gap: var(--drawer-rail-gap); min-height: 0; }
+.drawer-groups { display: flex; flex-direction: column; align-self: start; gap: 3px; }
 .drawer-group { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 9px 10px; border: 1px solid transparent; border-radius: 9px; background: none; color: var(--text); text-align: left; cursor: pointer; min-width: 0; }
 .drawer-group:hover { background: var(--surface-hover); }
 .drawer-group.active { border-color: var(--border-strong); background: var(--accent-soft); }
@@ -377,8 +383,30 @@ tbody tr:last-child td { border-bottom: 0; }
 .drawer-group-label .hint { font-size: 10px; line-height: 1.3; }
 .drawer-group.active .drawer-group-label strong { color: var(--accent-text); }
 .drawer-group-count { display: flex; align-items: center; gap: 4px; flex-shrink: 0; color: var(--muted); }
-.drawer-group-custom { border-top: 1px solid var(--border); border-radius: 0 0 9px 9px; margin-top: 3px; padding-top: 11px; }
-.drawer-items { min-width: 0; }
+/* The custom-endpoint path, below the platform list.
+   Full width and visibly separate: it is an alternative to picking a platform, not
+   a filter over them, so it must not look like another chip in the strip. */
+/* A separator above it, so it cannot be mistaken for the last platform row, plus a
+   little breathing room so the list's own footer button does not sit on it. */
+/* Wide enough to hold its label at 220px (the category column's max), so the row
+   lines up with the platform list instead of striking across the whole drawer.
+   On desktop the drawer body is a two-column grid and this row is a sibling of it,
+   so it needs the same column offset explicitly. */
+.drawer-custom-row { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 10px; width: 100%; margin-top: 8px; padding: 10px 12px; border: 1px dashed var(--border-strong); border-radius: 9px; background: var(--surface-subtle); color: var(--text); text-align: left; cursor: pointer; min-width: 0; }
+@media (min-width: 761px) {
+  /* The row is a sibling of the grid, not one of its cells, so it has to be told
+     to start where the platform list starts. */
+  .drawer-custom-row { width: calc(100% - var(--drawer-rail) - var(--drawer-rail-gap)); margin-left: auto; }
+}
+.drawer-custom-row:hover { background: var(--surface-hover); border-color: var(--accent); }
+.drawer-custom-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.drawer-custom-row > svg { flex-shrink: 0; color: var(--muted); }
+/* The list is the scroll region, not the drawer.
+   With `overflow: visible` the platform list overflowed its own 652px box by 75px
+   and painted over the custom row below it: the row was half covered, and clicks
+   landing on "show more" were intercepted by the row instead. A clipping, bounded
+   box makes the list scroll and leaves the row beneath it alone. */
+.drawer-items { min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-bottom: 2px; }
 .drawer-list { display: flex; flex-direction: column; gap: 2px; }
 .drawer-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; padding: 9px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-subtle); color: var(--text); text-align: left; cursor: pointer; min-width: 0; }
 .drawer-item:hover { border-color: var(--border-strong); background: var(--surface-hover); }
@@ -413,8 +441,9 @@ tbody tr:last-child td { border-bottom: 0; }
   .drawer-groups { flex: none; min-width: 0; max-width: 100%; flex-direction: row; overflow-x: auto; overflow-y: hidden; padding-bottom: 4px; -webkit-overflow-scrolling: touch; }
   .drawer-group { flex: 0 0 auto; width: auto; }
   .drawer-group-label .hint { display: none; }
-  .drawer-group-custom { border-top: 0; margin-top: 0; padding-top: 9px; }
   .drawer-items { flex: 1 1 auto; min-height: 0; }
+  /* A phone has no room for the dashed separator plus the drawer's own gap. */
+  .drawer-custom-row { margin-top: 0; }
 }
 
 /* ── Animated disclosure ───────────────────────────────────────────────────
@@ -490,7 +519,12 @@ tbody tr:last-child td { border-bottom: 0; }
    a screen of blank space above the category strip when a short category was
    selected. */
 .drawer > .hint, .drawer > .search-field, .drawer > .drawer-head, .drawer > .actions { flex: none; }
-.drawer > .drawer-body { flex: 1 1 auto; min-height: 0; }
+/* The body takes the height its content needs, and gives it back when there is not
+   enough room. `flex: 1 1 auto` made it grow to fill the drawer, so a four-platform
+   category left a screen of blank space between the last row and the custom row
+   pinned at the bottom. `0 1 auto` keeps that row next to a short list and still
+   lets a long list shrink and scroll instead of pushing the row off-screen. */
+.drawer > .drawer-body { flex: 0 1 auto; min-height: 0; }
 .drawer .modal-body { padding: 0; overflow: visible; }
 
 @media (max-width: 760px) {

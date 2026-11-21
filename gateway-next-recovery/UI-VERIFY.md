@@ -169,6 +169,13 @@ for (i, j) if (intersect(kids[i], kids[j])) report('sibling overlap');
 | column flex 里用 `align-items: start` | 子元素按内容收缩而非铺满（列表只有 59% 宽） | 用默认 `stretch` |
 | column flex 里给滚动条 `width: 0` | 变成 `flex-basis: 0`，元素被推到容器末尾 | 用 `min-width: 0` + `max-width: 100%` |
 | `Runtime.evaluate` 返回 DOM 节点 | 报 "object reference chain is too long" | 表达式末尾加 `; null` |
+| 设了 `flex: 1` 但没设 `overflow` | 子元素不滚动而是**溢出画在下面那个元素上**，还抢走它的点击（`.catalogue-more` 压住自定义行 15px，Playwright 报 "intercepts pointer events"） | 滚动区必须同时有 `min-height: 0` + `overflow-y: auto`；用 `scrollTop` 能否改变来确认它真的能滚 |
+| 对滚动容器外的元素做命中测试 | 矩形中心落在裁剪区外，报"被下方元素遮挡"——纯假阳性 | 只测可视部分的中心：取元素与所有裁剪祖先的交集，交不出 4px 就跳过 |
+| `flex: 1 1 auto` 用在内容区 | 短内容把空白撑满整屏（4 项分类下自定义行被钉在底部，中间空 400px） | 用 `flex: 0 1 auto`：内容要多少给多少，不够时才收缩滚动 |
+| `cd` 不跨 Bash 调用保留 | `build.ps1` 报"找不到文件"，`REAL_EXIT=127` | 每条命令都 `cd` 到仓库根，或全程用绝对路径 |
+| 把 `findBy*` 的 1s 默认超时当结论 | 与编译并行时偶发失败、单跑必过，机器负载决定成败 | 断言与"快慢"无关时显式放宽 `{ timeout: 5000 }`，别让它冒充 flake |
+| 只看进程数不看父子关系 | "只有 1 支 supervisor"是把父子两个 pid 数成两支 | 用 `ParentProcessId` 认出同一支；隧道占用者用 `Win32_Process.CreationDate` 找 |
+| 隧道报 `host already connected` | 以为是云端会话没释放，其实本机还有个**旧 supervisor 在持有隧道** | 先列 `devbridge.exe` 的父进程，确认占用者，再决定是等还是接管；不要叠加新 supervisor |
 
 ---
 

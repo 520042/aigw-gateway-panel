@@ -177,10 +177,14 @@ describe('protected session teardown', () => {
     // Same path as the first draft: the add button opens the picker, and a custom
     // endpoint is what it was. The assertion is that the *draft is gone*, which is
     // what this test is about — not how the form is reached.
+    // Generous timeouts, because this assertion is about the draft being gone and
+    // not about how fast a drawer opens. With the default 1s polling window this
+    // step failed once while the full suite ran alongside a compile and passed on
+    // every other run: the machine's load decided the result, not the behaviour.
     navigate('sources');
-    fireEvent.click(await screen.findByTestId('source-add'));
-    fireEvent.click(await screen.findByTestId('drawer-custom'));
-    expect((await screen.findByTestId('source-name') as HTMLInputElement).value).toBe('');
+    fireEvent.click(await screen.findByTestId('source-add', {}, { timeout: 5000 }));
+    fireEvent.click(await screen.findByTestId('drawer-custom', {}, { timeout: 5000 }));
+    expect((await screen.findByTestId('source-name', {}, { timeout: 5000 }) as HTMLInputElement).value).toBe('');
     expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1);
   });
   it('fails closed on a protected mutation 401 and never replays it after reauthentication', async () => {

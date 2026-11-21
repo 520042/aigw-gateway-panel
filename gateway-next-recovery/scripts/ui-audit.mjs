@@ -197,13 +197,43 @@ const PROBES = {
   covered: `(() => {
     const root = window.__auditRoot || document.querySelector('main') || document.body;
     const found = [];
+    // An element scrolled out of a clipping ancestor has a bounding box that is
+    // still "on screen" geometrically, but nothing of it is painted. Hit-testing
+    // the centre of such a box reports whatever is really there as an occluder —
+    // a false positive that appeared the moment the platform list became a scroll
+    // container: the "show more" button sat 15px below the clip edge and was
+    // reported as covered by the custom row underneath it.
+    const clipOf = el => {
+      let box = null, p = el.parentElement;
+      while (p && p !== document.documentElement) {
+        const s = getComputedStyle(p);
+        if (s.overflow !== 'visible' || s.overflowY !== 'visible') {
+          const pr = p.getBoundingClientRect();
+          box = box ? {
+            top: Math.max(box.top, pr.top), bottom: Math.min(box.bottom, pr.bottom),
+            left: Math.max(box.left, pr.left), right: Math.min(box.right, pr.right),
+          } : { top: pr.top, bottom: pr.bottom, left: pr.left, right: pr.right };
+        }
+        p = p.parentElement;
+      }
+      return box;
+    };
     for (const el of root.querySelectorAll('input,select,textarea,button,a')) {
       const cs = getComputedStyle(el);
       if (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0') continue;
       const r = el.getBoundingClientRect();
       if (r.width < 2 || r.height < 2) continue;
       if (r.bottom < 0 || r.top > window.innerHeight) continue;
-      const hit = document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+      // Measure the centre of the visible part, not of the whole box.
+      const clip = clipOf(el);
+      const top = clip ? Math.max(r.top, clip.top) : r.top;
+      const bottom = clip ? Math.min(r.bottom, clip.bottom) : r.bottom;
+      const left = clip ? Math.max(r.left, clip.left) : r.left;
+      const right = clip ? Math.min(r.right, clip.right) : r.right;
+      // Fewer than 4px of it is showing: not a control the operator can aim at,
+      // and hit-testing it only measures the thing in front of it.
+      if (bottom - top < 4 || right - left < 4) continue;
+      const hit = document.elementFromPoint((left + right) / 2, (top + bottom) / 2);
       if (!hit || hit === el || el.contains(hit) || hit.contains(el)) continue;
       found.push({ tag: el.tagName.toLowerCase(), cls: (el.className||'').toString().slice(0,24), by: hit.tagName.toLowerCase() + '.' + (hit.className||'').toString().slice(0,20) });
     }

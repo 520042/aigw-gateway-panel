@@ -126,13 +126,6 @@ export function AddSourceDrawer({ providers, linked, onPick, onCustom, onClose }
               <ChevronRight size={14} aria-hidden="true" />
             </span>
           </button>)}
-          <button type="button" className="drawer-group drawer-group-custom" data-testid="drawer-custom" onClick={onCustom}>
-            <span className="drawer-group-label">
-              <strong>{t('groupCustom')}</strong>
-              <span className="hint">{t('drawerCustomHint')}</span>
-            </span>
-            <ChevronRight size={14} aria-hidden="true" />
-          </button>
         </nav>
 
         {/* Step two: the platform inside that category. Each row states what will
@@ -173,5 +166,19 @@ export function AddSourceDrawer({ providers, linked, onPick, onCustom, onClose }
             </div>}
         </div>
       </div>
+      {/* The escape hatch: an alternative to picking a platform, not a filter over
+          them, so it sits outside the category strip and outside the scrolling list.
+          As a chip in the strip it was wrong twice — clicking it left the list
+          entirely, and on a phone the strip scrolls sideways so the only way to add
+          an unlisted endpoint was usually off-screen. Inside the list it needed
+          scrolling past every platform to reach. Here it is always the last thing in
+          view. */}
+      <button type="button" className="drawer-custom-row" data-testid="drawer-custom" onClick={onCustom}>
+        <span className="drawer-group-label">
+          <strong>{t('groupCustom')}</strong>
+          <span className="hint">{t('drawerCustomHint')}</span>
+        </span>
+        <ChevronRight size={16} aria-hidden="true" />
+      </button>
   </Drawer>;
 }
