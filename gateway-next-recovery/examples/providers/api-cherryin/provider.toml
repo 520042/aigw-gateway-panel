@@ -2,7 +2,7 @@
 # copied from it; `group` and `login` are this repo classification.
 id = "api-cherryin"
 name = { default = "CherryIN API" }
-group = "official"
+group = "charity"
 login = "manual"
 base_url = "https://open.cherryin.net/v1"
 login_url = "https://open.cherryin.ai/console/token"

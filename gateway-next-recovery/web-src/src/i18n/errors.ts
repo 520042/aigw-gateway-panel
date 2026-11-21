@@ -54,7 +54,23 @@ export const errorMessages: Record<string, { zh: string; en: string }> = {
   source_secret_invalid: { zh: '上游密钥格式无效。', en: 'The upstream secret format is invalid.' },
   invalid_request: { zh: '请求参数无效。', en: 'The request parameters are invalid.' },
   CLIENT_CANCELLED: { zh: '客户端已取消请求。', en: 'The client cancelled the request.' },
-  STREAM_ERROR: { zh: '上游流式请求失败。', en: 'The upstream streaming request failed.' },
+  // ── Login flows ────────────────────────────────────────────────────────────
+  // These were emitted by the backend from the start and mapped to nothing, so the
+  // operator saw the generic "an error occurred" for every one of them. A failed
+  // login is the one place the reason decides what they do next: retry, paste a
+  // credential by hand, or give up on the platform.
+  LOGIN_START_FAILED: { zh: '平台拒绝了登录请求。它的授权接口可能已变更，或只接受官方客户端发起的请求 —— 改用「手动填凭据」把客户端里的令牌粘贴过来。', en: 'The platform refused to start the login. Its authorization endpoint may have changed, or it may only accept requests from its own client. Paste a token from the client under manual entry instead.' },
+  LOGIN_REFUSED_BY_PLATFORM: { zh: '平台自己拒绝了这个登录请求（授权接口返回 4xx）。这不代表网关故障：该平台现在只接受它自己的客户端发起授权。请改用「手动填凭据」，把客户端里的访问令牌粘贴过来。', en: 'The platform itself refused the login (its authorization endpoint answered 4xx). This is not a gateway fault: the platform now only accepts authorization started by its own client. Switch to manual entry and paste an access token from the client.' },
+  LOGIN_FLOW_UNSUPPORTED: { zh: '这个平台没有网关能驱动的登录流程，请手动粘贴凭据。', en: 'This platform has no login flow the gateway can drive. Paste a credential instead.' },
+  LOGIN_EXPIRED: { zh: '登录已超时或被平台作废，请重新发起。', en: 'The login expired or was cancelled by the platform. Start it again.' },
+  LOGIN_IN_PROGRESS: { zh: '这个平台已有登录在进行中，请先完成或取消那一个。', en: 'A login for this platform is already running. Finish or cancel it first.' },
+  LOGIN_CALLBACK_INCOMPLETE: { zh: '回调地址缺少必要参数，请重新发起登录。', en: 'The callback is missing required parameters. Start the login again.' },
+  LOGIN_CREDENTIAL_INVALID: { zh: '平台返回的凭据无效，请重新登录。', en: 'The platform returned an invalid credential. Sign in again.' },
+  INVALID_LOGIN_REQUEST: { zh: '登录请求无效，请填写账号名称。', en: 'Invalid login request. Enter an account name.' },
+  TOO_MANY_PENDING_LOGINS: { zh: '等待中的登录过多，请先取消一些再试。', en: 'Too many pending logins. Cancel some and try again.' },
+  PLATFORM_UNSUPPORTED: { zh: '平台目录里没有这个条目。', en: 'The catalogue does not contain this platform.' },
+  LOGIN_REQUEST_FAILED: { zh: '平台的授权接口返回了错误状态。', en: 'The platform authorization endpoint returned an error status.' },
+  login_request_failed: { zh: '平台的授权接口返回了错误状态。', en: 'The platform authorization endpoint returned an error status.' },
 };
 export function describeErrorCode(code: string, language: Language): string | undefined {
   return errorMessages[code]?.[language];

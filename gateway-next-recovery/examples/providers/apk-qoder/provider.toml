@@ -4,6 +4,7 @@ id = "apk-qoder"
 name = { default = "Qoder（阿里桌面端，原通义灵码国际版）" }
 group = "client"
 login = "device"
+login_refused = true
 base_url = "https://api1.qoder.sh"
 login_url = "https://www.qoder.com/"
 plugin_id = "qoder"

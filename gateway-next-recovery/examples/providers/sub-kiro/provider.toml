@@ -2,7 +2,7 @@
 # `group` and `login` are this repo's classification of that platform.
 id = "sub-kiro"
 name = { default = "Kiro（AWS CodeWhisperer / Amazon Q）" }
-group = "sub"
+group = "client"
 login = "manual"
 base_url = "https://q.us-east-1.amazonaws.com"
 login_url = "https://kiro.dev/"

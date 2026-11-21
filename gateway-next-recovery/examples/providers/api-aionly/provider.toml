@@ -2,7 +2,7 @@
 # copied from it; `group` and `login` are this repo classification.
 id = "api-aionly"
 name = { default = "AIOnly" }
-group = "official"
+group = "charity"
 login = "manual"
 base_url = "https://api.aiionly.com/v1"
 login_url = "https://maas.aiionly.com/keyApi"

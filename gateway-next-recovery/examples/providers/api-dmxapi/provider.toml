@@ -2,7 +2,7 @@
 # copied from it; `group` and `login` are this repo classification.
 id = "api-dmxapi"
 name = { default = "DMXAPI" }
-group = "official"
+group = "charity"
 login = "manual"
 base_url = "https://www.dmxapi.cn/v1"
 login_url = "https://www.dmxapi.cn/"

@@ -4,6 +4,7 @@ id = "cline"
 name = { default = "Cline（WorkOS 设备码）" }
 group = "client"
 login = "device"
+login_refused = true
 base_url = "https://api.cline.bot/api/v1"
 plugin_id = "cline"
 

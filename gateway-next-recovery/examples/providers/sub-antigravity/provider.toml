@@ -2,7 +2,7 @@
 # copied from it; `group` and `login` are this repo classification.
 id = "sub-antigravity"
 name = { default = "Google Antigravity" }
-group = "sub"
+group = "client"
 login = "manual"
 base_url = "https://daily-cloudcode-pa.googleapis.com"
 login_url = "https://antigravity.google.com"

@@ -4,6 +4,7 @@ id = "wb-gateway-intl"
 name = { default = "WorkBuddy 国际站" }
 group = "client"
 login = "device"
+login_refused = true
 base_url = "https://copilot.tencent.com"
 plugin_id = "wb-gateway-intl"
 

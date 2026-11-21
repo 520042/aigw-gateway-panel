@@ -482,7 +482,7 @@ async fn begin_cline(state: &GatewayContext) -> Result<ClineStart, ApiError> {
             Some(&format!("client_id={}", ClineConnector::WORKOS_CLIENT_ID)),
         )
         .await
-        .map_err(|_| ApiError::new(502, "LOGIN_START_FAILED"))?;
+        .map_err(|error| login_start_error(&error))?;
     let device_code = body
         .get("device_code")
         .and_then(Value::as_str)
@@ -638,6 +638,28 @@ struct Begun {
     flow: ProviderFlow,
 }
 
+/// Turn a failed authorization request into the error the operator can act on.
+///
+/// The distinction matters more than the exact code: a 401/403/404 means the
+/// platform no longer accepts this login from anyone but its own client, so
+/// retrying is pointless and the operator has to paste a credential instead. A 5xx
+/// or a transport failure is worth another attempt. Both used to collapse into
+/// `LOGIN_START_FAILED`, which reads as "the gateway is broken" and sends the
+/// operator to retry a request that will never succeed.
+fn login_start_error(error: &gateway_relay::RelayError) -> ApiError {
+    // 4xx from the platform's own authorization endpoint: it answered, and the
+    // answer was no. Reported as 400 so the response is not marked retryable —
+    // repeating the request cannot change the outcome, and the console would
+    // otherwise offer a retry button that always fails.
+    //
+    // Everything else (5xx, or the 502 that `from_transport` produces when no
+    // answer arrived) stays a 502: the request may work later.
+    match error.status {
+        401 | 403 | 404 | 400 | 422 => ApiError::new(400, "LOGIN_REFUSED_BY_PLATFORM"),
+        _ => ApiError::new(502, "LOGIN_START_FAILED"),
+    }
+}
+
 /// Begin a login for a platform that a catalogue entry describes.
 ///
 /// Both device and QR flows start on the platform's own endpoint; they differ in
@@ -687,7 +709,7 @@ async fn begin_from_catalogue(
             ),
         )
         .await
-        .map_err(|_| ApiError::new(502, "LOGIN_START_FAILED"))?;
+        .map_err(|error| login_start_error(&error))?;
 
     let flow = ProviderFlow {
         token_endpoint: token_endpoint.to_owned(),

@@ -14,6 +14,67 @@
 
 ## 2026-11-21
 
+### 三处分类与登录缺陷：官方 Key 混入转售商、订阅混入客户端反代、客户端反代登录走不通
+
+用户报的三条我都复现了，其中两条是真的，第三条比用户描述的更严重。
+
+#### 一、官方 Key 里混进了第三方转售商（真）
+
+参考项目自己的 notes 里有 12 个源被描述为「聚合网关」，例如 `api-302ai`：「按量付费的聚合网关：一个 Key 覆盖 Claude / GPT / Gemini」。它们的 Key 不是模型厂商签发的，但被 `api-` 前缀机械归进了 official。
+
+判据用 `ProviderGroup::Charity` 自己的定义（「Key 不是厂商签发，服务不承诺可用性」）来分，而不是用「是否聚合」：
+
+| 处置 | 条目 | 理由 |
+|---|---|---|
+| official → charity | 302.AI、AiHubMix、AiOnly、BurnCloud、CherryIN、DMXAPI、ocoolai、ph8、Tokendance（9 个） | 转售别家模型，与模型厂商无合同关系 |
+| 保持 official | Vercel AI Gateway、腾讯云 TokenHub、PPIO（3 个） | 厂商自营的聚合服务，有合同主体 |
+
+official 90 → 81，charity 17 → 26。
+
+#### 二、订阅反代里混进了客户端反代（真）
+
+按 `REQUIREMENTS.md` §1.1 的定义（客户端反代 = 复刻只服务自家客户端的私有协议）判：`sub-antigravity`（cloudcode）、`sub-devin`（devin）、`sub-kiro`（kiro，凭据从客户端导出）三个绑的是客户端协议插件，凭据来自客户端，不是订阅 OAuth 授权。
+
+**只改 group，不改 id**：已有源用 `provider_id` 引用，重命名会静默解除关联。sub 14 → 11，client 32 → 35。
+
+#### 三、客户端反代无法跳转授权（真，且根因不止一个）
+
+逐个实测 5 个「设备登录」平台，**上游本身就在拒绝**：
+
+| 平台 | 上游响应 |
+|---|---|
+| Cline | `401 Unauthorized: Please make sure you're using the latest version of Cline` |
+| Qoder | `404` on `/api/v1/deviceToken/create` |
+| MiniMax | 返回 HTML 错误页，不是 JSON |
+| 腾讯 copilot（2 个） | `400 10001:platform is empty` |
+
+网关原来把这些全部折叠成 `LOGIN_START_FAILED`（502、可重试），于是「平台拒绝」看起来像「网关故障」，操作员会一直点重试。
+
+修了四层：
+
+1. **错误区分**：`device_login_request` 把上游状态带出来，4xx → `LOGIN_REFUSED_BY_PLATFORM`（400，不可重试），5xx/无应答 → `LOGIN_START_FAILED`（502，可重试）。Cline 走的是编译内 connector，单独接上同一个分类函数。
+2. **错误码文案**：11 个登录错误码（`LOGIN_START_FAILED`、`LOGIN_FLOW_UNSUPPORTED`、`LOGIN_EXPIRED`、`LOGIN_IN_REFUSED_BY_PLATFORM` 等）在 `i18n/errors.ts` 里**一条都没有**，全部只显示泛化提示。补齐。
+3. **可操作出口**：失败时不再只给「重试」。平台 4xx 拒绝时显示「改用『手动填凭据』」，并真的打开该平台的凭据表单。目录里加 `login_refused` 字段，5 个平台标注后列表直接显示「登录已被上游拒绝」，点之前就知道。
+4. **订阅 OAuth 完全没入口**（用户没提，我查出来的）：`sub-claude` / `sub-codex` 声明 `login = "oauth"`，但 `login::start` 只接受 `device`/`qr`，前端也只会调它，所以点登录必然 `LOGIN_FLOW_UNSUPPORTED`；真正能用的授权面板所在的页面已不在导航里。后端 `preset_start` 其实**已经支持**任意目录 oauth 平台（实测 `sub-claude`、`sub-codex` 都能生成真实授权 URL），缺的是前端调用。补了授权码流程（打开授权页 → 粘贴平台显示的码 → 完成），并把 `PresetPlatform` 从 `'claude_code'` 放开为 `string`。
+
+#### 顺带修的两个真 bug
+
+- **抽屉搜索跨分类**：搜索时列表被限制在「第一个有命中的分类」里，搜 `MiniMax` 只显示 official 的 2 条，`minimax`（客户端反代）被静默丢弃。改为搜索结果跨分类，并给每行标出所属分类。
+- **两个搜索框同名**：页面搜索和抽屉搜索都用 `aria-label="搜索名称、地址或模型 ID"`，读屏无法区分，脚本也会驱动到被遮住的那个。抽屉改为「在平台目录里搜索」+ `data-testid="drawer-search"`。这一条是我自己测试时踩到的——`fill` 一直没反应，查出是命中了页面那个输入框。
+
+证据：
+- `verify` `REAL_EXIT=0`：前端 **229 tests / 32 files**（新增 2 项：跨分类搜索、拒绝登录徽章），Rust 全绿（新增 4 项不变量：客户端协议必属 client、转售商不得为 official、厂商自营聚合保留 official、拒绝标记不得改写 login 种类）。
+- API 实测分组：official 81 / sub 11 / client 35 / charity 26 / free 4 / custom 0，合计 **157**，`skipped: []`。
+- 登录状态实测：cline / apk-qoder / minimax / wb-gateway 均 `LOGIN_REFUSED_BY_PLATFORM retryable=false`。
+- 浏览器实测（412×915）：Cline 抽屉显示完整中文解释 + 「改用『手动填凭据』」按钮，点击后 `form: true`；`sub-claude` 抽屉生成真实授权 URL 并出现授权码输入框。
+- `ui-audit` 412×915 / 1440×900 / 761×900 三视口全 PASS（5 页 + 4 抽屉）。
+- 截图：`.local/login/M1-client.png`、`M2-sub.png`、`M3-cline-refused.png`、`M4-manual-form.png`、`N1-oauth-claude.png`。
+
+剩余（真实、未修）：
+- **这 5 个平台的自动登录在修好之前无法使用**：上游已拒绝，不是网关能绕过的。目前给出的路径是「手动粘贴客户端里的令牌」，这需要用户自己有对应客户端账号。
+- `sub-copilot`、`sub-grok`、`sub-kimi`、`sub-zcode` 等声明 `login = "manual"` 但 notes 里写了设备码/OAuth 流程 —— 它们的 `login` 比实际保守（手动可行，自动未接），未改动。
+- 目录里 `free-*` 公益站与转售商同组，名称已改为「第三方中转」以覆盖两类。
+
 ### 「自定义」重做成三个字段，并为它补上 Anthropic 出站协议
 
 用户的原话是判据：「我要的自定义，你看看我们的记录，我说的是只需要选择协议、端点和 APIKey」。记录（`.workbuddy/memory/2026-10-19.md:58`）写的是「名称/协议(OpenAI兼容|Anthropic协议)/URL/Key → 保存并同步模型」。

@@ -198,7 +198,16 @@ export interface EndpointProbe {
 export interface ErrorBody { error: { code: string; message: string; request_id: string; retryable: boolean } }
 
 /** Preset platform connector that ships with fixed endpoints (e.g. claude_code). */
-export type PresetPlatform = 'claude_code';
+/**
+ * A platform the authorization-code flow can start.
+ *
+ * Deliberately not a closed union: the endpoint resolves the name against the
+ * provider catalogue first and a compiled-in connector second, so any platform
+ * whose manifest declares `login = "oauth"` works. Typing it as `'claude_code'`
+ * forced the console to treat every catalogue OAuth platform (sub-claude,
+ * sub-codex) as unsupported even though the backend handled them.
+ */
+export type PresetPlatform = string;
 
 /** Platforms whose own device/redirect login this build implements. */
 export type ProviderLoginId = string;
@@ -260,6 +269,9 @@ export interface Provider {
   base_url: string; login_url?: string | null; plugin_id: string;
   login_params?: ProviderLoginParams | null;
   models?: string[]; note?: LocalizedText | null;
+  /** The platform's own authorization endpoint refuses the driven flow, verified
+   *  by calling it. The console says so before the operator clicks "log in". */
+  login_refused?: boolean;
 }
 export interface SkippedProvider { manifest: string; code: string }
 export interface ProviderList { providers: Provider[]; skipped: SkippedProvider[] }

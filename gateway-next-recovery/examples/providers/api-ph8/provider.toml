@@ -2,7 +2,7 @@
 # copied from it; `group` and `login` are this repo classification.
 id = "api-ph8"
 name = { default = "PH8" }
-group = "official"
+group = "charity"
 login = "manual"
 base_url = "https://ph8.co/v1"
 login_url = "https://ph8.co/apiKey"

@@ -2,7 +2,7 @@
 # copied from it; `group` and `login` are this repo classification.
 id = "api-302ai"
 name = { default = "302.AI 聚合 API" }
-group = "official"
+group = "charity"
 login = "manual"
 base_url = "https://api.302.ai/v1"
 login_url = "https://dash.302.ai/apis/list"

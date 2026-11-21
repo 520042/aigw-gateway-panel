@@ -174,6 +174,7 @@ for (i, j) if (intersect(kids[i], kids[j])) report('sibling overlap');
 | `flex: 1 1 auto` 用在内容区 | 短内容把空白撑满整屏（4 项分类下自定义行被钉在底部，中间空 400px） | 用 `flex: 0 1 auto`：内容要多少给多少，不够时才收缩滚动 |
 | `cd` 不跨 Bash 调用保留 | `build.ps1` 报"找不到文件"，`REAL_EXIT=127` | 每条命令都 `cd` 到仓库根，或全程用绝对路径 |
 | 把 `findBy*` 的 1s 默认超时当结论 | 与编译并行时偶发失败、单跑必过，机器负载决定成败 | 断言与"快慢"无关时显式放宽 `{ timeout: 5000 }`，别让它冒充 flake |
+| 同一 `aria-label` 出现在两处 | Playwright 的 `fill` / 原生 setter 会命中文档里第一个匹配，可能正是被模态遮住的页面级输入框，于是"搜索没反应"——实际是驱动错了元素 | 给每个输入框唯一 `data-testid`；同名 `aria-label` 本身也是读屏缺陷 |
 | 用翻译过的 `aria-label` 定位按钮 | 审计脚本找关闭按钮用了 `aria-label`，而它是 `关闭`/`Close` —— 一条都没匹配到，抽屉永远关不掉，后续步骤全报 "did not open"，看着像 UI 坏了 | 交互元素要自带 `data-testid`；`aria-label` 是给人和读屏用的，会随语言变 |
 | 用 `:last-of-type` 选"最后一个按钮" | `.drawer-tools` 里语言 `<select>` 之后的主题按钮才是最后一个 `<button>`，选中的不是关闭按钮 | 别靠结构猜，加稳定的 testid |
 | 审计步骤依赖上一步的界面状态 | 清理逻辑生效后，靠"抽屉还开着"的步骤立刻变成 "did not open"——失败在前置条件 | 每个步骤自己打开它需要的界面 |

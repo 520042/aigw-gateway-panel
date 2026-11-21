@@ -4,6 +4,7 @@ id = "minimax"
 name = { default = "MiniMax Code（网页版·设备码）" }
 group = "client"
 login = "device"
+login_refused = true
 base_url = "https://agent.minimax.cn/v1"
 login_url = "https://account.minimax.cn"
 plugin_id = "monkeycode"

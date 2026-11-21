@@ -94,10 +94,51 @@ describe('platform catalogue', () => {
     await openDrawer();
     // `sub-one` is not in the currently shown category. Searching must switch to
     // it rather than reporting "no matches" while it sits one click away.
-    fireEvent.change(screen.getByLabelText('搜索名称、地址或模型 ID'), { target: { value: 'Sub One' } });
-    // Same label as the page search: one name for one action.
+    // Located by test id: the drawer search and the page search used to share one
+    // aria-label, which made them indistinguishable to a screen reader and let a
+    // script drive the hidden one. They are different scopes and now say so.
+    fireEvent.change(screen.getByTestId('drawer-search'), { target: { value: 'Sub One' } });
     expect(await screen.findByTestId('drawer-provider-sub-one')).toBeTruthy();
     expect(screen.queryByTestId('drawer-provider-api-one')).toBeNull();
+  });
+
+  it('shows every match across categories when searching, labelled with its category', async () => {
+    // A search used to be narrowed to whichever category the first hit landed in,
+    // so typing "MiniMax" showed the two official entries and silently dropped the
+    // client-relay platform of the same name — it sat in a category the strip had
+    // not switched to. A search promises "these match"; a category is for browsing.
+    vi.spyOn(api, 'sources').mockResolvedValue([]);
+    vi.spyOn(api, 'providers').mockResolvedValue({
+      providers: [
+        provider({ id: 'api-minimax', name: { default: 'MiniMax API' }, group: 'official' }),
+        provider({ id: 'minimax', name: { default: 'MiniMax Code' }, group: 'client', login: 'device' }),
+      ],
+      skipped: [],
+    });
+    vi.spyOn(api, 'providerGroups').mockResolvedValue([]);
+    mount();
+    await openDrawer();
+    fireEvent.change(screen.getByTestId('drawer-search'), { target: { value: 'MiniMax' } });
+    expect(await screen.findByTestId('drawer-provider-api-minimax')).toBeTruthy();
+    // The one in the other category is present too.
+    expect(screen.getByTestId('drawer-provider-minimax')).toBeTruthy();
+  });
+
+  it('marks a platform whose own endpoint refuses the driven login', async () => {
+    // The badge is the only warning before the operator clicks. A platform that
+    // says "device login" and then answers 401 is worse than one that says so.
+    vi.spyOn(api, 'sources').mockResolvedValue([]);
+    vi.spyOn(api, 'providers').mockResolvedValue({
+      providers: [provider({ id: 'cline', name: { default: 'Cline' }, group: 'client', login: 'device', login_refused: true })],
+      skipped: [],
+    });
+    vi.spyOn(api, 'providerGroups').mockResolvedValue([]);
+    mount();
+    await openDrawer();
+    const row = await screen.findByTestId('drawer-provider-cline');
+    expect(row.textContent).toContain('登录已被上游拒绝');
+    // And not the promise of a working device login.
+    expect(row.textContent).not.toContain('设备码');
   });
 
   it('routes a driven platform to its login and a keyed one to the form', async () => {

@@ -227,6 +227,16 @@ pub struct Provider {
     /// Free-form operator note, surfaced verbatim in the console.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<Localized>,
+    /// The platform's own authorization endpoint refuses the driven flow.
+    ///
+    /// A fact about the platform, recorded after measuring it — not a guess. It
+    /// exists so the console can say so *before* the operator clicks "log in", and
+    /// so a click that fails can explain itself instead of looking like a gateway
+    /// fault. The `login` kind stays `device`/`qr`: that is still how the platform's
+    /// own client obtains a credential, which is what the operator has to reproduce
+    /// by hand.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub login_refused: bool,
 }
 
 /// Display text with an optional Chinese translation, matching the plugin
@@ -569,6 +579,7 @@ mod tests {
             id: id.into(),
             name: Localized::new("Platform"),
             group: ProviderGroup::Official,
+            login_refused: false,
             login: LoginKind::Manual,
             base_url: "https://api.example/v1".into(),
             login_url: Some("https://example/login".into()),
@@ -770,17 +781,129 @@ mod catalog_tests {
     #[test]
     fn every_provider_group_is_represented() {
         let catalog = shipped();
-        for group in [
-            ProviderGroup::Official,
-            ProviderGroup::Sub,
-            ProviderGroup::Client,
-            ProviderGroup::Free,
-        ] {
+        for group in ProviderGroup::ALL {
+            // `custom` is the operator's own endpoint, not a catalogue entry.
+            if group == ProviderGroup::Custom {
+                continue;
+            }
             assert!(
                 catalog.providers().iter().any(|p| p.group == group),
                 "no shipped provider in group {}",
                 group.as_str()
             );
+        }
+    }
+
+    /// A client-protocol adapter is what makes something a client reverse proxy.
+    ///
+    /// `REQUIREMENTS.md` §1.1 defines the class by *what the gateway reproduces*:
+    /// the protocol an upstream serves only to its own client. A source bound to one
+    /// of those adapters is therefore a client relay no matter what its id prefix
+    /// says — `sub-antigravity`, `sub-devin` and `sub-kiro` were filed under
+    /// subscription purely because of the `sub-` prefix, and the operator reported
+    /// exactly that ("订阅反代里混了客户端反代的").
+    #[test]
+    fn a_client_protocol_adapter_is_never_filed_as_a_subscription() {
+        const CLIENT_PROTOCOLS: [&str; 3] = ["cloudcode", "devin", "kiro"];
+        let catalog = shipped();
+        for provider in catalog.providers() {
+            if !CLIENT_PROTOCOLS.contains(&provider.plugin_id.as_str()) {
+                continue;
+            }
+            assert_eq!(
+                provider.group,
+                ProviderGroup::Client,
+                "{} is bound to the {} client protocol but filed as {}",
+                provider.id,
+                provider.plugin_id,
+                provider.group.as_str()
+            );
+        }
+    }
+
+    /// An "official key" must come from the company that runs the model.
+    ///
+    /// The reference project's own notes describe several entries as aggregator
+    /// gateways: the key is real, but it is issued by a reseller, so quota, billing
+    /// and availability are not the model vendor's. The operator reported these as
+    /// "官方 key 里还有不是正规官方的". Vendors that run their own aggregation
+    /// (Vercel, Tencent MaaS, PPIO) stay: they operate the endpoint they sell.
+    #[test]
+    fn a_reseller_is_not_filed_as_an_official_key() {
+        const RESELLERS: [&str; 9] = [
+            "api-302ai",
+            "api-aihubmix",
+            "api-aionly",
+            "api-burncloud",
+            "api-cherryin",
+            "api-dmxapi",
+            "api-ocoolai",
+            "api-ph8",
+            "api-tokendance",
+        ];
+        let catalog = shipped();
+        for id in RESELLERS {
+            let provider = catalog
+                .get(id)
+                .unwrap_or_else(|| panic!("{id} is no longer in the catalogue"));
+            assert_eq!(
+                provider.group,
+                ProviderGroup::Charity,
+                "{id} resells other vendors' models and must not be an official key"
+            );
+        }
+        // The vendor-run aggregators are the counter-example: they belong where they
+        // are, and a future "move every aggregator" sweep must not take them.
+        for id in ["api-gateway", "api-tokenhub", "api-ppio"] {
+            let provider = catalog
+                .get(id)
+                .unwrap_or_else(|| panic!("{id} is no longer in the catalogue"));
+            assert_eq!(
+                provider.group,
+                ProviderGroup::Official,
+                "{id} is vendor-run"
+            );
+        }
+    }
+
+    /// A platform whose login endpoint refuses the flow says so, and its `login`
+    /// kind stays what the platform's own client uses — the flag records a measured
+    /// fact, it does not rewrite how the credential is obtained.
+    #[test]
+    fn a_refused_login_is_flagged_without_rewriting_the_login_kind() {
+        let catalog = shipped();
+        let flagged: Vec<&str> = catalog
+            .providers()
+            .iter()
+            .filter(|provider| provider.login_refused)
+            .map(|provider| provider.id.as_str())
+            .collect();
+        // Measured 2026-11-21: each of these answered 4xx to its own authorization
+        // request (Cline 401, Qoder 404, MiniMax an error page, Tencent 400).
+        for id in [
+            "cline",
+            "apk-qoder",
+            "minimax",
+            "wb-gateway",
+            "wb-gateway-intl",
+        ] {
+            assert!(flagged.contains(&id), "{id} must be flagged as refused");
+            let provider = catalog.get(id).unwrap();
+            assert_ne!(
+                provider.login,
+                crate::providers::LoginKind::Manual,
+                "{id} still needs login params: the flag does not change how the                  credential is obtained, only whether the gateway can drive it"
+            );
+        }
+        // A manual platform must never carry the flag: nothing to refuse.
+        for provider in catalog.providers() {
+            if provider.login == crate::providers::LoginKind::Manual {
+                assert!(
+                    !provider.login_refused,
+                    "{} is manual; there is no driven flow to refuse",
+                    provider.id
+                );
+            }
         }
     }
 }

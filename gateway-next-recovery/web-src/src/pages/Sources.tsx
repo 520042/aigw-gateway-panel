@@ -213,7 +213,11 @@ export function SourcesPage() {
     />}
     {login && <LoginDrawer provider={login} name={login.name.default}
       onClose={() => setLogin(null)}
-      onAuthorized={() => { setLogin(null); setSaved(true); void query.refetch(); }} />}
+      onAuthorized={() => { setLogin(null); setSaved(true); void query.refetch(); }}
+      /* The platform refused the driven flow, so open the credential form for the
+         same platform. The operator still has to obtain the token themselves; the
+         point is that the next step exists instead of a dead end. */
+      onUseManual={() => { const provider = login; setLogin(null); setPreset(provider); setEditing('new'); }} />}
     <GrantPanel />
     <RoutePanel />
   </div>;

@@ -412,6 +412,11 @@ tbody tr:last-child td { border-bottom: 0; }
 .protocol-choice strong { font-size: 13px; font-weight: 600; }
 .protocol-choice.active strong { color: var(--accent-text); }
 .protocol-choice .hint { font-size: 10px; line-height: 1.35; word-break: break-word; }
+/* A dead-end failure offers a different action, not a retry. Separated from the
+   error notice so the two are not read as one block of bad news. */
+.login-alternative { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 12px; border: 1px solid var(--border-strong); border-radius: 9px; background: var(--surface-subtle); }
+.login-alternative .hint { margin: 0; }
+
 /* The model fetch is an action with a result, not a field: it sits on its own row
    so the status text can wrap under the button on a narrow screen. */
 .custom-endpoint-models { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }

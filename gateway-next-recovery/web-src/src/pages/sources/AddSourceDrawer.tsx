@@ -69,7 +69,16 @@ export function AddSourceDrawer({ providers, linked, onPick, onCustom, onClose }
     return byGroup.find(entry => entry.items.length > 0)?.group ?? 'official';
   }, [byGroup, group, lower]);
 
-  const items = byGroup.find(entry => entry.group === active)?.items ?? [];
+  // While searching, the list is every match regardless of category.
+  //
+  // Filtering by the auto-selected category hid real matches: typing "MiniMax"
+  // showed only the two official entries and silently dropped the `minimax`
+  // client-relay platform, because it sits in a category the strip had not
+  // switched to. A search promises "these are the platforms matching what you
+  // typed"; a category is what you browse when you have not typed anything.
+  const items = lower.length > 0
+    ? matched
+    : byGroup.find(entry => entry.group === active)?.items ?? [];
   // The largest category holds 90 platforms. An unbounded list inside a drawer is
   // the same "everything at once" problem the drawer was meant to solve, just in a
   // narrower column, so it is bounded and the search box is the way to the rest.
@@ -101,7 +110,11 @@ export function AddSourceDrawer({ providers, linked, onPick, onCustom, onClose }
 
       <label className="search-field">
         <Search size={16} />
-        <input aria-label={t('searchSources')} placeholder={t('searchSources')} value={needle} onChange={event => setNeedle(event.target.value)} />
+        {/* A distinct name from the page-level source search. Both used to carry the
+            same `aria-label`, so the two inputs were indistinguishable to a screen
+            reader — and a script locating "the search box" silently drove the one
+            behind the modal instead of this one. */}
+        <input data-testid="drawer-search" aria-label={t('searchCatalogue')} placeholder={t('searchSources')} value={needle} onChange={event => setNeedle(event.target.value)} />
       </label>
 
       <div className="drawer-body">
@@ -151,10 +164,18 @@ export function AddSourceDrawer({ providers, linked, onPick, onCustom, onClose }
                     <code>{sanitize(provider.id)}</code>
                   </span>
                   <span className="drawer-item-meta">
+                    {/* A search result can come from any category, so it says which
+                        one — otherwise the mixed list has no context at all. */}
+                    {lower.length > 0 && <Badge tone="neutral">{t(GROUP_LABEL[groupOf(provider)])}</Badge>}
                     {count > 0 && <Badge tone="accent">{t('providerLinkedCount', { count })}</Badge>}
-                    <Badge tone={provider.login === 'none' ? 'neutral' : driven ? 'good' : 'warning'}>
-                      {t(LOGIN_LABEL[provider.login])}
-                    </Badge>
+                    {/* A platform whose own authorization endpoint refuses this flow
+                        says so here: a badge that promises "device login" and then
+                        fails on click is worse than no badge at all. */}
+                    {provider.login_refused
+                      ? <Badge tone="warning">{t('loginRefusedBadge')}</Badge>
+                      : <Badge tone={provider.login === 'none' ? 'neutral' : driven ? 'good' : 'warning'}>
+                        {t(LOGIN_LABEL[provider.login])}
+                      </Badge>}
                   </span>
                 </button>;
               })}

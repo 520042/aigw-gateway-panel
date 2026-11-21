@@ -1546,7 +1546,17 @@ impl OpenAiRelay {
         if !status.is_success() {
             // The body is not echoed: it can contain account state, and the
             // caller only needs to know the exchange did not succeed.
-            return Err(RelayError::new("login_request_failed", 502, false));
+            //
+            // The upstream status is carried in `status` so the caller can tell
+            // "the platform refused this login" (401/403/404 — no retry will help,
+            // the operator must paste a credential instead) from "the endpoint did
+            // not answer" (5xx/timeout — worth retrying). Collapsing both into one
+            // code made every client-reverse-proxy login look like a gateway fault.
+            return Err(RelayError::new(
+                "login_request_failed",
+                status.as_u16(),
+                status.is_server_error(),
+            ));
         }
         let bytes = read_bounded(response, MAX_MODELS_BYTES).await?;
         serde_json::from_slice(&bytes).map_err(|_| RelayError::invalid_response())

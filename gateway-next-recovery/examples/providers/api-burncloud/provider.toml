@@ -2,7 +2,7 @@
 # copied from it; `group` and `login` are this repo classification.
 id = "api-burncloud"
 name = { default = "BurnCloud" }
-group = "official"
+group = "charity"
 login = "manual"
 base_url = "https://ai.burncloud.com/v1"
 login_url = "https://ai.burncloud.com/token"
