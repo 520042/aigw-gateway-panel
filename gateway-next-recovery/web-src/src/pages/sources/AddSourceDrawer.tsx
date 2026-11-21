@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronRight, Search } from 'lucide-react';
 import type { Provider, ProviderGroup } from '../../lib/types';
 import { usePreferences } from '../../components/Preferences';
@@ -74,11 +74,28 @@ export function AddSourceDrawer({ providers, linked, onPick, onCustom, onClose }
   // the same "everything at once" problem the drawer was meant to solve, just in a
   // narrower column, so it is bounded and the search box is the way to the rest.
   const [showAll, setShowAll] = useState(false);
+  const strip = useRef<HTMLElement>(null);
   const shown = showAll || lower.length > 0 ? items : items.slice(0, PLATFORMS_PER_PAGE);
   const hidden = items.length - shown.length;
 
   // Same `Drawer` shell as the form it leads to: Escape, focus trap and scroll lock
   // live in one place instead of being re-implemented per panel.
+  /**
+   * Keep the selected chip visible.
+   *
+   * On a phone the strip scrolls sideways, and a category picked from a scrolled
+   * position stayed off-screen: the list showed one category's platforms while the
+   * strip appeared to have a different one selected, which reads as a wrong
+   * selection rather than a scrolled one. Only `inline: 'nearest'` is used, so a
+   * already-visible chip does not move and the strip does not jump on every render.
+   */
+  useEffect(() => {
+    const node = strip.current?.querySelector<HTMLElement>('[aria-current="true"]');
+    // Guarded: jsdom does not implement scrollIntoView, and a throw here would take
+    // the whole drawer down in tests for a purely visual concern.
+    node?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  }, [active]);
+
   return <Drawer title={t('addSource')} onClose={onClose} wide testId="add-source-drawer">
       <p className="hint">{t('addSourceDrawerHint')}</p>
 
@@ -91,7 +108,7 @@ export function AddSourceDrawer({ providers, linked, onPick, onCustom, onClose }
         {/* Step one: the category. A charity relay needs a key and a free lane
             needs nothing, so the category is what tells the operator what they
             are about to be asked for. */}
-        <nav className="drawer-groups" aria-label={t('providerCategories')}>
+        <nav className="drawer-groups" aria-label={t('providerCategories')} ref={strip}>
           {byGroup.map(({ group: entry, items: groupItems }) => <button
             key={entry}
             type="button"

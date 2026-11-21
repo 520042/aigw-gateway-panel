@@ -484,6 +484,13 @@ tbody tr:last-child td { border-bottom: 0; }
 /* The form inside a drawer manages its own scrolling; the drawer is the scroller,
    so the form must not add a second one. */
 .drawer > form { display: flex; flex-direction: column; gap: 14px; min-height: 0; }
+/* Only the two scroll regions grow. Every other child of the drawer keeps its
+   natural height, otherwise the free space is handed out to whichever flex item
+   happens to be there — which is how the search field stretched to 522px and left
+   a screen of blank space above the category strip when a short category was
+   selected. */
+.drawer > .hint, .drawer > .search-field, .drawer > .drawer-head, .drawer > .actions { flex: none; }
+.drawer > .drawer-body { flex: 1 1 auto; min-height: 0; }
 .drawer .modal-body { padding: 0; overflow: visible; }
 
 @media (max-width: 760px) {
