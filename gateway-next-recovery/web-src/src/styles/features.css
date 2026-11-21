@@ -399,6 +399,24 @@ tbody tr:last-child td { border-bottom: 0; }
   .drawer-custom-row { width: calc(100% - var(--drawer-rail) - var(--drawer-rail-gap)); margin-left: auto; }
 }
 .drawer-custom-row:hover { background: var(--surface-hover); border-color: var(--accent); }
+/* ── Custom endpoint: a three-field form ────────────────────────────────────
+   The protocol is a pair of cards rather than a <select>: the two options differ
+   in path, credential header and body shape, and a one-line dropdown cannot say
+   that. The hint under each name is the only place the operator can see what
+   "Anthropic" actually changes. */
+.protocol-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; }
+.protocol-choice { display: flex; flex-direction: column; gap: 3px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface-subtle); color: var(--text); text-align: left; cursor: pointer; min-width: 0; }
+.protocol-choice:hover { border-color: var(--border-strong); background: var(--surface-hover); }
+.protocol-choice:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.protocol-choice.active { border-color: var(--accent); background: var(--accent-soft); }
+.protocol-choice strong { font-size: 13px; font-weight: 600; }
+.protocol-choice.active strong { color: var(--accent-text); }
+.protocol-choice .hint { font-size: 10px; line-height: 1.35; word-break: break-word; }
+/* The model fetch is an action with a result, not a field: it sits on its own row
+   so the status text can wrap under the button on a narrow screen. */
+.custom-endpoint-models { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.custom-endpoint-models .hint { margin: 0; }
+
 .drawer-custom-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .drawer-custom-row > svg { flex-shrink: 0; color: var(--muted); }
 /* The list is the scroll region, not the drawer.

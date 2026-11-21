@@ -148,7 +148,9 @@ describe('protected session teardown', () => {
     // The add button opens the picker, not a form: the form's shape depends on
     // the platform, so there is nothing to fill until one is chosen.
     fireEvent.click(await screen.findByTestId('drawer-custom'));
-    fireEvent.change(await screen.findByTestId('source-name'), { target: { value: 'private draft' } });
+    // The custom endpoint's own drawer: protocol, address, key. A typed address is
+    // the draft this test checks is destroyed by logging out.
+    fireEvent.change(await screen.findByTestId('custom-endpoint-url'), { target: { value: 'https://draft.example/v1' } });
     navigate('keys');
     await screen.findByTestId('key-label');
     fetchMock.mockImplementation(async (path, init) => {
@@ -166,7 +168,10 @@ describe('protected session teardown', () => {
     expectLocked(); expect(signal?.aborted).toBe(true);
     expect(adminToken()).toBe(''); expect(window.sessionStorage.getItem('gateway.console.admin')).toBeNull();
     expect(screen.queryByRole('dialog', { hidden: true })).toBeNull();
-    expect(document.querySelector('[data-testid="source-name"]')).toBeNull();
+    // The draft's address, protocol and key must all be gone with the component.
+    expect(document.querySelector('[data-testid="custom-endpoint-url"]')).toBeNull();
+    expect(document.querySelector('[data-testid="custom-endpoint-key"]')).toBeNull();
+    expect(document.querySelector('[data-testid="custom-endpoint-drawer"]')).toBeNull();
     expect(queryClient.getQueryCache().getAll()).toHaveLength(0);
     expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
     await act(async () => { pending.resolve('old private data'); });
@@ -184,7 +189,12 @@ describe('protected session teardown', () => {
     navigate('sources');
     fireEvent.click(await screen.findByTestId('source-add', {}, { timeout: 5000 }));
     fireEvent.click(await screen.findByTestId('drawer-custom', {}, { timeout: 5000 }));
-    expect((await screen.findByTestId('source-name', {}, { timeout: 5000 }) as HTMLInputElement).value).toBe('');
+    // The custom endpoint has its own three-field drawer, so "the draft is gone"
+    // is asserted on the fields that drawer actually has. Asserting on
+    // `source-name` here would test the old shared form and pass for the wrong
+    // reason once that form stopped being what this entry point opens.
+    expect((await screen.findByTestId('custom-endpoint-url', {}, { timeout: 5000 }) as HTMLInputElement).value).toBe('');
+    expect((await screen.findByTestId('custom-endpoint-key', {}, { timeout: 5000 }) as HTMLInputElement).value).toBe('');
     expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1);
   });
   it('fails closed on a protected mutation 401 and never replays it after reauthentication', async () => {

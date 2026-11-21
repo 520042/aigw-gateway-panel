@@ -174,6 +174,10 @@ for (i, j) if (intersect(kids[i], kids[j])) report('sibling overlap');
 | `flex: 1 1 auto` 用在内容区 | 短内容把空白撑满整屏（4 项分类下自定义行被钉在底部，中间空 400px） | 用 `flex: 0 1 auto`：内容要多少给多少，不够时才收缩滚动 |
 | `cd` 不跨 Bash 调用保留 | `build.ps1` 报"找不到文件"，`REAL_EXIT=127` | 每条命令都 `cd` 到仓库根，或全程用绝对路径 |
 | 把 `findBy*` 的 1s 默认超时当结论 | 与编译并行时偶发失败、单跑必过，机器负载决定成败 | 断言与"快慢"无关时显式放宽 `{ timeout: 5000 }`，别让它冒充 flake |
+| 用翻译过的 `aria-label` 定位按钮 | 审计脚本找关闭按钮用了 `aria-label`，而它是 `关闭`/`Close` —— 一条都没匹配到，抽屉永远关不掉，后续步骤全报 "did not open"，看着像 UI 坏了 | 交互元素要自带 `data-testid`；`aria-label` 是给人和读屏用的，会随语言变 |
+| 用 `:last-of-type` 选"最后一个按钮" | `.drawer-tools` 里语言 `<select>` 之后的主题按钮才是最后一个 `<button>`，选中的不是关闭按钮 | 别靠结构猜，加稳定的 testid |
+| 审计步骤依赖上一步的界面状态 | 清理逻辑生效后，靠"抽屉还开着"的步骤立刻变成 "did not open"——失败在前置条件 | 每个步骤自己打开它需要的界面 |
+| 新增抽屉没加进探针的扫描范围 | 探针仍指向旧抽屉，扫到背后页面，报 13 条"被遮挡"，而抽屉本身画得没问题 | 新面板必须同时加进 `DRAWERS` 和 `panelSelector` 两处 |
 | 只看进程数不看父子关系 | "只有 1 支 supervisor"是把父子两个 pid 数成两支 | 用 `ParentProcessId` 认出同一支；隧道占用者用 `Win32_Process.CreationDate` 找 |
 | 隧道报 `host already connected` | 以为是云端会话没释放，其实本机还有个**旧 supervisor 在持有隧道** | 先列 `devbridge.exe` 的父进程，确认占用者，再决定是等还是接管；不要叠加新 supervisor |
 

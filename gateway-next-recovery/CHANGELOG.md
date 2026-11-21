@@ -14,6 +14,50 @@
 
 ## 2026-11-21
 
+### 「自定义」重做成三个字段，并为它补上 Anthropic 出站协议
+
+用户的原话是判据：「我要的自定义，你看看我们的记录，我说的是只需要选择协议、端点和 APIKey」。记录（`.workbuddy/memory/2026-10-19.md:58`）写的是「名称/协议(OpenAI兼容|Anthropic协议)/URL/Key → 保存并同步模型」。
+
+**我错在哪**：上一版把 `onCustom` 接到 `SourceForm` 并把 `preset` 置空，于是「自定义」得到的是完整上游表单——名称、适配插件、接口地址、API Key、模型 ID、模型验证、启用开关。这跟「手动录入上游」逐字重复，用户一眼就看出来：「跟我的其他地方的功能不是重复的吗？你为什么老偷懒呢」。
+
+**新实现**：`web-src/src/pages/sources/CustomEndpointDrawer.tsx`，只有三项。
+
+| 项 | 形式 |
+|---|---|
+| 协议 | 两张卡片：`OpenAI 兼容` / `Anthropic`，各带一行「实际会怎么发」 |
+| 端点地址 | 一个 URL 输入框，切换协议时若为空则预填该协议的官方 origin |
+| API Key | 一个密码框 |
+
+其余全部派生：名称取主机名（非默认端口才带端口）、`plugin_id` 由协议决定、`enabled` 恒真、`allow_private` 恒假、模型不发送而是在保存后拉取（抽屉里也有手动拉取按钮）。
+
+**协议选项不能只是文案**。原来网关只有 OpenAI 兼容出站，Anthropic 只有入站（`/v1/messages` 转 OpenAI）。要放这个选项就得真有实现，否则就是 `REQUIREMENTS.md` §4 禁止的能力谎报。因此新增：
+
+- `crates/gateway-relay/src/adapters/anthropic.rs`：请求体（`system` 提顶层、`max_tokens` 必需、工具用 `input_schema`、工具结果转 `tool_result` 块）、SSE 具名事件读取、`end_turn/stop_sequence → stop`、`refusal → content_filter`、用量读取。17 个单元测试。
+- `examples/plugins/anthropic/plugin.toml`：`chat_path = "v1/messages"`、`auth_placement = "header"` + `auth_header = "x-api-key"`、`api_version_header = "anthropic-version"`、`builtin_id = "anthropic"`。
+- `adapters/mod.rs`：注册进 `builtin()` 与 `builtin_ids()`。
+
+**端到端实测**（本地假上游，非真实厂商）：上游收到 `POST /v1/messages`、`x-api-key: sk-ant-test`、`authorization: null`、`anthropic-version: 2023-06-01`，请求体 `{"max_tokens":16,"messages":[{"content":[{"text":"hi","type":"text"}],"role":"user"}],"model":"…","stream":true,"system":"Be terse."}`；网关回给 OpenAI 客户端 `finish_reason: stop`、`content: "Hello."`。
+
+**顺带修掉一个通用缺陷**：`aggregate.rs` 用 `self.usage = usage` 整体覆盖。Anthropic 的 `input_tokens` 在 `message_start`、`output_tokens` 在 `message_delta`，第二次把第一次冲掉，于是每条回复的 `prompt_tokens` 都是 `null`——看起来像「该平台不报用量」，实际是这里丢了。改为按字段合并并派生 `total_tokens`，实测从 `null` 变为 `9`（输入 9 + 输出 3 = 总 12）。补了 `usage_reported_across_two_frames_is_merged_not_replaced`。
+
+**同时修了 `ui-audit` 三处自身缺陷**（都是这次新增抽屉步骤暴露的）：
+
+1. 清理语句按 `aria-label` 找关闭按钮，而那个标签是翻译过的（`关闭`/`Close`），什么都没匹配到 → 抽屉一直开着 → 后续步骤全部失败。给 `Drawer` 加了 `data-testid="drawer-close"`（顺带修掉用 `:last-of-type` 却选中主题按钮的问题）。
+2. 每个步骤都改为自己打开需要的抽屉：原来的步骤依赖上一步的抽屉还开着，清理一旦生效就报「did not open」——失败在步骤的前置条件，不在 UI。
+3. 探针的扫描范围只认 `source-form-drawer`/`add-source-drawer`，新抽屉没列进去，于是扫到背后的页面，报了 13 条「被遮挡」。补上选择器后归零。
+
+证据：
+- `verify` `REAL_EXIT=0`：前端 **227 tests / 32 files**、Rust 416 项、40 API paths / 49 operations。
+- `ui-audit` 412×915、1440×900、761×900 三视口全 PASS，含 5 页 + 4 抽屉（新增 `drawer-custom-endpoint`）。
+- 浏览器实测：`fieldCount: 2`、`hasNameField: false`、协议切换预填 `https://api.anthropic.com`、拉取模型真实失败时如实显示 `upstream_forbidden`。
+- 截图：`.local/custom/K-{phone,desktop}-{1-open,2-anthropic,3-probe}.png`。
+- 需求固化：新增 `REQUIREMENTS-LEDGER.md`（R1–R11 + 走偏记录），内含本轮两条走偏条目。
+
+剩余：
+- **无真实 Anthropic 或第三方 Anthropic 兼容代理凭据，未做真实验收**（已在适配器注释、清单注释和台账 R5 三处写明）。
+- 工具调用的 `input_json_delta` 分片参数未组装：`read` 是无状态单帧函数，拿不到跨帧累加；`content_block_start` 给出的工具名与 id 是可靠的，完整参数需非流式回复。已写在适配器注释里，不谎称支持。
+- 测试用的源与客户端密钥已删除（204），假上游进程已停止。
+
 ### 自定义入口：被列表溢出压住，又被剩余空间甩到底部
 
 操作员两次指出「自定义」不对：先是它作为分类条里的一个 chip，点开就离开列表、手机上还滚出屏幕；我把它移进列表，测得 `top: 928`、`inView: false`（要滚过 58 个平台才够得着）；再移到 `.drawer-body` 之外，截图里**「再显示 78 个（共 90 个）」的按钮压在它身上**。

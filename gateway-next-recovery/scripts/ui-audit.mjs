@@ -323,12 +323,25 @@ for (const state of STATES) {
 // five page shells would have reported PASS through both, so each drawer is opened
 // and probed in the same pass.
 const DRAWERS = [
+  // Every step opens what it needs. Each step closes its drawer when it finishes
+  // (see the cleanup below), so a step that assumed the picker was still open from
+  // the previous one reported "did not open" the moment that cleanup started
+  // working — the failure was in the step's precondition, not in the UI.
   { name: 'drawer-picker', open: `document.querySelector('[data-testid="source-add"]')?.click()`, ready: '[data-testid="add-source-drawer"]' },
-  { name: 'drawer-picker-charity', open: `document.querySelector('[data-testid="drawer-group-charity"]')?.click()`, ready: '[data-testid="add-source-drawer"] .drawer-item' },
+  { name: 'drawer-picker-charity', open: `document.querySelector('[data-testid="source-add"]')?.click(); setTimeout(() => document.querySelector('[data-testid="drawer-group-charity"]')?.click(), 350)`, ready: '[data-testid="add-source-drawer"] .drawer-item', wait: 1600 },
   // The keyless platform lives in a different category than the charity one above,
   // so the category has to be switched first. A drawer step that cannot reach its
   // platform is a broken step, not a passing one.
-  { name: 'drawer-form-keyless', open: `document.querySelector('[data-testid="drawer-group-free"]')?.click(); setTimeout(() => document.querySelector('[data-testid="drawer-provider-anon-ovh"]')?.click(), 250)`, ready: '[data-testid="source-form-drawer"]', wait: 2000 },
+  { name: 'drawer-form-keyless', open: `document.querySelector('[data-testid="source-add"]')?.click(); setTimeout(() => document.querySelector('[data-testid="drawer-group-free"]')?.click(), 350); setTimeout(() => document.querySelector('[data-testid="drawer-provider-anon-ovh"]')?.click(), 700)`, ready: '[data-testid="source-form-drawer"]', wait: 2400 },
+  // The custom endpoint is its own three-field drawer, not the source form. It is
+  // scanned separately because it has a different field set — a defect specific to
+  // it (a wrapped protocol card, a status line under the fetch button) would not
+  // appear in the source-form scan.
+  // The custom row lives in the picker, and the step before this one replaced the
+  // picker with the platform form. Opening the picker again is part of reaching
+  // this drawer, not a workaround: without it the step clicks a row that is not in
+  // the document and reports "did not open".
+  { name: 'drawer-custom-endpoint', open: `document.querySelector('[data-testid="source-add"]')?.click(); setTimeout(() => document.querySelector('[data-testid="drawer-custom"]')?.click(), 400)`, ready: '[data-testid="custom-endpoint-drawer"]', wait: 2000 },
 ];
 
 await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 760 });
@@ -351,7 +364,15 @@ for (const drawer of DRAWERS) {
   // Scope the probes to the open panel: the page behind a translucent backdrop
   // yields "overlaps" that are only dimmed text.
   const panelSelector = await evaluate(`(() => {
-    const d = document.querySelector('[data-testid="source-form-drawer"]') || document.querySelector('[data-testid="add-source-drawer"]');
+    // Every drawer this file opens must be reachable here, or the probes scan the
+    // page behind the panel and report the panel's own controls as "covered" by
+    // whatever is now on top of them. The custom-endpoint drawer was added to
+    // DRAWERS without being added to this list, which produced exactly that: 13
+    // findings for a drawer that was drawing correctly.
+    // (No backticks in this comment: it lives inside a template literal.)
+    const d = document.querySelector('[data-testid="source-form-drawer"]')
+      || document.querySelector('[data-testid="custom-endpoint-drawer"]')
+      || document.querySelector('[data-testid="add-source-drawer"]');
     if (!d) return null;
     d.dataset.auditScope = '1';
     return '[data-audit-scope="1"]';
@@ -373,7 +394,31 @@ for (const drawer of DRAWERS) {
     return JSON.stringify({ panel: Math.round(root.getBoundingClientRect().width), card: list ? Math.round(list.getBoundingClientRect().width) : null });
   })()`);
   console.log(`ok   ${drawer.name} ${widths}`);
-  await evaluate(`document.querySelector('[data-testid="source-form-drawer"] .drawer-head button[aria-label]')?.click(); document.querySelector('[data-testid="add-source-drawer"] .drawer-head button[aria-label]')?.click(); window.__auditRoot = null; null`);
+  // Close whatever opened by pressing its own close button. Located by class, not by
+  // aria-label: that label is translated ("关闭" / "Close"), so a selector pinned to
+  // it silently matched nothing — and a drawer that never closed left a backdrop
+  // over the page, so every later step failed for a reason unrelated to the layout
+  // it was measuring.
+  await evaluate(`(() => {
+    for (const panel of document.querySelectorAll('.drawer')) {
+      // A dedicated test id, because the close button's only other identifier is
+      // its translated aria-label. Selecting the last icon-button in .drawer-tools
+      // does not work either: last-of-type matches the last button element, and the
+      // theme toggle comes after the language select — so the selector hit the theme
+      // button and the drawer never closed.
+      // (No backticks anywhere in this comment: it lives inside a template literal,
+      // where one would end the string and break the file.)
+      panel.querySelector('[data-testid="drawer-close"]')?.click();
+    }
+    window.__auditRoot = null;
+    return null;
+  })()`);
+  await sleep(400);
+  const stillOpen = await evaluate(`document.querySelectorAll('.drawer').length`);
+  if (stillOpen) {
+    failures += 1;
+    console.log(`FAIL ${drawer.name}: a drawer stayed open, so the next step cannot reach its target`);
+  }
   await sleep(600);
 }
 

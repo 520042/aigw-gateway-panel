@@ -7,6 +7,7 @@ import { usePreferences } from '../components/Preferences';
 import { Badge, EmptyState, ErrorNotice, Loading, PageHeading, RefreshButton, SuccessNotice } from '../components/UI';
 import { SourceCard } from './sources/SourceCard';
 import { SourceForm } from './sources/SourceForm';
+import { CustomEndpointDrawer } from './sources/CustomEndpointDrawer';
 import { RoutePanel } from './sources/RoutePanel';
 import { LoginDrawer } from './sources/LoginDrawer';
 import { GrantPanel } from './sources/GrantPanel';
@@ -76,6 +77,8 @@ export function SourcesPage() {
   const [sourcesOpen, setSourcesOpen] = useState<boolean | null>(loadSourcesOpen);
   const [adding, setAdding] = useState(false);
   const [login, setLogin] = useState<Provider | null>(null);
+  /** The custom-endpoint drawer: three fields, its own component. */
+  const [customOpen, setCustomOpen] = useState(false);
   const visibleSources = filterSources(query.data ?? [], search, filter);
   const catalogue = providers.data?.providers ?? [];
 
@@ -122,8 +125,7 @@ export function SourcesPage() {
   function custom() {
     setAdding(false);
     setSaved(false);
-    setPreset(null);
-    setEditing('new');
+    setCustomOpen(true);
   }
 
   return <div className="page stack">
@@ -204,6 +206,10 @@ export function SourcesPage() {
       preset={editing === 'new' && preset ? providerPreset(preset, language) : undefined}
       onClose={() => { setEditing(null); setPreset(null); }}
       onSaved={() => { setEditing(null); setPreset(null); setSaved(true); }}
+    />}
+    {customOpen && <CustomEndpointDrawer
+      onClose={() => setCustomOpen(false)}
+      onSaved={() => { setCustomOpen(false); setSaved(true); }}
     />}
     {login && <LoginDrawer provider={login} name={login.name.default}
       onClose={() => setLogin(null)}

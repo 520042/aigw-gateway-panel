@@ -119,7 +119,18 @@ impl StreamAggregator {
             self.finish_reason = frame.finish_reason;
         }
         if let Some(usage) = frame.usage {
-            self.usage = usage;
+            // Merge per field rather than replacing the whole struct. A platform
+            // that reports prompt and completion counts in separate events (Anthropic
+            // sends `input_tokens` on `message_start` and `output_tokens` on
+            // `message_delta`) would otherwise have the later event erase the
+            // earlier count: the caller saw `prompt_tokens: null` for every reply,
+            // which is indistinguishable from "the platform reports no usage".
+            self.usage.input_tokens = usage.input_tokens.or(self.usage.input_tokens);
+            self.usage.output_tokens = usage.output_tokens.or(self.usage.output_tokens);
+            self.usage.total_tokens = match (self.usage.input_tokens, self.usage.output_tokens) {
+                (Some(input), Some(output)) => Some(input + output),
+                _ => usage.total_tokens.or(self.usage.total_tokens),
+            };
         }
         Ok(())
     }
@@ -349,6 +360,47 @@ mod tests {
             }],
         })
         .to_string()
+    }
+
+    #[test]
+    fn usage_reported_across_two_frames_is_merged_not_replaced() {
+        // Anthropic sends `input_tokens` on message_start and `output_tokens` on
+        // message_delta. Replacing the whole struct on the second frame lost the
+        // prompt count, and the caller saw `prompt_tokens: null` for every reply —
+        // which reads as "the platform reports no usage" rather than as a bug here.
+        let mut aggregator = StreamAggregator::new();
+        aggregator
+            .push_frame(gateway_relay::adapters::Frame {
+                usage: Some(Usage {
+                    input_tokens: Some(9),
+                    output_tokens: Some(0),
+                    total_tokens: None,
+                }),
+                ..Default::default()
+            })
+            .unwrap();
+        aggregator
+            .push_frame(gateway_relay::adapters::Frame {
+                usage: Some(Usage {
+                    input_tokens: None,
+                    output_tokens: Some(6),
+                    total_tokens: None,
+                }),
+                ..Default::default()
+            })
+            .unwrap();
+        aggregator
+            .push_frame(gateway_relay::adapters::Frame {
+                text: Some("done".into()),
+                finish_reason: Some("stop".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        let answer = aggregator.finish().unwrap();
+        assert_eq!(answer.usage.input_tokens, Some(9));
+        assert_eq!(answer.usage.output_tokens, Some(6));
+        // Derived from the two halves rather than left absent.
+        assert_eq!(answer.usage.total_tokens, Some(15));
     }
 
     #[test]

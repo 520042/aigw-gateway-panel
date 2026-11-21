@@ -1,0 +1,85 @@
+# Anthropic Messages protocol, as an upstream.
+#
+# This is the manifest behind the console's「协议」selector: choosing "Anthropic"
+# binds a custom endpoint to this plugin instead of `openai-compatible`, and the
+# only difference the operator has to state is the protocol. Everything else —
+# path, credential header, version header, body shape, stream frames — is what
+# makes it a different protocol, so it lives here rather than in a form field.
+#
+# The translation itself is `crates/gateway-relay/src/adapters/anthropic.rs`. The
+# split follows the rule in that module's header: the manifest owns where and how
+# to authenticate, the adapter owns the protocol.
+#
+# Acceptance is honest: this speaks the documented Anthropic Messages API and is
+# covered by unit tests against captured frame shapes. It has **not** been run
+# against a live Anthropic account or a live third-party proxy — no credential for
+# either was available. See REQUIREMENTS-LEDGER.md R5.
+id = "anthropic"
+version = "1.0.0"
+api_version = 1
+adapter_kind = "builtin"
+category = "chat"
+
+name = { default = "Anthropic Messages", translations = { "zh-CN" = "Anthropic 协议" } }
+description = { default = "Upstream speaks the Anthropic Messages API (/v1/messages, x-api-key).", translations = { "zh-CN" = "上游使用 Anthropic Messages 接口（/v1/messages，x-api-key）。" } }
+
+log_fields = ["request_id", "model", "status_code", "duration_ms"]
+
+[capabilities]
+chat = true
+streaming = true
+streaming_only = true
+tool_calling = true
+embeddings = false
+vision = false
+reranking = false
+logs_sensitive_data = false
+
+[[auth_schema.fields]]
+id = "api_key"
+label = { default = "API key", translations = { "zh-CN" = "API Key" } }
+kind = "secret"
+required = true
+sensitive = true
+description = { default = "Sent as the x-api-key header. Never returned by the API.", translations = { "zh-CN" = "作为 x-api-key 头发送，接口不会回显。" } }
+
+[[source_schema.fields]]
+id = "base_url"
+default = "https://api.anthropic.com"
+label = { default = "API origin", translations = { "zh-CN" = "接口地址" } }
+kind = "url"
+required = true
+sensitive = false
+description = { default = "https://api.anthropic.com — the prefix before /v1/messages.", translations = { "zh-CN" = "https://api.anthropic.com —— /v1/messages 之前的那一段。" } }
+
+[[source_schema.fields]]
+id = "allow_private"
+label = { default = "Allow private network", translations = { "zh-CN" = "允许内网地址" } }
+kind = "boolean"
+required = false
+sensitive = false
+
+[model_policy]
+# The vendor's model list is not machine-readable at a documented path, and a
+# guessed list would go stale silently. The operator types the model ids they were
+# given, which is also why the custom-endpoint form does not ask for models: it can
+# still fetch them when a proxy exposes `/models`, and otherwise the source starts
+# with none and the operator adds them where models are managed.
+allow_custom = true
+models = []
+
+[protocol_profile]
+# `/v1/messages`. `chat_path` is relative to the source's base URL, so the operator
+# enters an origin (`https://api.anthropic.com`) and this appends the rest.
+chat_path = "v1/messages"
+models_path = "v1/models"
+# The vendor's credential header is a vendor header, not `Authorization`. Declaring
+# it here is what keeps the secret on the one audited path in `authenticate_with`.
+auth_placement = "header"
+auth_header = "x-api-key"
+# Every request must carry the protocol version or the vendor refuses it.
+api_version_header = "anthropic-version"
+api_version = "2023-06-01"
+# The adapter always asks the vendor for a stream so there is one response reader;
+# a non-streaming caller gets the frames aggregated by the host.
+builtin_id = "anthropic"

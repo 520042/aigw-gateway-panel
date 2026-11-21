@@ -103,7 +103,10 @@ export function Drawer({ title, children, onClose, busy = false, wide = false, t
         <h2>{title}</h2>
         <div className="drawer-tools">
           <PreferenceControls modal />
-          <button type="button" className="icon-button" aria-label={t('close')} onClick={onClose} disabled={busy}>
+          {/* A stable test id: the visible label is translated, so anything that
+              needs to find this button (the UI audit closes each drawer before
+              opening the next) cannot key on the text. */}
+          <button type="button" className="icon-button" data-testid="drawer-close" aria-label={t('close')} onClick={onClose} disabled={busy}>
             <X size={18} />
           </button>
         </div>
