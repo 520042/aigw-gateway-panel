@@ -4,7 +4,6 @@ id = "wb-gateway"
 name = { default = "WorkBuddy 国内站" }
 group = "client"
 login = "device"
-login_refused = true
 base_url = "https://copilot.tencent.com"
 plugin_id = "wb-gateway"
 
@@ -29,8 +28,15 @@ models = [
 ]
 
 [login_params]
-token_endpoint = "https://copilot.tencent.com/v2/plugin/auth/token"
+# Reference: Agent2API login.rs:995-999 + endpoints.rs:330-335 — POST
+# /v2/plugin/auth/state?platform=workbuddy with four X-No-* headers, body `{}`.
+# Verified live 2026-11-21: this shape returns 200 with state+authUrl; omitting
+# either the parameter or the headers returns 400 "10001:platform is empty".
 device_authorization_endpoint = "https://copilot.tencent.com/v2/plugin/auth/state"
+token_endpoint = "https://copilot.tencent.com/v2/plugin/auth/token"
+body_encoding = "json"
+auth_query = { platform = "workbuddy" }
+auth_headers = { "X-No-Authorization" = "true", "X-No-User-Id" = "true", "X-No-Enterprise-Id" = "true", "X-No-Department-Info" = "true" }
 pending = "status200"
 poll_headers = [
   "X-No-Authorization",

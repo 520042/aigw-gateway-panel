@@ -167,6 +167,14 @@ pub enum DevicePending {
     Status404,
     /// HTTP 400 carrying `authorization_pending`.
     Status400Pending,
+    /// Either shape: 200 with `status: "pending"`, or 400 with
+    /// `error: "authorization_pending"`.
+    ///
+    /// MiniMax uses both depending on which service answers, and its own client
+    /// accepts both. Recognising only the RFC 8628 shape raised an error before the
+    /// operator had a chance to finish authorizing.
+    #[serde(rename = "status200_or_400_pending")]
+    Status200Or400Pending,
 }
 
 /// Parameters a login flow needs, when the flow is one this build drives.
@@ -202,6 +210,52 @@ pub struct LoginParams {
     /// The callback carries the token directly instead of an exchange code.
     #[serde(default)]
     pub token_direct_callback: bool,
+    /// How the device-authorization request is encoded.
+    ///
+    /// RFC 8628 says form-urlencoded, and that is what every platform here uses —
+    /// except the ones that answer a bare 400 "platform is empty" because the
+    /// parameter went into a JSON body instead of the query string. Recording it
+    /// per provider is the difference between a working login and one that reads as
+    /// "the platform refuses us".
+    #[serde(default)]
+    pub body_encoding: LoginBody,
+    /// Query parameters the authorization request requires, beyond `client_id`.
+    ///
+    /// Tencent's WorkBuddy answers `10001:platform is empty` when `platform` is
+    /// missing — the error names the missing value, and it is a literal the
+    /// manifest knows.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub auth_query: BTreeMap<String, String>,
+    /// Headers the authorization request requires.
+    ///
+    /// WorkBuddy refuses its own endpoint unless the four `X-No-*` headers are
+    /// present: they tell the gateway "this request is anonymous, do not look for
+    /// a session". Omitting them is the other half of the 400.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub auth_headers: BTreeMap<String, String>,
+    /// Whether the flow is RFC 7636 PKCE: send `code_challenge`, and include
+    /// `code_verifier` when polling.
+    ///
+    /// MiniMax and Qwen both reject a request without it. This build generates and
+    /// holds the verifier; the manifest only says the platform wants one.
+    #[serde(default)]
+    pub pkce: bool,
+    /// The `audience` parameter, when the platform requires one (MiniMax).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audience: Option<String>,
+}
+
+/// How the authorization request body is encoded.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LoginBody {
+    /// No body at all; every parameter goes in the query string.
+    Query,
+    /// `application/x-www-form-urlencoded` (RFC 8628).
+    #[default]
+    Form,
+    /// A JSON object.
+    Json,
 }
 
 /// One platform in the catalogue.
@@ -227,16 +281,6 @@ pub struct Provider {
     /// Free-form operator note, surfaced verbatim in the console.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<Localized>,
-    /// The platform's own authorization endpoint refuses the driven flow.
-    ///
-    /// A fact about the platform, recorded after measuring it — not a guess. It
-    /// exists so the console can say so *before* the operator clicks "log in", and
-    /// so a click that fails can explain itself instead of looking like a gateway
-    /// fault. The `login` kind stays `device`/`qr`: that is still how the platform's
-    /// own client obtains a credential, which is what the operator has to reproduce
-    /// by hand.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub login_refused: bool,
 }
 
 /// Display text with an optional Chinese translation, matching the plugin
@@ -579,7 +623,6 @@ mod tests {
             id: id.into(),
             name: Localized::new("Platform"),
             group: ProviderGroup::Official,
-            login_refused: false,
             login: LoginKind::Manual,
             base_url: "https://api.example/v1".into(),
             login_url: Some("https://example/login".into()),
@@ -863,47 +906,6 @@ mod catalog_tests {
                 ProviderGroup::Official,
                 "{id} is vendor-run"
             );
-        }
-    }
-
-    /// A platform whose login endpoint refuses the flow says so, and its `login`
-    /// kind stays what the platform's own client uses — the flag records a measured
-    /// fact, it does not rewrite how the credential is obtained.
-    #[test]
-    fn a_refused_login_is_flagged_without_rewriting_the_login_kind() {
-        let catalog = shipped();
-        let flagged: Vec<&str> = catalog
-            .providers()
-            .iter()
-            .filter(|provider| provider.login_refused)
-            .map(|provider| provider.id.as_str())
-            .collect();
-        // Measured 2026-11-21: each of these answered 4xx to its own authorization
-        // request (Cline 401, Qoder 404, MiniMax an error page, Tencent 400).
-        for id in [
-            "cline",
-            "apk-qoder",
-            "minimax",
-            "wb-gateway",
-            "wb-gateway-intl",
-        ] {
-            assert!(flagged.contains(&id), "{id} must be flagged as refused");
-            let provider = catalog.get(id).unwrap();
-            assert_ne!(
-                provider.login,
-                crate::providers::LoginKind::Manual,
-                "{id} still needs login params: the flag does not change how the                  credential is obtained, only whether the gateway can drive it"
-            );
-        }
-        // A manual platform must never carry the flag: nothing to refuse.
-        for provider in catalog.providers() {
-            if provider.login == crate::providers::LoginKind::Manual {
-                assert!(
-                    !provider.login_refused,
-                    "{} is manual; there is no driven flow to refuse",
-                    provider.id
-                );
-            }
         }
     }
 }

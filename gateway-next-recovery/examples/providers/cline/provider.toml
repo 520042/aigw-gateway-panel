@@ -4,7 +4,6 @@ id = "cline"
 name = { default = "Cline（WorkOS 设备码）" }
 group = "client"
 login = "device"
-login_refused = true
 base_url = "https://api.cline.bot/api/v1"
 plugin_id = "cline"
 
@@ -15,7 +14,11 @@ models = [
 ]
 
 [login_params]
-client_id = "workos-client-id"
-device_authorization_endpoint = "https://api.cline.bot/api/v1/user_management/device_authorization"
-token_endpoint = "https://api.cline.bot/api/v1/user_management/authenticate"
-pending = "status200"
+# Reference: luawei1-cline2api/auth.go:18-19,131. The device grant lives on WorkOS,
+# NOT on api.cline.bot — that host answers 401 "make sure you're using the latest
+# version of Cline" to the same request, which is what made this look refused.
+client_id = "client_01K3A541FN8TA3EPPHTD2325AR"
+device_authorization_endpoint = "https://api.workos.com/user_management/authorize/device"
+token_endpoint = "https://api.workos.com/user_management/authenticate"
+body_encoding = "form"
+pending = "status400_pending"

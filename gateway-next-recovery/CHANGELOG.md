@@ -14,6 +14,43 @@
 
 ## 2026-11-21
 
+### 客户端反代登录：上一轮我把「我们发错请求」写成了「平台拒绝」
+
+用户贴了 WorkBuddy 截图：界面说 `LOGIN_REFUSED_BY_PLATFORM`。我去查 `_refs/` 里的参考实现，四个平台**全是我们请求错**，上游一个都没拒绝：
+
+| 平台 | 我们发的 | 参考实现（路径:行） | 实测结果 |
+|---|---|---|---|
+| WorkBuddy | `POST /v2/plugin/auth/state`，无 query 无头 | `?platform=workbuddy` + 四个 `X-No-*: true`（`Agent2API login.rs:995`、`endpoints.rs:330-335`） | 修正前 400 `platform is empty`；修正后 **200 + authUrl** |
+| Cline | `api.cline.bot` 收 JSON | `api.workos.com/user_management/authorize/device` 收 form（`luawei1-cline2api/auth.go:18-19,131`） | 修正前 401「请用最新版 Cline」；修正后 **200 + user_code** |
+| MiniMax | 不存在的 `agent.minimax.cn/v1/device/*` | `account.minimax.cn/oauth2/device/code` form + PKCE（`Ebony…/minimax-oauth.ts:203-224`） | 修正前 HTML 错误页；修正后 **200 + user_code** |
+| Qoder | 不存在的 `deviceToken/create` | **无 create 请求**，本地拼 PKCE 授权 URL，轮询 `openapi.qoder.sh`（`qoder2api-hub-main/qoder_accounts.py:3229-3310`） | 修正前 404；修正后 **200 + 授权 URL** |
+
+**三层根因，逐层掩盖**：
+
+1. 端点与参数错（上表）。
+2. `device_login_request` 里硬编码 `header::CONTENT_TYPE, "application/json"`，把调用方传入的 `application/x-www-form-urlencoded` 覆盖掉了。表单参数以 JSON 发出 → 平台拒绝。这一条修之前，即使端点改对了也照样失败。
+3. `security::base_url` 拒绝任何带 query 的 URL（它守的是聊天目的地，那里 query 可能改写凭据落点）。登录端点需要 `?platform=`，于是校验在**请求发出前**返回 400 `invalid_source_url`，又被 `login_start_error` 映射成「平台拒绝」——所以加了日志也一条上游响应都没有。
+
+第 3 条最恶劣：**一个 URL 校验失败，被我写成了对四个平台行为的判断**，还固化进目录（`login_refused = true`）、界面（「登录已被上游拒绝」徽章）和测试。全部撤销。
+
+**改了什么**：
+
+- `LoginParams` 新增 `body_encoding`（query/form/json）、`auth_query`、`auth_headers`、`pkce`、`audience`；`DevicePending` 新增 `status200_or_400_pending`（MiniMax 两种「还在等」形态都认）。
+- 授权请求与轮询都按 manifest 构造，PKCE verifier 留在进程内、只发 challenge。
+- 支持**没有 create 请求**的授权 URL 形态（Qoder）：整条这一类的登录原本完全不可达。
+- `device_login_request` 尊重调用方的 `Content-Type`；带 query 的登录 URL 只校验 origin。
+- 网关侧校验失败改为 `LOGIN_REQUEST_MALFORMED`（500），不再冒充「平台拒绝」。
+- 5 份 provider.toml 的 `[login_params]` 按证据重写，每条都写明参考实现的文件与行号。
+
+**新增文档** `CLIENT-RELAY-REFERENCES.md`：35 个客户端反代源逐条对照参考实现，分「自动登录可行（15）/ 需人介入（13）/ 参考项目根本没有（6）」，并列出 14 个参考项目已支持但我们还没纳入的平台。
+
+证据：五平台实测全部 `OK`（cline `user_code`、minimax `user_code`、两个 wb `authUrl`、qoder `authorize_url`）；`verify` REAL_EXIT=0（前端 228 tests，Rust 全绿）；`ui-audit` 412×915 / 1440×900 PASS。
+
+剩余：
+- 参考实现里可代跑的另外 15 条登录链路尚未接入（`CLIENT-RELAY-REFERENCES.md` §1 有逐条参数）。
+- 需人介入的 13 条（扫码/短信/读客户端存储）与参考项目也没有的 6 条，只在文档里定性，未做界面引导。
+- 轮询拿到 token 后的凭据入库与 token→chat 头族的完整链路，本轮未做端到端验证（只到「拿到 device_code / authUrl」这一步）。
+
 ### 三处分类与登录缺陷：官方 Key 混入转售商、订阅混入客户端反代、客户端反代登录走不通
 
 用户报的三条我都复现了，其中两条是真的，第三条比用户描述的更严重。

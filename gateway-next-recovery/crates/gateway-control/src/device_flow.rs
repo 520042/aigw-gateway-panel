@@ -33,6 +33,8 @@ pub enum Pending {
     Status404,
     /// HTTP 400 carrying `authorization_pending`.
     Status400,
+    /// Either of the above: the platform's own client accepts both.
+    Status200Or400,
 }
 
 impl Pending {
@@ -46,6 +48,7 @@ impl Pending {
             Declared::Status200 => Self::Status200,
             Declared::Status404 => Self::Status404,
             Declared::Status400Pending => Self::Status400,
+            Declared::Status200Or400Pending => Self::Status200Or400,
         }
     }
 
@@ -54,11 +57,15 @@ impl Pending {
         match self {
             Self::Status404 => status == 404,
             Self::Status400 => status == 400 && body.contains("authorization_pending"),
-            Self::Status200 => {
+            Self::Status200 | Self::Status200Or400 => {
                 // 200 with no token is the ordinary waiting case. A 400 that says
                 // authorization_pending is also waiting on some platforms, so it
                 // is accepted here too — being permissive about "not yet" costs a
                 // poll, whereas being strict aborts a login the operator finished.
+                //
+                // MiniMax additionally reports waiting as 200 with
+                // `status: "pending"` in the body, which is neither an error nor a
+                // token, so the 200 arm already covers it.
                 status == 200 || (status == 400 && body.contains("authorization_pending"))
             }
         }

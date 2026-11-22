@@ -124,23 +124,6 @@ describe('platform catalogue', () => {
     expect(screen.getByTestId('drawer-provider-minimax')).toBeTruthy();
   });
 
-  it('marks a platform whose own endpoint refuses the driven login', async () => {
-    // The badge is the only warning before the operator clicks. A platform that
-    // says "device login" and then answers 401 is worse than one that says so.
-    vi.spyOn(api, 'sources').mockResolvedValue([]);
-    vi.spyOn(api, 'providers').mockResolvedValue({
-      providers: [provider({ id: 'cline', name: { default: 'Cline' }, group: 'client', login: 'device', login_refused: true })],
-      skipped: [],
-    });
-    vi.spyOn(api, 'providerGroups').mockResolvedValue([]);
-    mount();
-    await openDrawer();
-    const row = await screen.findByTestId('drawer-provider-cline');
-    expect(row.textContent).toContain('登录已被上游拒绝');
-    // And not the promise of a working device login.
-    expect(row.textContent).not.toContain('设备码');
-  });
-
   it('routes a driven platform to its login and a keyed one to the form', async () => {
     vi.spyOn(api, 'sources').mockResolvedValue([]);
     vi.spyOn(api, 'providers').mockResolvedValue({ providers: catalogue, skipped: [] });

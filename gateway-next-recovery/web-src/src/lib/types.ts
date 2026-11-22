@@ -269,9 +269,6 @@ export interface Provider {
   base_url: string; login_url?: string | null; plugin_id: string;
   login_params?: ProviderLoginParams | null;
   models?: string[]; note?: LocalizedText | null;
-  /** The platform's own authorization endpoint refuses the driven flow, verified
-   *  by calling it. The console says so before the operator clicks "log in". */
-  login_refused?: boolean;
 }
 export interface SkippedProvider { manifest: string; code: string }
 export interface ProviderList { providers: Provider[]; skipped: SkippedProvider[] }

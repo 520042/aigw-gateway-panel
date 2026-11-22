@@ -1527,18 +1527,34 @@ impl OpenAiRelay {
             || url.starts_with("http://localhost:")
             || url.starts_with("https://127.0.0.1:");
         if !loopback_test {
-            security::base_url(url, false)?;
+            // Check the origin, not the query. `base_url` refuses any URL carrying a
+            // query because it guards *chat* destinations, where a query could
+            // redirect a credential. A login endpoint that takes `?platform=` is
+            // legitimate — and passing the full URL made this return 400
+            // `invalid_source_url` before any request went out, which the caller then
+            // reported as "the platform refused the login".
+            let origin = url.split_once('?').map_or(url, |(head, _)| head);
+            security::base_url(origin, false)?;
         }
         let mut request = self
             .public_client
             .request(method, url)
             .timeout(MODELS_TIMEOUT);
+        // The caller declares the content type along with the body it encoded.
+        // Defaulting to JSON here silently overrode it: a form-encoded grant posted
+        // as `application/json` is rejected by every OAuth platform, and the 4xx
+        // then read as "the platform refuses this login".
+        let mut content_type = "application/json";
         for (name, value) in headers {
+            if name.eq_ignore_ascii_case("content-type") {
+                content_type = *value;
+                continue;
+            }
             request = request.header(*name, *value);
         }
         if let Some(body) = body {
             request = request
-                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::CONTENT_TYPE, content_type)
                 .body(body.to_owned());
         }
         let response = request.send().await.map_err(RelayError::from_transport)?;

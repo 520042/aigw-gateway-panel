@@ -93,6 +93,31 @@ struct ProviderFlow {
     /// Trae does this: `?refreshToken=…&userInfo=…&userJwt=…`. The distinction
     /// matters because an exchange against a token endpoint would never complete.
     token_direct: bool,
+    /// PKCE verifier for the device/code grant, when the platform requires PKCE.
+    /// It never leaves this process: only its SHA-256 challenge was sent.
+    code_verifier: Option<String>,
+    /// The OAuth client id, repeated on the poll by RFC 8628 platforms.
+    client_id: Option<String>,
+    /// Encoding the platform expects for the poll body.
+    body_encoding: gateway_plugin_registry::providers::LoginBody,
+}
+
+/// Percent-encode one form value.
+///
+/// Written out rather than pulled from a crate so the encoding is exactly the RFC
+/// 3986 unreserved set plus `space -> %20`: a stray `+` or an unescaped `&` in a
+/// scope string would split the form body the platform parses.
+fn urlencoding(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.as_bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                out.push(*byte as char)
+            }
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
 }
 
 #[derive(Debug, Clone)]
@@ -654,6 +679,16 @@ fn login_start_error(error: &gateway_relay::RelayError) -> ApiError {
     //
     // Everything else (5xx, or the 502 that `from_transport` produces when no
     // answer arrived) stays a 502: the request may work later.
+    // A gateway-side rejection is not the platform's verdict. `invalid_source_url`
+    // and `source_address_blocked` carry status 400 and used to be reported as
+    // "the platform refused the login" — which is how a URL-validation bug became a
+    // statement about four platforms' behaviour.
+    if error.code.starts_with("invalid_source_url")
+        || error.code.starts_with("source_address_blocked")
+        || error.code.starts_with("invalid_plugin_profile")
+    {
+        return ApiError::new(500, "LOGIN_REQUEST_MALFORMED");
+    }
     match error.status {
         401 | 403 | 404 | 400 | 422 => ApiError::new(400, "LOGIN_REFUSED_BY_PLATFORM"),
         _ => ApiError::new(502, "LOGIN_START_FAILED"),
@@ -684,29 +719,157 @@ async fn begin_from_catalogue(
         .login_params
         .as_ref()
         .ok_or_else(|| ApiError::new(500, "LOGIN_FLOW_UNSUPPORTED"))?;
-    let device_endpoint = params
-        .device_authorization_endpoint
-        .as_deref()
-        .ok_or_else(|| ApiError::new(500, "LOGIN_FLOW_UNSUPPORTED"))?;
     let token_endpoint = params
         .token_endpoint
         .as_deref()
         .ok_or_else(|| ApiError::new(500, "LOGIN_FLOW_UNSUPPORTED"))?;
     let pending = crate::device_flow::Pending::from_pending(params.pending);
 
+    // Some platforms have no "create the device code" call at all: the operator's
+    // browser is sent to the platform's own authorization page with a locally
+    // generated PKCE challenge, and only the *poll* is an HTTP call to the gateway.
+    //
+    // Qoder works this way — `qoder2api-hub-main/qoder_accounts.py:3229` builds the
+    // URL client-side and there is no `deviceToken/create` endpoint anywhere in the
+    // reference implementations. Requiring `device_authorization_endpoint` made this
+    // whole class of flow unreachable.
+    let Some(device_endpoint) = params.device_authorization_endpoint.as_deref() else {
+        let Some(authorize) = params.authorize_endpoint.as_deref() else {
+            return Err(ApiError::new(500, "LOGIN_FLOW_UNSUPPORTED"));
+        };
+        let verifier = crate::oauth::random_token(48);
+        let challenge = crate::oauth::pkce_challenge(&verifier);
+        let mut url =
+            url::Url::parse(authorize).map_err(|_| ApiError::new(500, "LOGIN_FLOW_UNSUPPORTED"))?;
+        {
+            let mut query = url.query_pairs_mut();
+            query.append_pair("challenge", &challenge);
+            query.append_pair("challenge_method", "S256");
+            query.append_pair("nonce", &crate::oauth::random_token(16));
+            if let Some(client_id) = &params.client_id {
+                query.append_pair("client_id", client_id);
+            }
+            // A machine id the platform uses to tell sessions apart. Random per
+            // attempt: it is a correlation value, not a credential.
+            query.append_pair("machine_id", &crate::oauth::random_token(32));
+        }
+        let flow = ProviderFlow {
+            token_endpoint: token_endpoint.to_owned(),
+            pending,
+            poll_headers: params.poll_headers.clone(),
+            qr: false,
+            token_direct: params.token_direct_callback,
+            code_verifier: Some(verifier.clone()),
+            client_id: params.client_id.clone(),
+            body_encoding: params.body_encoding,
+        };
+        return Ok(Begun {
+            // The poll presents the verifier itself; the platform matches it against
+            // the challenge it saw.
+            poll_value: verifier,
+            authorize_url: url.to_string(),
+            detail: json!({ "verification_uri": authorize }),
+            flow,
+        });
+    };
+
+    // The authorization request is built from the manifest, not from one hard-coded
+    // shape. Each of these knobs exists because omitting it produced a 4xx that
+    // looked like the platform refusing the login:
+    //
+    //   * WorkBuddy answers `10001: platform is empty` unless `platform` travels in
+    //     the **query** and the four `X-No-*` headers are present.
+    //   * Cline's grant is a **form** post to WorkOS; sending JSON to api.cline.bot
+    //     answers 401 "use the latest version of Cline".
+    //   * MiniMax and Qwen require PKCE; without a `code_challenge` they reject the
+    //     request outright.
+
+    // PKCE: the verifier stays in this process, only the challenge goes out.
+    let verifier = params.pkce.then(|| crate::oauth::random_token(48));
+    let challenge = verifier.as_deref().map(crate::oauth::pkce_challenge);
+
+    let mut query: Vec<(String, String)> = params
+        .auth_query
+        .iter()
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    if let Some(challenge) = &challenge {
+        query.push(("code_challenge".into(), challenge.clone()));
+        query.push(("code_challenge_method".into(), "S256".into()));
+    }
+    let endpoint = match url::Url::parse(device_endpoint) {
+        Ok(mut url) => {
+            if !query.is_empty() {
+                url.query_pairs_mut().extend_pairs(&query);
+            }
+            url.to_string()
+        }
+        Err(_) => return Err(ApiError::new(500, "LOGIN_FLOW_UNSUPPORTED")),
+    };
+
+    let mut fields: Vec<(&str, String)> = Vec::new();
+    if let Some(client_id) = &params.client_id {
+        fields.push(("client_id", client_id.clone()));
+    }
+    if let Some(scope) = &params.scopes {
+        fields.push(("scope", scope.clone()));
+    }
+    if let Some(audience) = &params.audience {
+        fields.push(("audience", audience.clone()));
+    }
+    if let Some(challenge) = &challenge {
+        fields.push(("code_challenge", challenge.clone()));
+        fields.push(("code_challenge_method", "S256".into()));
+    }
+    use gateway_plugin_registry::providers::LoginBody;
+    let (body, content_type) = match params.body_encoding {
+        // Every parameter already went into the query string; the platform wants an
+        // empty object rather than no request at all.
+        LoginBody::Query => (Some("{}".to_owned()), None),
+        LoginBody::Json => (
+            Some(
+                Value::Object(
+                    fields
+                        .iter()
+                        .map(|(key, value)| ((*key).to_owned(), Value::String(value.clone())))
+                        .collect(),
+                )
+                .to_string(),
+            ),
+            Some("application/json"),
+        ),
+        LoginBody::Form => (
+            Some(
+                fields
+                    .iter()
+                    .map(|(key, value)| format!("{key}={}", urlencoding(value)))
+                    .collect::<Vec<_>>()
+                    .join("&"),
+            ),
+            Some("application/x-www-form-urlencoded"),
+        ),
+    };
+
+    let mut headers: Vec<(&str, String)> = params
+        .auth_headers
+        .iter()
+        .map(|(key, value)| (key.as_str(), value.clone()))
+        .collect();
+    if let Some(content_type) = content_type {
+        headers.push(("content-type", content_type.to_owned()));
+    }
+    let header_refs: Vec<(&str, &str)> = headers
+        .iter()
+        .map(|(key, value)| (*key, value.as_str()))
+        .collect();
+
     let body = state
         .relay
         .device_login_request(
-            device_endpoint,
+            &endpoint,
             reqwest::Method::POST,
-            &[],
-            Some(
-                &json!({
-                    "client_id": params.client_id,
-                    "scope": params.scopes,
-                })
-                .to_string(),
-            ),
+            &header_refs,
+            body.as_deref(),
         )
         .await
         .map_err(|error| login_start_error(&error))?;
@@ -717,6 +880,11 @@ async fn begin_from_catalogue(
         poll_headers: params.poll_headers.clone(),
         qr: provider.login == LoginKind::Qr,
         token_direct: params.token_direct_callback,
+        // The verifier never leaves this process; the poll presents it so the
+        // platform can bind the token to the challenge it saw.
+        code_verifier: verifier,
+        client_id: params.client_id.clone(),
+        body_encoding: params.body_encoding,
     };
 
     if provider.login == LoginKind::Qr {
@@ -776,17 +944,57 @@ async fn poll_from_catalogue(
         // "this client is not authenticated", which is what makes the poll work.
         headers.push((name.as_str(), "true"));
     }
+    // The poll body follows the same encoding the authorization request used, and
+    // carries the PKCE verifier when the platform asked for PKCE. Sending JSON to a
+    // form-only token endpoint is what makes a correctly-authorized login look like
+    // a rejected one.
+    let mut fields: Vec<(&str, String)> = vec![
+        ("device_code", poll_value.to_owned()),
+        (
+            "grant_type",
+            "urn:ietf:params:oauth:grant-type:device_code".to_owned(),
+        ),
+    ];
+    if let Some(client_id) = &flow.client_id {
+        fields.push(("client_id", client_id.clone()));
+    }
+    if let Some(verifier) = &flow.code_verifier {
+        fields.push(("code_verifier", verifier.clone()));
+    }
+    use gateway_plugin_registry::providers::LoginBody;
+    // `device_login_poll` sends the string it is given, so the body is built as a
+    // string here and the content type is declared to match it. A form body must not
+    // be JSON-wrapped: the form parser on the other side reads `"device_code=…"` as
+    // a single key name.
+    let encoded = match flow.body_encoding {
+        LoginBody::Form => fields
+            .iter()
+            .map(|(key, value)| format!("{key}={}", urlencoding(value)))
+            .collect::<Vec<_>>()
+            .join("&"),
+        // Query and JSON both take the values as a JSON object; a query-encoded
+        // platform ignores the body entirely, which is why it gets `{}`.
+        LoginBody::Query => "{}".to_owned(),
+        LoginBody::Json => Value::Object(
+            fields
+                .iter()
+                .map(|(key, value)| ((*key).to_owned(), Value::String(value.clone())))
+                .collect(),
+        )
+        .to_string(),
+    };
+    let poll_body = encoded;
+    let poll_content_type = match flow.body_encoding {
+        LoginBody::Form => Some("application/x-www-form-urlencoded"),
+        LoginBody::Json => Some("application/json"),
+        LoginBody::Query => None,
+    };
+    if let Some(content_type) = poll_content_type {
+        headers.push(("content-type", content_type));
+    }
     let (status, text) = state
         .relay
-        .device_login_poll(
-            &flow.token_endpoint,
-            &headers,
-            &json!({
-                "device_code": poll_value,
-                "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
-            })
-            .to_string(),
-        )
+        .device_login_poll(&flow.token_endpoint, &headers, &poll_body)
         .await
         .map_err(|error| error.code.clone())?;
     // "Not yet" is the platform's own vocabulary, declared per provider: Qoder

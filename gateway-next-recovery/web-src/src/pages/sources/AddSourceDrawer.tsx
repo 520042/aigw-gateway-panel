@@ -168,14 +168,9 @@ export function AddSourceDrawer({ providers, linked, onPick, onCustom, onClose }
                         one — otherwise the mixed list has no context at all. */}
                     {lower.length > 0 && <Badge tone="neutral">{t(GROUP_LABEL[groupOf(provider)])}</Badge>}
                     {count > 0 && <Badge tone="accent">{t('providerLinkedCount', { count })}</Badge>}
-                    {/* A platform whose own authorization endpoint refuses this flow
-                        says so here: a badge that promises "device login" and then
-                        fails on click is worse than no badge at all. */}
-                    {provider.login_refused
-                      ? <Badge tone="warning">{t('loginRefusedBadge')}</Badge>
-                      : <Badge tone={provider.login === 'none' ? 'neutral' : driven ? 'good' : 'warning'}>
-                        {t(LOGIN_LABEL[provider.login])}
-                      </Badge>}
+                    <Badge tone={provider.login === 'none' ? 'neutral' : driven ? 'good' : 'warning'}>
+                      {t(LOGIN_LABEL[provider.login])}
+                    </Badge>
                   </span>
                 </button>;
               })}

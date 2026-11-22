@@ -60,7 +60,11 @@ export const errorMessages: Record<string, { zh: string; en: string }> = {
   // login is the one place the reason decides what they do next: retry, paste a
   // credential by hand, or give up on the platform.
   LOGIN_START_FAILED: { zh: '平台拒绝了登录请求。它的授权接口可能已变更，或只接受官方客户端发起的请求 —— 改用「手动填凭据」把客户端里的令牌粘贴过来。', en: 'The platform refused to start the login. Its authorization endpoint may have changed, or it may only accept requests from its own client. Paste a token from the client under manual entry instead.' },
-  LOGIN_REFUSED_BY_PLATFORM: { zh: '平台自己拒绝了这个登录请求（授权接口返回 4xx）。这不代表网关故障：该平台现在只接受它自己的客户端发起授权。请改用「手动填凭据」，把客户端里的访问令牌粘贴过来。', en: 'The platform itself refused the login (its authorization endpoint answered 4xx). This is not a gateway fault: the platform now only accepts authorization started by its own client. Switch to manual entry and paste an access token from the client.' },
+  // The authorization endpoint answered 4xx. That is a fact about *this request*,
+  // not a verdict about the platform: every one of these four platforms answers 200
+  // to a correctly shaped request. Say what failed and offer the path that works.
+  LOGIN_REFUSED_BY_PLATFORM: { zh: '平台拒绝了这个授权请求（4xx）。多数情况是请求参数与平台的预期不符，而不是账号问题。可以重试一次，或改用「手动填凭据」把令牌粘贴过来。', en: 'The platform rejected this authorization request (4xx). Usually the request shape does not match what the platform expects rather than an account problem. Retry once, or switch to manual entry and paste a token.' },
+  LOGIN_REQUEST_MALFORMED: { zh: '网关没能构造出合法的授权请求（地址或参数校验失败）。这是网关侧的配置问题，不是平台拒绝 —— 请把这条错误连同请求 ID 报给维护者。', en: 'The gateway could not build a valid authorization request (address or parameter validation failed). This is a gateway-side configuration problem, not a platform refusal — report this error with its request ID.' },
   LOGIN_FLOW_UNSUPPORTED: { zh: '这个平台没有网关能驱动的登录流程，请手动粘贴凭据。', en: 'This platform has no login flow the gateway can drive. Paste a credential instead.' },
   LOGIN_EXPIRED: { zh: '登录已超时或被平台作废，请重新发起。', en: 'The login expired or was cancelled by the platform. Start it again.' },
   LOGIN_IN_PROGRESS: { zh: '这个平台已有登录在进行中，请先完成或取消那一个。', en: 'A login for this platform is already running. Finish or cancel it first.' },
