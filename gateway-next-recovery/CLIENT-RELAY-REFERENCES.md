@@ -38,8 +38,9 @@
 | **wb-gateway** | `Agent2API/.../core/login.rs:995`、`endpoints.rs:330-335` | `?platform=workbuddy` + 四个 `X-No-*` | ✅ 实测 200 + authUrl |
 | **wb-gateway-intl** | 同上（`platform=workbuddy-ai`） | 同上 | ✅ 实测 200 |
 | **apk-qoder** | `qoder2api-hub-main/qoder_accounts.py:3229-3310` | 本地 PKCE 授权 URL + 轮询 `openapi.qoder.sh` | ✅ 实测 200 + 授权 URL |
+| **sub-kiro** | `justlovemaki-AIClient2API/src/auth/kiro-oauth.js:299-330` | AWS SSO OIDC：动态注册 client → 设备码（纯 HTTP，无浏览器） | ✅ 实测 200 + `user_code`，验证页 `view.awsapps.com` |
+| **web-glm** | `Sark1tama-glm2api/src/glm2api/glm/auth.py:219-247` | 游客 token 全自动（`X-Sign` + 两个随机 hex 头） | ✅ **实测 authorized 并入库**（游客身份） |
 | **web-qwen** | `justlovemaki-AIClient2API/src/auth/qwen-oauth.js:264-297` | `chat.qwen.ai/api/v1/oauth2/device/code`，form + PKCE | 未接（见 §4 说明：网页协议与设备码是两条链路） |
-| **sub-kiro** | `justlovemaki-AIClient2API/src/auth/kiro-oauth.js:255-330` | Social OAuth **或** AWS SSO OIDC 设备码（纯 HTTP） | 未接 |
 | **apk-antigravity / sub-antigravity** | `justlovemaki-AIClient2API/src/auth/gemini-oauth.js:25-33,343-368` | Google OAuth + loopback `:8086` | 未接 |
 | **apk-accio / apk-accio-cn** | `Agent2API/.../providers/accio/oauth.rs:80-89,181-188` | OAuth 授权码 + PKCE | 未接 |
 | **apk-raccoon** | `Agent2API/.../providers/raccoon/oauth.rs:96-113,202-205` | 授权码 + `office-raccoon://` 回调 | 未接 |
@@ -47,7 +48,6 @@
 | **apk-loomy** | `Agent2API/.../providers/loomy/login.rs:4-14`；`Patrick130306-loomy2api/docs/PROTOCOL.md:105-119` | 短信验证码，或 **RSA 密码登录（无需验证码）** | 未接 |
 | **apk-autoclaw** | `Agent2API/.../providers/autoclaw/login.rs:63-83` | 手机号 + 短信，`X-Auth-Sign` 签名 | 未接 |
 | **sub-devin** | `legacy/cliproxy-src/internal/auth/devin/devin_auth.go:85-126` | PKCE + `/auth/cli/continue`，支持 headless（`cli_pkce_marker=1`） | 未接 |
-| **web-glm** | `Sark1tama-glm2api/src/glm2api/glm/auth.py:219-247` | **游客 token 全自动**（`X-Sign` 常量在三份实现中一致） | 未接 |
 
 ## 2. 需要人介入但流程可代跑的
 
@@ -107,24 +107,31 @@
 | 改动 | 文件 |
 |---|---|
 | `LoginParams` 增加 `body_encoding` / `auth_query` / `auth_headers` / `pkce` / `audience` | `crates/gateway-plugin-registry/src/providers.rs` |
-| `DevicePending` 增加 `status200_or_400_pending`（MiniMax 两种形态都认） | 同上、`crates/gateway-control/src/device_flow.rs` |
-| 授权请求按 manifest 构造（query / form / JSON，PKCE challenge） | `crates/gateway-control/src/login.rs` |
-| 轮询按 manifest 编码（form + `code_verifier` + `client_id`） | 同上 |
+| `LoginParams` 增加 `poll_method` / `poll_field` / `poll_nonce`（轮询的 GET 与字段名） | 同上 |
+| `LoginParams` 增加 `register`（AWS 动态注册 client）、`signature`（GLM 签名） | 同上 |
+| `LoginParams` 增加 `auth_body` / `camel_case_fields` / `authorize_hosts` / `token_from_start` | 同上 |
+| `DevicePending` 增加 `status200_or_400_pending`、`status200_code_pending` | 同上、`crates/gateway-control/src/device_flow.rs` |
+| 授权请求按 manifest 构造（query / form / JSON，PKCE challenge，签名头） | `crates/gateway-control/src/login.rs` |
+| 轮询按 manifest 编码（form / JSON / GET+query，PKCE verifier，签名头） | 同上 |
 | 支持**无 create 请求**的授权 URL 形态（Qoder） | 同上 |
-| `device_login_request` 不再硬编码 `Content-Type` | `crates/gateway-relay/src/lib.rs` |
-| 带 query 的登录 URL 只校验 origin | 同上 |
+| 支持**授权即凭据**（GLM 游客 token，`token_from_start`） | 同上 |
+| `device_login_request` 不再硬编码 `Content-Type`，带 query 的 URL 只校验 origin | `crates/gateway-relay/src/lib.rs` |
+| `device_login_poll` 支持 GET、尊重调用方 `Content-Type` | 同上 |
 | 网关侧校验失败不再报「平台拒绝」，改用 `LOGIN_REQUEST_MALFORMED` | `crates/gateway-control/src/login.rs`、`web-src/src/i18n/errors.ts` |
+| `random_hex()`：base64url 的随机串会含 `-`/`_`，GLM 拒收 | `crates/gateway-control/src/oauth.rs` |
 | 撤销 `login_refused` 字段、徽章、测试与文案 | registry / AddSourceDrawer / types / i18n |
-| cline / minimax / wb-gateway×2 / apk-qoder 的 `[login_params]` 按证据重写 | `examples/providers/*/provider.toml` |
+| cline / minimax / wb-gateway×2 / apk-qoder / sub-kiro / web-glm 的 `[login_params]` 按证据重写 | `examples/providers/*/provider.toml` |
 
 ## 6. 实测证据
 
 ```
-cline            start=OK user_code=HRDX-HDDD   poll=pending clean
-minimax          start=OK user_code=7CZ9-W62Q   poll=pending clean
-wb-gateway       start=OK authUrl=…workbuddy…   poll=pending clean
-wb-gateway-intl  start=OK authUrl=…workbuddy-ai… poll=pending clean
-apk-qoder        start=OK authorize_url=…       poll=pending clean
+cline            start=OK user_code=HRDX-HDDD      poll=pending clean
+minimax          start=OK user_code=7CZ9-W62Q      poll=pending clean
+wb-gateway       start=OK authUrl=…workbuddy…      poll=pending clean
+wb-gateway-intl  start=OK authUrl=…workbuddy-ai…   poll=pending clean
+apk-qoder        start=OK authorize_url=…          poll=pending clean
+sub-kiro         start=OK user_code=KQJS-TTZM      poll=pending clean   验证页 view.awsapps.com
+web-glm          start=OK                          poll=authorized     已入库 sub_6cc1f327…
 ```
 
 「五个平台各说各话」是这一部分最容易漏掉的东西——**「还在等」不是一种形状**：
@@ -135,7 +142,9 @@ apk-qoder        start=OK authorize_url=…       poll=pending clean
 | minimax | `400 {"error":"authorization_pending"}`，且**必须**带 `code_verifier` | 缺 verifier 是 `400 invalid_request`（另一种失败，不是等待） |
 | wb-gateway(-intl) | `200 {"code":11217,"msg":"login ing..."}` | 状态码是 200，只看状态码会把「等待」当「成功」 |
 | apk-qoder | `404 {"errorCode":"NotFound"}`，且必须是 `GET ?nonce=&verifier=` | POST 返回 401；裸 GET 返回 400 DeviceTokenNonceRequired |
+| sub-kiro | `400 {"error":"authorization_pending"}` | 同 cline；但字段是 camelCase（`deviceCode`），且 client 必须动态注册 |
+| web-glm | 不需要等待：授权响应就是凭据 | — |
 
-对应实现：`DevicePending::Status200CodePending`、`LoginParams::{poll_method, poll_field}`、`ProviderFlow::poll_nonce`。
+对应实现：`DevicePending::Status200CodePending`、`LoginParams::{poll_method, poll_field, register, signature, token_from_start}`、`ProviderFlow::poll_nonce`。
 
 `verify` REAL_EXIT=0（前端 228 tests，Rust 全绿）；`ui-audit` 412×915 / 1440×900 PASS。

@@ -240,6 +240,27 @@ pub struct LoginParams {
     /// a session". Omitting them is the other half of the 400.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub auth_headers: BTreeMap<String, String>,
+    /// Fixed body fields the authorization request requires.
+    ///
+    /// AWS SSO OIDC refuses the device grant without `startUrl`, and the value is a
+    /// protocol literal rather than something the operator supplies. Declared
+    /// separately from `auth_query` because AWS reads it from the body, not the URL.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub auth_body: BTreeMap<String, String>,
+    /// Whether the JSON body uses camelCase OAuth field names.
+    ///
+    /// AWS SSO OIDC wants `clientId`/`clientSecret`/`deviceCode` in a JSON body,
+    /// while the RFC 8628 form platforms want `client_id`/`device_code`. Same
+    /// protocol, two spellings; declaring it keeps the field names out of the code.
+    #[serde(default)]
+    pub camel_case_fields: bool,
+    /// Additional hosts the platform may legitimately answer from.
+    ///
+    /// AWS's device flow lives on `view.awsapps.com` while the platform's own site is
+    /// `kiro.dev`. Requiring the two to match sent the operator to a marketing page
+    /// with no code in it, so the extra host is declared rather than hard-coded.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub authorize_hosts: Vec<String>,
     /// Whether the flow is RFC 7636 PKCE: send `code_challenge`, and include
     /// `code_verifier` when polling.
     ///
@@ -264,6 +285,82 @@ pub struct LoginParams {
     /// rather than assumed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub poll_field: Option<String>,
+    /// A client-registration step that must run before the device grant.
+    ///
+    /// AWS SSO OIDC (Kiro's Builder ID login) has no fixed client: the gateway
+    /// registers a public client, receives a `clientId`/`clientSecret` pair, and
+    /// presents both on `device_authorization` and on every poll. Declaring the step
+    /// keeps that in the manifest instead of adding a platform name to the code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub register: Option<LoginRegister>,
+    /// A request signature the platform requires on its login endpoints.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signature: Option<LoginSignature>,
+    /// The authorization response *is* the credential: no poll, no operator step.
+    ///
+    /// GLM's guest lane works this way — `POST /user-api/guest/access` answers with
+    /// an `access_token` and a `refresh_token` for an anonymous account, so there is
+    /// nothing to wait for. Declaring it lets the flow finish synchronously instead
+    /// of polling an endpoint that would never answer differently.
+    ///
+    /// The credential is a **guest** token (`is_guest: true` in the JWT): it works
+    /// for the free models and carries no account. That is the platform's own
+    /// behaviour, not a gateway shortcut.
+    #[serde(default)]
+    pub token_from_start: bool,
+}
+
+/// A client registration performed as part of a login.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LoginRegister {
+    /// Endpoint that issues the client pair.
+    pub endpoint: String,
+    /// JSON body to send. Declared literally because it is a fixed protocol
+    /// constant (a client name and the scopes being requested).
+    #[serde(default)]
+    pub body: BTreeMap<String, String>,
+    /// Dotted path of the issued client id in the reply.
+    pub client_id_path: String,
+    /// Dotted path of the issued client secret, when one is issued.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_secret_path: Option<String>,
+}
+
+/// A computed signature the platform wants on login requests.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LoginSignature {
+    /// Header carrying the signature.
+    pub header: String,
+    /// Header carrying the timestamp.
+    pub timestamp_header: String,
+    /// Header carrying the nonce.
+    pub nonce_header: String,
+    /// Headers carrying per-request random identifiers.
+    ///
+    /// GLM refuses the guest grant with `40001 bad request` unless a device id and a
+    /// request id are present. They are fresh random hex per request, not values the
+    /// operator supplies, so they are declared here as names rather than strings.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub random_hex_headers: Vec<String>,
+    /// Shared secret, when the platform uses one (GLM's is a public constant baked
+    /// into its web client, not an account credential).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secret: Option<String>,
+    /// How the signed string is assembled.
+    #[serde(default)]
+    pub template: LoginSignatureTemplate,
+}
+
+/// Which signing recipe the platform uses.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LoginSignatureTemplate {
+    /// `md5("<timestamp>-<nonce>-<secret>")`, and the timestamp's second-to-last
+    /// digit replaced by a checksum of all its digits (GLM).
+    #[default]
+    Glm,
 }
 
 /// How the token poll is issued.

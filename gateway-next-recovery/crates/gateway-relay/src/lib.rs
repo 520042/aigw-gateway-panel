@@ -1538,7 +1538,7 @@ impl OpenAiRelay {
         }
         let mut request = self
             .public_client
-            .request(method, url)
+            .request(method.clone(), url)
             .timeout(MODELS_TIMEOUT);
         // The caller declares the content type along with the body it encoded.
         // Defaulting to JSON here silently overrode it: a form-encoded grant posted

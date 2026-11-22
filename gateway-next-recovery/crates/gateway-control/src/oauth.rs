@@ -124,6 +124,18 @@ pub(crate) fn random_token(bytes: usize) -> String {
     URL_SAFE_NO_PAD.encode(buffer)
 }
 
+/// Fresh randomness as lowercase hex.
+///
+/// Separate from [`random_token`], which is base64url: a platform that wants hex
+/// identifiers (`X-Device-Id`, `X-Request-Id`, GLM's nonce) rejects a base64url value
+/// that happens to contain `-` or `_`. Both look "random" to a human, so the mistake
+/// surfaces only as the platform's generic `bad request`.
+pub(crate) fn random_hex(bytes: usize) -> String {
+    let mut buffer = vec![0u8; bytes];
+    rand::rngs::OsRng.fill_bytes(&mut buffer);
+    buffer.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 /// RFC 7636 S256: BASE64URL(SHA256(ASCII(verifier))).
 pub(crate) fn pkce_challenge(verifier: &str) -> String {
     URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))

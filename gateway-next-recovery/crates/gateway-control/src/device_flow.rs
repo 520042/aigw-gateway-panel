@@ -107,13 +107,14 @@ pub struct Started {
     pub user_code: Option<String>,
 }
 
-/// Read the first present key from a JSON body, checking `data.` first.
+/// Read the first present key from a JSON body, checking the usual envelopes first.
 ///
-/// Platforms wrap responses in an envelope (`{"data": {...}}`) or return them
-/// flat, and which one is not worth a per-platform branch.
+/// Platforms wrap responses in `{"data": {...}}` or `{"result": {...}}`, or return
+/// them flat, and which one is not worth a per-platform branch. GLM uses `result`;
+/// Tencent and AWS use `data`.
 fn pick<'a>(body: &'a Value, keys: &[&str]) -> Option<&'a str> {
     for key in keys {
-        for base in [body.get("data"), Some(body)] {
+        for base in [body.get("data"), body.get("result"), Some(body)] {
             if let Some(value) = base.and_then(|b| b.get(*key)).and_then(Value::as_str) {
                 if !value.is_empty() {
                     return Some(value);

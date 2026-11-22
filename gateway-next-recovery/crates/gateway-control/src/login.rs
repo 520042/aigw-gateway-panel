@@ -107,6 +107,15 @@ struct ProviderFlow {
     /// A per-attempt nonce the poll must repeat verbatim (Qoder). It is chosen when
     /// the authorize URL is built, so it cannot be regenerated at poll time.
     poll_nonce: Option<String>,
+    /// Client pair issued by the registration step, when the platform has none.
+    registered_client: Option<(String, Option<String>)>,
+    /// The platform signs its login requests.
+    signature: Option<gateway_plugin_registry::providers::LoginSignature>,
+    /// The credential was issued by the authorization response itself, so the poll
+    /// reports it without contacting the platform again.
+    preauthorized: Option<Outcome>,
+    /// The platform spells its JSON body fields in camelCase (AWS SSO OIDC).
+    camel_case_fields: bool,
 }
 
 /// Percent-encode one form value.
@@ -125,6 +134,56 @@ fn urlencoding(value: &str) -> String {
         }
     }
     out
+}
+
+/// Compute a platform's login-request signature.
+///
+/// Only one recipe is implemented, and that is deliberate: a manifest may declare
+/// *that* a platform signs its login requests, but the recipe itself is protocol, not
+/// configuration. GLM's is `md5("<timestamp>-<nonce>-<secret>")` where the timestamp
+/// has its second-to-last digit replaced by a checksum of all its digits — verified
+/// against three independent open-source clients, which agree on the constant and the
+/// transformation. A guessed signature produces `40001 bad request`, which reads as a
+/// rejected login.
+fn login_signature(
+    template: gateway_plugin_registry::providers::LoginSignatureTemplate,
+    secret: &str,
+) -> (String, String, String) {
+    use gateway_plugin_registry::providers::LoginSignatureTemplate as Template;
+    match template {
+        Template::Glm => {
+            let now = now_ms().to_string();
+            let digits: Vec<u32> = now.chars().filter_map(|c| c.to_digit(10)).collect();
+            let checksum = if digits.len() >= 2 {
+                let sum: u32 = digits.iter().sum();
+                (sum - digits[digits.len() - 2]) % 10
+            } else {
+                0
+            };
+            let timestamp = if now.len() >= 2 {
+                format!(
+                    "{}{}{}",
+                    &now[..now.len() - 2],
+                    checksum,
+                    &now[now.len() - 1..]
+                )
+            } else {
+                now.clone()
+            };
+            let nonce = crate::oauth::random_hex(16);
+            let sign = {
+                use md5::{Digest, Md5};
+                let mut hasher = Md5::new();
+                hasher.update(format!("{timestamp}-{nonce}-{secret}").as_bytes());
+                hasher
+                    .finalize()
+                    .iter()
+                    .map(|byte| format!("{byte:02x}"))
+                    .collect::<String>()
+            };
+            (timestamp, nonce, sign)
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -790,6 +849,12 @@ async fn begin_from_catalogue(
             poll_field: params.poll_field.clone(),
             // Presented verbatim on every poll, alongside the verifier.
             poll_nonce: Some(nonce),
+            // Heuristic: a flow that builds its own authorize URL never registers a
+            // client and never signs, so both stay empty here.
+            registered_client: None,
+            signature: None,
+            preauthorized: None,
+            camel_case_fields: false,
         };
         return Ok(Begun {
             // The poll presents the verifier itself; the platform matches it against
@@ -816,6 +881,57 @@ async fn begin_from_catalogue(
     let verifier = params.pkce.then(|| crate::oauth::random_token(48));
     let challenge = verifier.as_deref().map(crate::oauth::pkce_challenge);
 
+    // A public client registered on the fly, when the platform has no fixed one.
+    // AWS SSO OIDC works this way: register, then present the issued pair on the
+    // device grant and on every poll. The pair lives only in this flow.
+    let mut registered_id: Option<String> = None;
+    let mut registered_secret: Option<String> = None;
+    if let Some(register) = &params.register {
+        let body = Value::Object(
+            register
+                .body
+                .iter()
+                // A value that parses as JSON (an array of scopes, for instance) is
+                // sent as that JSON, not as its string spelling.
+                .map(|(key, value)| {
+                    (
+                        key.clone(),
+                        serde_json::from_str::<Value>(value)
+                            .unwrap_or_else(|_| Value::String(value.clone())),
+                    )
+                })
+                .collect(),
+        )
+        .to_string();
+        let response = state
+            .relay
+            .device_login_request(
+                &register.endpoint,
+                reqwest::Method::POST,
+                &[("content-type", "application/json")],
+                Some(&body),
+            )
+            .await
+            .map_err(|error| login_start_error(&error))?;
+        // Dotted path -> JSON pointer. Written as a plain function so both lookups
+        // share one implementation without a closure called exactly once.
+        fn pick_path(response: &Value, path: &str) -> Option<String> {
+            response
+                .pointer(&format!("/{}", path.replace('.', "/")))
+                .and_then(Value::as_str)
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned)
+        }
+        registered_id = pick_path(&response, &register.client_id_path);
+        registered_secret = register
+            .client_secret_path
+            .as_deref()
+            .and_then(|path| pick_path(&response, path));
+        if registered_id.is_none() {
+            return Err(ApiError::new(502, "LOGIN_START_FAILED"));
+        }
+    }
+
     let mut query: Vec<(String, String)> = params
         .auth_query
         .iter()
@@ -836,8 +952,15 @@ async fn begin_from_catalogue(
     };
 
     let mut fields: Vec<(&str, String)> = Vec::new();
-    if let Some(client_id) = &params.client_id {
-        fields.push(("client_id", client_id.clone()));
+    // A registered client supersedes the manifest's fixed id: the platform issued it
+    // for this attempt and will not accept any other.
+    match (&registered_id, &params.client_id) {
+        (Some(id), _) => fields.push(("client_id", id.clone())),
+        (None, Some(client_id)) => fields.push(("client_id", client_id.clone())),
+        (None, None) => {}
+    }
+    if let Some(secret) = &registered_secret {
+        fields.push(("client_secret", secret.clone()));
     }
     if let Some(scope) = &params.scopes {
         fields.push(("scope", scope.clone()));
@@ -849,7 +972,31 @@ async fn begin_from_catalogue(
         fields.push(("code_challenge", challenge.clone()));
         fields.push(("code_challenge_method", "S256".into()));
     }
+    // Protocol literals the platform reads from the body (AWS's `startUrl`).
+    for (key, value) in &params.auth_body {
+        fields.push((key.as_str(), value.clone()));
+    }
     use gateway_plugin_registry::providers::LoginBody;
+    // AWS spells the same OAuth fields in camelCase; the RFC 8628 form platforms use
+    // snake_case. Translating here keeps one field list for every flow.
+    let camel = |key: &str| -> String {
+        if !params.camel_case_fields {
+            return key.to_owned();
+        }
+        let mut out = String::with_capacity(key.len());
+        let mut upper = false;
+        for ch in key.chars() {
+            if ch == '_' {
+                upper = true;
+            } else if upper {
+                out.extend(ch.to_uppercase());
+                upper = false;
+            } else {
+                out.push(ch);
+            }
+        }
+        out
+    };
     let (body, content_type) = match params.body_encoding {
         // Every parameter already went into the query string; the platform wants an
         // empty object rather than no request at all.
@@ -859,7 +1006,7 @@ async fn begin_from_catalogue(
                 Value::Object(
                     fields
                         .iter()
-                        .map(|(key, value)| ((*key).to_owned(), Value::String(value.clone())))
+                        .map(|(key, value)| (camel(key), Value::String(value.clone())))
                         .collect(),
                 )
                 .to_string(),
@@ -886,6 +1033,25 @@ async fn begin_from_catalogue(
     if let Some(content_type) = content_type {
         headers.push(("content-type", content_type.to_owned()));
     }
+    // A signature the platform computes over the request. Declared per provider, with
+    // the recipe fixed in code: GLM answers `40001 bad request` to anything else, and
+    // that error reads as a rejected login rather than a wrong signature.
+    if let Some(signature) = &params.signature {
+        let (timestamp, nonce, sign) = login_signature(
+            signature.template,
+            signature.secret.as_deref().unwrap_or(""),
+        );
+        headers.push((signature.header.as_str(), sign));
+        headers.push((signature.timestamp_header.as_str(), timestamp));
+        headers.push((signature.nonce_header.as_str(), nonce));
+        // Fresh identifiers the platform wants alongside the signature. Random per
+        // request: they correlate one exchange, they are not credentials. Hex, not
+        // base64url — GLM rejects a value containing `-` or `_` with a generic
+        // `bad request`.
+        for name in &signature.random_hex_headers {
+            headers.push((name.as_str(), crate::oauth::random_hex(16)));
+        }
+    }
     let header_refs: Vec<(&str, &str)> = headers
         .iter()
         .map(|(key, value)| (*key, value.as_str()))
@@ -911,12 +1077,46 @@ async fn begin_from_catalogue(
         // The verifier never leaves this process; the poll presents it so the
         // platform can bind the token to the challenge it saw.
         code_verifier: verifier,
-        client_id: params.client_id.clone(),
+        // A registered client supersedes the manifest's fixed id on the poll too:
+        // AWS SSO ties the grant to the pair it issued for this attempt.
+        client_id: registered_id.clone().or_else(|| params.client_id.clone()),
         body_encoding: params.body_encoding,
         poll_method: params.poll_method,
         poll_field: params.poll_field.clone(),
         poll_nonce: None,
+        registered_client: registered_id
+            .clone()
+            .map(|id| (id, registered_secret.clone())),
+        signature: params.signature.clone(),
+        preauthorized: None,
+        camel_case_fields: params.camel_case_fields,
     };
+
+    // A platform whose authorization answer already carries the credential has
+    // nothing to poll: the flow is complete as soon as the request returns. GLM's
+    // guest lane is this shape.
+    if params.token_from_start {
+        let access = crate::device_flow::read_token(&body)
+            .ok_or_else(|| ApiError::new(502, "LOGIN_START_FAILED"))?;
+        let refresh = crate::device_flow::read_refresh(&body);
+        let outcome = Outcome {
+            access_token: access,
+            refresh_token: refresh,
+            // No domain claim to read: GLM does not bind the credential to one.
+            domain: None,
+        };
+        return Ok(Begun {
+            poll_value: String::new(),
+            authorize_url: provider.login_url.clone().unwrap_or_default(),
+            detail: Value::Null,
+            // Recording the outcome here means the first poll reports it finished
+            // instead of contacting a token endpoint that has nothing to add.
+            flow: ProviderFlow {
+                preauthorized: Some(outcome),
+                ..flow
+            },
+        });
+    }
 
     if provider.login == LoginKind::Qr {
         let qr = crate::device_flow::read_qr_start(&body)
@@ -935,18 +1135,32 @@ async fn begin_from_catalogue(
         .ok_or_else(|| ApiError::new(502, "LOGIN_START_FAILED"))?;
     // The authorize URL is opened in the operator's browser, so it must belong to
     // the platform: the manifest's own login_url is the anchor, and a response URL
-    // is only accepted on that same host.
-    let authorize_url = match provider.login_url.as_deref() {
-        Some(allowed) => {
-            let allowed_host = host_of(allowed);
-            let response_host = host_of(&started.authorize_url);
-            if allowed_host.is_none() || response_host != allowed_host {
-                allowed.to_owned()
-            } else {
-                started.authorize_url.clone()
-            }
+    // The URL the operator will open. A response URL is preferred — it is the one that
+    // carries the code — but it must be https and must belong to the platform.
+    //
+    // `login_url` is the anchor; `authorize_hosts` names any additional host the
+    // platform legitimately answers from. AWS is why this exists: its device flow
+    // lives on `view.awsapps.com` while the platform's own site is `kiro.dev`, and
+    // requiring the two to match sent the operator to a marketing page with no code
+    // in it.
+    let authorize_url = {
+        let candidate = started.authorize_url.trim().to_owned();
+        let response_host = host_of(&candidate);
+        let anchor_host = provider.login_url.as_deref().and_then(host_of);
+        let declared = params
+            .authorize_hosts
+            .iter()
+            .any(|host| response_host.as_deref() == Some(host.as_str()));
+        let accepted = candidate.starts_with("https://")
+            && (anchor_host.is_none() || response_host == anchor_host || declared);
+        if accepted {
+            candidate
+        } else {
+            provider
+                .login_url
+                .clone()
+                .unwrap_or_else(|| candidate.clone())
         }
-        None => started.authorize_url.clone(),
     };
     Ok(Begun {
         poll_value: started.poll_value,
@@ -969,12 +1183,21 @@ async fn poll_from_catalogue(
     flow: &ProviderFlow,
     poll_value: &str,
 ) -> Result<Option<Outcome>, String> {
-    let mut headers: Vec<(&str, &str)> = Vec::new();
-    for name in &flow.poll_headers {
+    // The authorization response already carried the credential (GLM's guest lane).
+    // Reporting it here rather than at start keeps the console's state machine
+    // unchanged: it still starts a flow and then polls for the result.
+    if let Some(outcome) = &flow.preauthorized {
+        return Ok(Some(outcome.clone()));
+    }
+    // Owned values: a signature is computed per poll, so borrowing from `flow` would
+    // need leaks. The header list is small and short-lived.
+    let mut owned_headers: Vec<(String, String)> = flow
+        .poll_headers
+        .iter()
         // The value is part of the platform's protocol, not a secret: these say
         // "this client is not authenticated", which is what makes the poll work.
-        headers.push((name.as_str(), "true"));
-    }
+        .map(|name| (name.clone(), "true".to_owned()))
+        .collect();
     // The poll body follows the same encoding the authorization request used, and
     // carries the PKCE verifier when the platform asked for PKCE. Sending JSON to a
     // form-only token endpoint is what makes a correctly-authorized login look like
@@ -999,6 +1222,25 @@ async fn poll_from_catalogue(
             "grant_type",
             "urn:ietf:params:oauth:grant-type:device_code".to_owned(),
         ));
+    }
+    // A registered client is presented on the poll as well: AWS SSO binds the grant
+    // to the pair it issued, and a poll with a different client id is a different
+    // application as far as it is concerned.
+    if let Some((_, Some(secret))) = &flow.registered_client {
+        if let Some((id, _)) = &flow.registered_client {
+            fields.push(("client_id", id.clone()));
+        }
+        fields.push(("client_secret", secret.clone()));
+    }
+    // The same signature header group the start request carried.
+    if let Some(signature) = &flow.signature {
+        let (timestamp, nonce, sign) = login_signature(
+            signature.template,
+            signature.secret.as_deref().unwrap_or(""),
+        );
+        owned_headers.push((signature.header.clone(), sign));
+        owned_headers.push((signature.timestamp_header.clone(), timestamp));
+        owned_headers.push((signature.nonce_header.clone(), nonce));
     }
     if let Some(client_id) = &flow.client_id {
         fields.push(("client_id", client_id.clone()));
@@ -1029,13 +1271,34 @@ async fn poll_from_catalogue(
         // Query and JSON both take the values as a JSON object; a query-encoded
         // platform ignores the body entirely, which is why it gets `{}`.
         LoginBody::Query => "{}".to_owned(),
-        LoginBody::Json => Value::Object(
-            fields
-                .iter()
-                .map(|(key, value)| ((*key).to_owned(), Value::String(value.clone())))
-                .collect(),
-        )
-        .to_string(),
+        LoginBody::Json => {
+            // AWS spells the same fields in camelCase on the poll too.
+            let camel = |key: &str| -> String {
+                if !flow.camel_case_fields {
+                    return key.to_owned();
+                }
+                let mut out = String::with_capacity(key.len());
+                let mut upper = false;
+                for ch in key.chars() {
+                    if ch == '_' {
+                        upper = true;
+                    } else if upper {
+                        out.extend(ch.to_uppercase());
+                        upper = false;
+                    } else {
+                        out.push(ch);
+                    }
+                }
+                out
+            };
+            Value::Object(
+                fields
+                    .iter()
+                    .map(|(key, value)| (camel(key), Value::String(value.clone())))
+                    .collect(),
+            )
+            .to_string()
+        }
     };
     let poll_content_type = match flow.body_encoding {
         LoginBody::Form => Some("application/x-www-form-urlencoded"),
@@ -1043,8 +1306,12 @@ async fn poll_from_catalogue(
         LoginBody::Query => None,
     };
     if let Some(content_type) = poll_content_type {
-        headers.push(("content-type", content_type));
+        owned_headers.push(("content-type".to_owned(), content_type.to_owned()));
     }
+    let headers: Vec<(&str, &str)> = owned_headers
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
     // Qoder and WorkBuddy poll with a GET and the grant in the query string; the
     // RFC 8628 platforms POST a body. `body_encoding = "query"` and
     // `poll_method = "get"` are two spellings of that same fact, so either selects
