@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ExternalLink, LoaderCircle } from 'lucide-react';
+import { AlertCircle, CheckCircle2, ExternalLink, LoaderCircle } from 'lucide-react';
 import { api } from '../../lib/api';
 import { usePreferences } from '../../components/Preferences';
 import { ErrorNotice, Field } from '../../components/UI';
@@ -122,7 +122,6 @@ export function LoginDrawer({ provider, name, onClose, onAuthorized, onUseManual
       // finishes, whether it worked or not.
       setAccountPassword('');
       setPhase('authorized');
-      authorized.current();
     } catch (failure) {
       setAccountPassword('');
       setError(failure);
@@ -138,7 +137,6 @@ export function LoginDrawer({ provider, name, onClose, onAuthorized, onUseManual
     try {
       await api.completePresetAuthorization({ authorization_id: preset.authorization_id, code: presetCode.trim() });
       setPhase('authorized');
-      authorized.current();
     } catch (failure) {
       setError(failure);
     } finally {
@@ -191,7 +189,6 @@ export function LoginDrawer({ provider, name, onClose, onAuthorized, onUseManual
         if (stopped || generation.current !== mine) return;
         if (state.status === 'authorized') {
           setPhase('authorized');
-          authorized.current();
           return;
         }
       } catch (failure) {
@@ -219,11 +216,18 @@ export function LoginDrawer({ provider, name, onClose, onAuthorized, onUseManual
   async function cancel() {
     generation.current += 1;
     if (timer.current !== null) window.clearTimeout(timer.current);
-    // A failed cancel must not clear the id: the operator would lose the ability
-    // to retry cancelling or to keep waiting on a flow that is still live.
-    if (start) {
+    // A successful login stays on screen until the operator dismisses it, so closing
+    // is where the account list is refreshed. Doing it the moment the poll reported
+    // `authorized` made the drawer vanish instantly — for a flow that completes in one
+    // request (web-glm's guest token) the whole window disappeared on click, which
+    // reads as "nothing happened" even though an account had just been created.
+    const succeeded = phase === 'authorized';
+    if (!succeeded && start) {
+      // A failed cancel must not clear the id: the operator would lose the ability
+      // to retry cancelling or to keep waiting on a flow that is still live.
       try { await api.cancelPlatformLogin(start.login_id); } catch { /* keep the id */ }
     }
+    if (succeeded) authorized.current();
     onClose();
   }
 
@@ -245,92 +249,134 @@ export function LoginDrawer({ provider, name, onClose, onAuthorized, onUseManual
   return <Drawer title={t('loginDrawerTitle', { name: provider.name.default })} onClose={() => { void cancel(); }} testId="login-drawer">
     {/* The generic hint says the password never reaches the gateway — true for every
         flow except the password one, where the password is exactly what it handles.
-        Showing both at once was a contradiction on the same screen. */}
-    {!passwordFlow && <p className="hint">{t('loginDrawerHint')}</p>}
+        Showing both at once was a contradiction on the same screen.
 
-    {phase === 'starting' && <p className="hint" role="status"><LoaderCircle size={15} className="spin" /> {t('loginStarting')}</p>}
+        It also goes away once the flow is done: an authorized guest login (web-glm)
+        never opens a page, so telling the operator "the gateway will open the
+        platform's authorization page" next to "already authorized" described a step
+        that had not happened and never would. */}
+    {!passwordFlow && phase !== 'authorized' && <p className="hint">{t('loginDrawerHint')}</p>}
 
-    {/* Password flow: the platform publishes an RSA key, so the gateway can exchange
-        these two fields for a session. Said plainly, because it is the one screen that
-        asks for an account password. */}
-    {passwordFlow && phase !== 'authorized' && <form
-      className="stack"
-      data-testid="login-password-form"
-      onSubmit={event => { event.preventDefault(); void submitPassword(); }}
-    >
-      <p className="hint">{t('loginPasswordHint')}</p>
-      <Field label={t('loginAccount')}>
-        <input
-          data-testid="login-account"
-          value={account}
-          onChange={event => setAccount(event.target.value)}
-          autoComplete="username"
-          spellCheck={false}
-          required
-        />
-      </Field>
-      <Field label={t('loginPassword')}>
-        <input
-          data-testid="login-password"
-          type="password"
-          value={accountPassword}
-          onChange={event => setAccountPassword(event.target.value)}
-          autoComplete="current-password"
-          required
-        />
-      </Field>
-      <button
-        type="submit"
-        className="button button-primary"
-        data-testid="login-password-submit"
-        disabled={!account.trim() || !accountPassword || passwordBusy}
+    {/* One layout for every flow.
+        Measured 2026-11-22: the six windows rendered 3 different shapes — Cline /
+        MiniMax / Kiro had a code block, WorkBuddy / Qoder had none (their authorize
+        URL is the platform home, so there is no code to show), and Loomy had only a
+        form. The heights and the element sets differed, so the same feature looked
+        like three different ones.
+        Every flow now has the same skeleton: `login-step` (whatever the operator has
+        to do) + `login-status` (one line saying what is happening) + the shared
+        actions row. Only the inside of `login-step` varies. */}
+    <div className="login-step" data-testid="login-step">
+      <div className="login-step-title">
+        {phase === 'starting'
+          ? t('loginStarting')
+          : phase === 'authorized'
+            ? <><CheckCircle2 size={15} /> {t('loginAuthorized')}</>
+            : phase === 'failed'
+              ? <><AlertCircle size={15} /> {t('loginFailed')}</>
+              : passwordFlow
+                ? t('loginPasswordStep')
+                : t('loginStepTitle')}
+      </div>
+
+      {/* Password flow: the platform publishes an RSA key, so the gateway can
+          exchange these two fields for a session. */}
+      {passwordFlow && phase !== 'authorized' && <form
+        className="login-step-body"
+        data-testid="login-password-form"
+        onSubmit={event => { event.preventDefault(); void submitPassword(); }}
       >
-        {passwordBusy ? t('saving') : t('loginSignIn')}
-      </button>
-      <p className="hint">{t('loginPasswordNotStored')}</p>
-    </form>}
+        <p className="hint">{t('loginPasswordHint')}</p>
+        <Field label={t('loginAccount')}>
+          <input
+            data-testid="login-account"
+            value={account}
+            onChange={event => setAccount(event.target.value)}
+            autoComplete="username"
+            spellCheck={false}
+            required
+          />
+        </Field>
+        <Field label={t('loginPassword')}>
+          <input
+            data-testid="login-password"
+            type="password"
+            value={accountPassword}
+            onChange={event => setAccountPassword(event.target.value)}
+            autoComplete="current-password"
+            required
+          />
+        </Field>
+        <button
+          type="submit"
+          className="button button-primary"
+          data-testid="login-password-submit"
+          disabled={!account.trim() || !accountPassword || passwordBusy}
+        >
+          {passwordBusy ? t('saving') : t('loginSignIn')}
+        </button>
+        <p className="hint">{t('loginPasswordNotStored')}</p>
+      </form>}
 
-    {/* Authorization-code flow: open the platform's page, then paste the code it
-        shows back. No poll runs — the code is the completion signal. */}
-    {oauth && phase === 'waiting' && preset && <div className="stack" data-testid="login-preset">
-      <p className="hint">{t('loginPresetCodeHint')}</p>
-      <a className="button button-primary" href={preset.authorization_url} target="_blank" rel="noreferrer noopener" data-testid="login-authorize">
-        <ExternalLink size={15} />{t('loginOpenAuthorize')}
-      </a>
-      <Field label={t('loginPasteCode')}>
-        <input data-testid="login-preset-code" value={presetCode} onChange={event => setPresetCode(event.target.value)} placeholder={t('loginPasteCodePlaceholder')} autoComplete="off" spellCheck={false} />
-      </Field>
-      <button type="button" className="button button-primary" data-testid="login-preset-complete" onClick={() => { void finishPreset(); }} disabled={!presetCode.trim() || presetBusy}>
-        {presetBusy ? t('saving') : t('loginComplete')}
-      </button>
-      <p className="hint">{sanitize(preset.redirect_uri)}</p>
-    </div>}
+      {/* Authorization-code flow: open the platform's page, then paste the code it
+          shows back. No poll runs — the code is the completion signal. */}
+      {oauth && phase === 'waiting' && preset && <div className="login-step-body" data-testid="login-preset">
+        <p className="hint">{t('loginPresetCodeHint')}</p>
+        <a className="button button-primary" href={preset.authorization_url} target="_blank" rel="noreferrer noopener" data-testid="login-authorize">
+          <ExternalLink size={15} />{t('loginOpenAuthorize')}
+        </a>
+        <Field label={t('loginPasteCode')}>
+          <input data-testid="login-preset-code" value={presetCode} onChange={event => setPresetCode(event.target.value)} placeholder={t('loginPasteCodePlaceholder')} autoComplete="off" spellCheck={false} />
+        </Field>
+        <button type="button" className="button button-primary" data-testid="login-preset-complete" onClick={() => { void finishPreset(); }} disabled={!presetCode.trim() || presetBusy}>
+          {presetBusy ? t('saving') : t('loginComplete')}
+        </button>
+        <p className="hint">{sanitize(preset.redirect_uri)}</p>
+      </div>}
 
-    {!oauth && phase === 'waiting' && start && <>
-      {/* Three shapes, one at a time: a QR to scan, a short code to type, or a
-          link to open. Rendering more than one would leave the operator guessing
-          which to do. */}
-      {qrSrc
-        ? <div className="login-qr" data-testid="login-qr">
-          <img src={qrSrc} alt={t('loginQrAlt')} width={200} height={200} />
-          <span className="hint">{t('loginQrHint')}</span>
-        </div>
-        : userCode
-          ? <div className="login-code" data-testid="login-user-code">
-            <span className="hint">{t('loginUserCode')}</span>
-            <code>{sanitize(userCode)}</code>
+      {/* Device / QR flows. The capability block is always rendered — with a code, a
+          QR, or an explicit "this platform shows no code" line — so every window has
+          the same vertical rhythm instead of collapsing to nothing. */}
+      {!oauth && !passwordFlow && phase === 'waiting' && start && <div className="login-step-body" data-testid="login-device">
+        {qrSrc
+          ? <div className="login-qr" data-testid="login-qr">
+            <img src={qrSrc} alt={t('loginQrAlt')} width={200} height={200} />
+            <span className="hint">{t('loginQrHint')}</span>
           </div>
-          : null}
-      {(start.authorize_url || qrSrc === null) && start.authorize_url && <a className="button button-primary" href={start.authorize_url} target="_blank" rel="noreferrer noopener" data-testid="login-authorize">
-        <ExternalLink size={15} />{t('loginOpenAuthorize')}
-      </a>}
-      <p className="hint">{sanitize(start.instruction ?? '')}</p>
-      <p className="hint" role="status"><LoaderCircle size={14} className="spin" /> {t('loginWaiting')}</p>
-    </>}
+          : userCode
+            ? <div className="login-code" data-testid="login-user-code">
+              <span className="hint">{t('loginUserCode')}</span>
+              <code>{sanitize(userCode)}</code>
+            </div>
+            // A platform whose authorize URL carries no code (WorkBuddy, Qoder) still
+            // gets this slot, saying so. Omitting it made those two windows 54px
+            // shorter than the others and they read as a different screen.
+            : <div className="login-code login-code-empty" data-testid="login-no-code">
+              <span className="hint">{t('loginNoCodeNeeded')}</span>
+            </div>}
+        {start.authorize_url && <a className="button button-primary" href={start.authorize_url} target="_blank" rel="noreferrer noopener" data-testid="login-authorize">
+          <ExternalLink size={15} />{t('loginOpenAuthorize')}
+        </a>}
+      </div>}
+    </div>
 
-    {phase === 'authorized' && <p className="notice notice-success" role="status" data-testid="login-authorized">{t('loginAuthorized')}</p>}
+    {/* One status line, always present, in the operator's language. The backend's
+        `instruction` is English prose written for a machine log; showing it next to a
+        Chinese interface was the other visible inconsistency.
+        Hidden once the flow succeeded: the step title already says so, and repeating
+        it in two places is what made the window look unfinished. */}
+    {phase !== 'authorized' && <p className={`login-status${phase === 'failed' ? ' login-status-failed' : ''}`} role="status" data-testid="login-status">
+      {phase === 'starting' && <><LoaderCircle size={14} className="spin" /> {t('loginStarting')}</>}
+      {phase === 'waiting' && (passwordFlow
+        ? t('loginStatusPassword')
+        : oauth
+          ? t('loginStatusCode')
+          : <><LoaderCircle size={14} className="spin" /> {t('loginWaiting')}</>)}
+      {phase === 'failed' && t('loginStatusFailed')}
+    </p>}
+
     {phase === 'failed' && <>
-      {error ? <ErrorNotice error={error} retry={() => { setError(null); setPhase('starting'); }} /> : <p className="notice notice-error">{t('loginFailed')}</p>}
+      {error && <ErrorNotice error={error} retry={() => { setError(null); setPhase(passwordFlow ? 'waiting' : 'starting'); }} />}
       {/* The failure that matters most is the platform refusing this flow
           altogether: no retry will help, and the operator needs to know the
           alternative exists. Offering only "retry" left them looping on a request
@@ -351,7 +397,15 @@ export function LoginDrawer({ provider, name, onClose, onAuthorized, onUseManual
     {Boolean(error) && phase === 'waiting' && <p className="hint" role="status">{t('loginTransient')}</p>}
 
     <div className="actions">
-      <button className="button" data-testid="login-cancel" onClick={() => { void cancel(); }}>{t('cancel')}</button>
+      {/* On success the only sensible action is "done"; offering "cancel" for a flow
+          that already finished names the wrong thing. */}
+      <button
+        className={phase === 'authorized' ? 'button button-primary' : 'button'}
+        data-testid="login-cancel"
+        onClick={() => { void cancel(); }}
+      >
+        {phase === 'authorized' ? t('loginDone') : t('cancel')}
+      </button>
     </div>
   </Drawer>;
 }

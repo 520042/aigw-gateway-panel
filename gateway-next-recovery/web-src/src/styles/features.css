@@ -180,6 +180,23 @@ tbody tr:last-child td { border-bottom: 0; }
 .login-drawer-head h2 { margin-bottom: 3px; }
 .login-code { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 1px dashed var(--border-strong); border-radius: var(--radius); background: var(--surface-subtle); }
 .login-code code { font-size: 18px; letter-spacing: 2px; color: var(--accent-text); }
+/* A platform that shows no code still gets this slot, so every login window has the
+   same vertical rhythm. Measured before this: the two code-less platforms were 54px
+   shorter than the others and read as a different screen. */
+.login-code-empty { border-style: solid; border-color: var(--border); background: none; }
+.login-code-empty .hint { margin: 0; }
+
+/* ── One skeleton for every login flow ────────────────────────────────────────
+   Six windows used to render three different shapes: a code block, nothing at all,
+   or a pure form. The heading is what makes them read as one feature: it states what
+   the step is, and the status line below states what is happening — in the operator's
+   language, not the backend's English `instruction`. */
+.login-step { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-subtle); }
+.login-step-title { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; }
+.login-step-body { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.login-step-body a.button { align-self: flex-start; text-decoration: none; }
+.login-status { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 12px; color: var(--muted); }
+.login-status-failed { color: var(--danger, #d9534f); }
 .login-drawer a.button { align-self: flex-start; text-decoration: none; }
 /* A QR login shows one image and nothing else to act on; centre it so the scan
    target is obvious. */

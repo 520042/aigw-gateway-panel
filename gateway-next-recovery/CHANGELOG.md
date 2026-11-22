@@ -14,6 +14,43 @@
 
 ## 2026-11-22
 
+### 登录窗口：七个平台三种骨架，统一成一套
+
+用户说「这个还是有问题」。这次我没有靠猜——**把七个登录窗口逐个打开并测量了 DOM 结构**，问题立刻清楚了：
+
+| 平台 | 子元素序列 | login-step 高度 |
+|---|---|---|
+| Cline / MiniMax / Kiro | head → hint → code块 → 按钮 → hint → hint → actions | 150px |
+| WorkBuddy / Qoder | head → hint → **无 code 块** → 按钮 → hint → hint → actions | **141px** |
+| Loomy | head → **无 hint** → 表单 → actions | 306px |
+
+同一个登录功能，出现了三种元素集合和三档高度。这就是「框架元素不一样」的具体内容。
+
+**三个具体成因**：
+
+1. WorkBuddy / Qoder 的 `authorize_url` 是平台首页（不携带 code），所以没有码块——但界面对此**什么都没说**，只是少渲染一段，看起来像缺了一块。
+2. `start.instruction` 是后端返回的 **英文**句子（`"Open authorize_url in a browser, finish signing in, then poll this login."`），直接显示在中文界面里。
+3. Loomy 的密码流程不显示通用 hint（这是对的，那句话会说「密码不会经过网关」），但也没给替代说明，于是标题和内容贴在一起。
+
+**改法：一套骨架，内容按形态变**
+
+```
+drawer-head → [hint] → login-step(标题 + body) → [login-status] → actions
+```
+
+- `login-step` 是统一的步骤块，标题说明「这一步是什么」（下一步 / 填写账号 / 已授权 / 登录未完成），body 内部按形态渲染（码块 / 无码说明 / 密码表单 / OAuth 粘贴框）。
+- 无码平台也有码块那个位置，显示「这个平台不需要输入代码」——**保留位置比省略更能表达意图**。
+- `login-status` 是状态行，**中文**，取代后端的英文 `instruction`。
+- 成功时状态行隐藏、标题带 CheckCircle 图标、按钮从「取消」变成「完成」。
+
+**顺带修掉一个真实的 UX 缺陷**：web-glm 的游客登录在**一次请求内**完成，所以点击后窗口瞬间消失——实测点了 `web-glm` 后 `drawers: []`，账号 `sub_ff5dc48d…` 已入库，但操作员什么都没看到。现在成功后停住，显示「已授权，账号已创建」+「完成」按钮，关闭时才刷新列表（`authorized.current()` 从轮询里移到 `cancel()`）。
+
+证据：重新测量后七个窗口元素计数为 **7×drawer-head、7×login-step、7×actions**，`login-status` 出现 6 次（web-glm 成功态正确隐藏）。`verify` REAL_EXIT=0（前端 228 tests）；`ui-audit` 412×915 与 1440×900 PASS。
+
+**一处我自己造成的断言错误**：改完后原有测试 `stops polling once authorized` 失败，因为它断言「授权后立即回调 `onAuthorized`」。测试的意图（停止轮询）是对的，但断言点跟着实现走错了方向——改成断言「成功标题可见 + 轮询停止 + 点完成才回调」。
+
+## 2026-11-22
+
 ### 第一条真实的端到端链路：登录 → 入库 → 绑定源 → 上游真实调用 → 标准格式返回
 
 需求台账 R17 是「每条登录链路必须走到真实发一次对话」。这篇是第一次做到。

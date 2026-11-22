@@ -5,7 +5,7 @@
 // kills a live flow, and a cancel that loses the flow id so nothing can be
 // retried. Each of those is covered here.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { PreferencesProvider } from '../src/components/Preferences';
 import { LoginDrawer } from '../src/pages/sources/LoginDrawer';
 import { api, ApiError } from '../src/lib/api';
@@ -51,14 +51,23 @@ describe('login drawer', () => {
     // The first poll already reports `authorized`, so the test never waits an
     // interval. What it proves is the stop: a further tick would call the platform
     // forever after the login succeeded.
+    //
+    // The drawer now stays open on success instead of closing itself, so the account
+    // list is refreshed when the operator dismisses it — `onAuthorized` is therefore
+    // asserted after clicking Done, not on the poll. The stop assertion is unchanged.
     vi.spyOn(api, 'startPlatformLogin').mockResolvedValue({ login_id: 'l1', platform: 'wb-gateway', authorize_url: 'https://a.example/x' });
     const poll = vi.spyOn(api, 'pollPlatformLogin').mockResolvedValue({ status: 'authorized' });
     const onAuthorized = vi.fn();
     mount(onAuthorized);
-    await waitFor(() => expect(onAuthorized).toHaveBeenCalled());
+    // The success state is asserted on the step title (with its check icon), which is
+    // the one place that says the flow finished. The status line is hidden then, so it
+    // cannot be the signal.
+    await waitFor(() => expect(screen.getByTestId('login-step').textContent).toContain('已授权'));
     const seen = poll.mock.calls.length;
     await new Promise(resolve => window.setTimeout(resolve, 80));
     expect(poll.mock.calls.length).toBe(seen);
+    fireEvent.click(screen.getByTestId('login-cancel'));
+    await waitFor(() => expect(onAuthorized).toHaveBeenCalled());
   });
 
   it('keeps waiting when a check fails transiently', async () => {
