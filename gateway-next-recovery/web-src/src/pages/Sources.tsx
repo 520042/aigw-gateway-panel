@@ -115,7 +115,12 @@ export function SourcesPage() {
     // form: the login has to run first and produce the credential. Sending the
     // operator to the form would give them a password box for a secret they
     // cannot type.
-    if (provider.login === 'device' || provider.login === 'oauth') {
+    //
+    // `password` is the same argument with a different shape: the platform issues the
+    // credential in exchange for an account password, and only the login flow knows
+    // how to encrypt it. Reaching the source form instead would ask for a "secret"
+    // that is not the session the gateway actually needs.
+    if (provider.login === 'device' || provider.login === 'oauth' || provider.login === 'password') {
       setLogin(provider);
       return;
     }

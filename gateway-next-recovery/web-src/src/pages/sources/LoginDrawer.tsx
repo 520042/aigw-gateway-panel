@@ -71,8 +71,26 @@ export function LoginDrawer({ provider, name, onClose, onAuthorized, onUseManual
   const [presetCode, setPresetCode] = useState('');
   const [presetBusy, setPresetBusy] = useState(false);
 
+  /**
+   * Password flow: the platform publishes an RSA key, so the gateway can exchange an
+   * account password for a session with no captcha and no browser.
+   *
+   * This is the only flow in the catalogue that handles a password. It is sent once,
+   * encrypted by the gateway, and never stored — what the vault keeps is the session
+   * token the platform returns. The form starts in `starting` and moves to `waiting`
+   * only when both fields are filled, so there is nothing to poll and no code to
+   * read: the submit *is* the completion.
+   */
+  const passwordFlow = provider.login === 'password';
+  const [account, setAccount] = useState('');
+  const [accountPassword, setAccountPassword] = useState('');
+  const [passwordBusy, setPasswordBusy] = useState(false);
+
   useEffect(() => {
-    if (!oauth) return;
+    // A password flow has nothing to start until the operator types. Leaving the
+    // phase at `starting` would show a spinner for a request that was never sent.
+    if (!oauth && !passwordFlow) return;
+    if (passwordFlow) { setPhase('waiting'); return; }
     let cancelled = false;
     void (async () => {
       try {
@@ -87,7 +105,32 @@ export function LoginDrawer({ provider, name, onClose, onAuthorized, onUseManual
       }
     })();
     return () => { cancelled = true; };
-  }, [oauth, provider.id, name]);
+  }, [oauth, passwordFlow, provider.id, name]);
+
+  async function submitPassword() {
+    if (!account.trim() || !accountPassword || passwordBusy) return;
+    setPasswordBusy(true);
+    setError(null);
+    try {
+      await api.startPlatformLogin({
+        platform: provider.id,
+        name,
+        login_id: account.trim(),
+        password: accountPassword,
+      });
+      // The password is dropped from component state the moment the exchange
+      // finishes, whether it worked or not.
+      setAccountPassword('');
+      setPhase('authorized');
+      authorized.current();
+    } catch (failure) {
+      setAccountPassword('');
+      setError(failure);
+      setPhase('failed');
+    } finally {
+      setPasswordBusy(false);
+    }
+  }
 
   async function finishPreset() {
     if (!preset || !presetCode.trim() || presetBusy) return;
@@ -104,7 +147,8 @@ export function LoginDrawer({ provider, name, onClose, onAuthorized, onUseManual
   }
 
   useEffect(() => {
-    if (oauth) return;
+    // A password flow completes inside its own request; nothing to start or poll.
+    if (oauth || passwordFlow) return;
     const mine = ++generation.current;
     let cancelled = false;
     const stop = () => {
@@ -132,7 +176,7 @@ export function LoginDrawer({ provider, name, onClose, onAuthorized, onUseManual
       generation.current += 1;
       stop();
     };
-  }, [provider.id, name, oauth]);
+  }, [provider.id, name, oauth, passwordFlow]);
 
   // Poll only while a flow is outstanding. The loop is driven by a timer rather
   // than setInterval so a slow answer cannot stack requests.
@@ -199,9 +243,52 @@ export function LoginDrawer({ provider, name, onClose, onAuthorized, onUseManual
   // operator had to scroll to the very bottom to discover the code they were
   // supposed to act on.
   return <Drawer title={t('loginDrawerTitle', { name: provider.name.default })} onClose={() => { void cancel(); }} testId="login-drawer">
-    <p className="hint">{t('loginDrawerHint')}</p>
+    {/* The generic hint says the password never reaches the gateway — true for every
+        flow except the password one, where the password is exactly what it handles.
+        Showing both at once was a contradiction on the same screen. */}
+    {!passwordFlow && <p className="hint">{t('loginDrawerHint')}</p>}
 
     {phase === 'starting' && <p className="hint" role="status"><LoaderCircle size={15} className="spin" /> {t('loginStarting')}</p>}
+
+    {/* Password flow: the platform publishes an RSA key, so the gateway can exchange
+        these two fields for a session. Said plainly, because it is the one screen that
+        asks for an account password. */}
+    {passwordFlow && phase !== 'authorized' && <form
+      className="stack"
+      data-testid="login-password-form"
+      onSubmit={event => { event.preventDefault(); void submitPassword(); }}
+    >
+      <p className="hint">{t('loginPasswordHint')}</p>
+      <Field label={t('loginAccount')}>
+        <input
+          data-testid="login-account"
+          value={account}
+          onChange={event => setAccount(event.target.value)}
+          autoComplete="username"
+          spellCheck={false}
+          required
+        />
+      </Field>
+      <Field label={t('loginPassword')}>
+        <input
+          data-testid="login-password"
+          type="password"
+          value={accountPassword}
+          onChange={event => setAccountPassword(event.target.value)}
+          autoComplete="current-password"
+          required
+        />
+      </Field>
+      <button
+        type="submit"
+        className="button button-primary"
+        data-testid="login-password-submit"
+        disabled={!account.trim() || !accountPassword || passwordBusy}
+      >
+        {passwordBusy ? t('saving') : t('loginSignIn')}
+      </button>
+      <p className="hint">{t('loginPasswordNotStored')}</p>
+    </form>}
 
     {/* Authorization-code flow: open the platform's page, then paste the code it
         shows back. No poll runs — the code is the completion signal. */}

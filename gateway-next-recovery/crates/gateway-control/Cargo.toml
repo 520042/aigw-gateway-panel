@@ -28,6 +28,12 @@ rand.workspace = true
 # GLM's login signature is an md5 of `<timestamp>-<nonce>-<secret>`. The recipe is the
 # platform's, not ours, so the digest has to be the one it expects.
 md-5.workspace = true
+# iFlytek's account service signs with HMAC-SHA1, and Loomy's password login encrypts
+# with the platform's published RSA key. Both are the platform's protocol, not a
+# choice this code can make differently.
+sha1.workspace = true
+hmac.workspace = true
+rsa.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

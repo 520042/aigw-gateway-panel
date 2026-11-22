@@ -73,7 +73,9 @@ export const api = {
   pollDeviceAuthorization: (id: string) => json<DevicePoll>(`/subscriptions/oauth/device/${encodeURIComponent(id)}`),
   startPresetAuthorization: (input: { platform: PresetPlatform; name: string }) => json<PresetStart>('/subscriptions/oauth/preset', { method: 'POST', body: body(input) }),
   completePresetAuthorization: (input: { authorization_id: string; code: string }) => json<{ status: string }>('/subscriptions/oauth/preset/complete', { method: 'POST', body: body(input) }),
-  startPlatformLogin: (input: { platform: LoginPlatform; name: string }) => json<LoginStart>('/subscriptions/login', { method: 'POST', body: body(input) }),
+  // `login_id` / `password` are only used by a password platform; every other flow
+  // ignores them, so one call shape serves all of them.
+  startPlatformLogin: (input: { platform: LoginPlatform; name: string; login_id?: string; password?: string }) => json<LoginStart>('/subscriptions/login', { method: 'POST', body: body(input) }),
   pollPlatformLogin: (id: string) => json<LoginPoll>(`/subscriptions/login/${encodeURIComponent(id)}`),
   cancelPlatformLogin: (id: string) => json<void>(`/subscriptions/login/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   sourceAdjustments: (id: string, signal?: AbortSignal) => json<{ adjustments: AdjustmentRule[] }>(`${idPath('sources', id)}/adjustments`, { signal }),

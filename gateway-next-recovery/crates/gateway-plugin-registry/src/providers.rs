@@ -123,6 +123,16 @@ pub enum LoginKind {
     OAuth,
     /// The operator pastes a credential obtained themselves.
     Manual,
+    /// The operator supplies their own account password, which the gateway encrypts
+    /// with the platform's published key and exchanges for a session.
+    ///
+    /// This is the one flow where the gateway handles a password. It exists because a
+    /// few platforms have no other programmatic path: iFlytek's Loomy issues an
+    /// account-service RSA key and a server nonce, so a password can be exchanged for
+    /// a session without a captcha (`_refs/Patrick130306-loomy2api/docs/PROTOCOL.md`
+    /// §4.1). The password is used once inside the request and never stored — the
+    /// session token is what the vault keeps.
+    Password,
     /// No credential at all.
     None,
 }
@@ -135,6 +145,7 @@ impl LoginKind {
             Self::Device => "device",
             Self::OAuth => "oauth",
             Self::Manual => "manual",
+            Self::Password => "password",
             Self::None => "none",
         }
     }
@@ -261,6 +272,15 @@ pub struct LoginParams {
     /// with no code in it, so the extra host is declared rather than hard-coded.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub authorize_hosts: Vec<String>,
+    /// A two-step password exchange: fetch a key, then post the encrypted password.
+    ///
+    /// Declared because the two requests differ in shape and the platform publishes
+    /// the key specifically so a client can encrypt without a browser.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub password: Option<LoginPassword>,
+    /// An HMAC-SHA1 request signature in the iFlytek account-service format.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_signature: Option<AccountSignature>,
     /// Whether the flow is RFC 7636 PKCE: send `code_challenge`, and include
     /// `code_verifier` when polling.
     ///
@@ -361,6 +381,71 @@ pub enum LoginSignatureTemplate {
     /// digit replaced by a checksum of all its digits (GLM).
     #[default]
     Glm,
+}
+
+/// A password exchange against a platform that publishes an RSA key.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LoginPassword {
+    /// Endpoint that hands out the RSA public key and a server nonce.
+    pub key_endpoint: String,
+    /// Dotted path of the base64 DER public key.
+    pub key_path: String,
+    /// Dotted path of the server nonce that must accompany the encrypted password.
+    pub nonce_path: String,
+    /// Endpoint that accepts the encrypted password.
+    pub login_endpoint: String,
+    /// The `param` key the account identifier travels under.
+    #[serde(default = "default_loginid_field")]
+    pub loginid_field: String,
+    /// The `param` key the encrypted password travels under.
+    #[serde(default = "default_password_field")]
+    pub password_field: String,
+    /// Extra fixed fields in the login `param` object (a `type`, an `expire`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub param: BTreeMap<String, String>,
+}
+
+fn default_loginid_field() -> String {
+    "loginid".to_owned()
+}
+fn default_password_field() -> String {
+    "password".to_owned()
+}
+
+/// The iFlytek account-service HMAC-SHA1 signature.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AccountSignature {
+    /// `Authorization` value prefix; the platform uses `account <id>:<sig>`.
+    #[serde(default = "default_account_scheme")]
+    pub scheme: String,
+    /// Client-shipped key id. A public constant baked into the official client, not
+    /// an account credential.
+    pub key_id: String,
+    /// The matching secret.
+    pub key_secret: String,
+    /// A header the platform wants on every account-service call.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version_header: Option<String>,
+    /// Value for that header.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    /// The envelope both requests are wrapped in: a `base` object of client
+    /// identifiers, which the signature does not cover.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub base: BTreeMap<String, String>,
+    /// Names in `base` that must hold fresh random hex per request.
+    ///
+    /// iFlytek's envelope carries a `traceid` that has to be 32 hex characters and
+    /// different on each call: a missing one is answered with `010003 请求参数错误`,
+    /// which names neither the field nor the reason.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub base_random_hex: Vec<String>,
+}
+
+fn default_account_scheme() -> String {
+    "account".to_owned()
 }
 
 /// How the token poll is issued.
@@ -986,13 +1071,26 @@ mod catalog_tests {
                 provider.id
             );
             // A flow with no device-code endpoint builds its authorize URL locally
-            // (Qoder), so it must name the page to open.
+            // (Qoder), so it must name the page to open. A password flow has neither:
+            // it exchanges a credential in one request and never sends the operator
+            // anywhere, so it must declare its two hops instead.
             assert!(
                 params.device_authorization_endpoint.is_some()
-                    || params.authorize_endpoint.is_some(),
-                "{} has neither a device-code endpoint nor an authorize endpoint",
+                    || params.authorize_endpoint.is_some()
+                    || params.password.is_some(),
+                "{} has no device-code endpoint, no authorize endpoint and no password exchange",
                 provider.id
             );
+            // A password flow with no key endpoint cannot encrypt, and the platform
+            // would receive a plaintext password — which it rejects and which must
+            // never be sent.
+            if let Some(password) = &params.password {
+                assert!(
+                    !password.key_endpoint.is_empty() && !password.login_endpoint.is_empty(),
+                    "{} declares a password flow without both endpoints",
+                    provider.id
+                );
+            }
             // A GET poll carries its fields in the query string; the poll code builds
             // that URL when `poll_method = "get"` regardless of how the *start*
             // request was encoded. WorkBuddy is exactly that case — start is JSON,

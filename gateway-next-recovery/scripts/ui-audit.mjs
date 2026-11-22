@@ -342,6 +342,10 @@ const DRAWERS = [
   // this drawer, not a workaround: without it the step clicks a row that is not in
   // the document and reports "did not open".
   { name: 'drawer-custom-endpoint', open: `document.querySelector('[data-testid="source-add"]')?.click(); setTimeout(() => document.querySelector('[data-testid="drawer-custom"]')?.click(), 400)`, ready: '[data-testid="custom-endpoint-drawer"]', wait: 2000 },
+  // The password drawer is the one screen that asks for an account password. It has
+  // its own layout (two fields and a submit inside the drawer), so a defect specific
+  // to it would not appear in any other scan.
+  { name: 'drawer-login-password', open: `document.querySelector('[data-testid="source-add"]')?.click(); setTimeout(() => { const el = document.querySelector('[data-testid="drawer-search"]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,'Loomy'); el.dispatchEvent(new Event('input',{bubbles:true})); }, 350); setTimeout(() => document.querySelector('[data-testid="drawer-provider-apk-loomy"]')?.click(), 800)`, ready: '[data-testid="login-password-form"]', wait: 2600 },
 ];
 
 await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 760 });
@@ -372,6 +376,7 @@ for (const drawer of DRAWERS) {
     // (No backticks in this comment: it lives inside a template literal.)
     const d = document.querySelector('[data-testid="source-form-drawer"]')
       || document.querySelector('[data-testid="custom-endpoint-drawer"]')
+      || document.querySelector('[data-testid="login-drawer"]')
       || document.querySelector('[data-testid="add-source-drawer"]');
     if (!d) return null;
     d.dataset.auditScope = '1';

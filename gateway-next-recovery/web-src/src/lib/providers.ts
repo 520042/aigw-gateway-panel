@@ -51,6 +51,7 @@ export const LOGIN_LABEL: Record<LoginKind, MessageKey> = {
   qr: 'loginQr',
   device: 'loginDevice',
   oauth: 'loginOauth',
+  password: 'loginPassword',
   manual: 'loginManual',
   none: 'loginNone',
 };
@@ -64,7 +65,8 @@ export function groupOf(provider: Provider): ProviderGroup {
 
 /** Whether clicking a button can start this flow, as opposed to explaining it. */
 export function loginIsDriven(login: LoginKind): boolean {
-  return login === 'one_click' || login === 'qr' || login === 'device' || login === 'oauth';
+  return login === 'one_click' || login === 'qr' || login === 'device' || login === 'oauth'
+    || login === 'password';
 }
 
 export interface ProviderCounts {

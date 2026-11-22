@@ -45,7 +45,7 @@
 | **apk-accio / apk-accio-cn** | `Agent2API/.../providers/accio/oauth.rs:80-89,181-188` | OAuth 授权码 + PKCE | 未接 |
 | **apk-raccoon** | `Agent2API/.../providers/raccoon/oauth.rs:96-113,202-205` | 授权码 + `office-raccoon://` 回调 | 未接 |
 | **lobster** | `xinxinshuhao-create-lobsterai2api/cmd/login/main.go:222-272` | 授权码 + `127.0.0.1:<port>/auth/callback` | 未接 |
-| **apk-loomy** | `Agent2API/.../providers/loomy/login.rs:4-14`；`Patrick130306-loomy2api/docs/PROTOCOL.md:105-119` | 短信验证码，或 **RSA 密码登录（无需验证码）** | 未接 |
+| **apk-loomy** | `Agent2API/.../providers/loomy/login.rs:4-14`；`Patrick130306-loomy2api/docs/PROTOCOL.md:105-119` | **密码登录（无验证码）**：取 RSA 公钥 + 服务端 nonce，加密后换会话 | ✅ 实测 200 + 公钥；假密码得 `220204 密码错误` → 网关报 `LOGIN_CREDENTIAL_REFUSED` |
 | **apk-autoclaw** | `Agent2API/.../providers/autoclaw/login.rs:63-83` | 手机号 + 短信，`X-Auth-Sign` 签名 | 未接 |
 | **sub-devin** | `legacy/cliproxy-src/internal/auth/devin/devin_auth.go:85-126` | PKCE + `/auth/cli/continue`，支持 headless（`cli_pkce_marker=1`） | 未接 |
 
@@ -132,6 +132,8 @@ wb-gateway-intl  start=OK authUrl=…workbuddy-ai…   poll=pending clean
 apk-qoder        start=OK authorize_url=…          poll=pending clean
 sub-kiro         start=OK user_code=KQJS-TTZM      poll=pending clean   验证页 view.awsapps.com
 web-glm          start=OK                          poll=authorized     已入库 sub_6cc1f327…
+apk-loomy        假密码 → LOGIN_CREDENTIAL_REFUSED（平台 220204 密码错误）
+apk-antigravity  未验证：accounts.google.com 在本机返回 HTTP 000（被墙）
 ```
 
 「五个平台各说各话」是这一部分最容易漏掉的东西——**「还在等」不是一种形状**：

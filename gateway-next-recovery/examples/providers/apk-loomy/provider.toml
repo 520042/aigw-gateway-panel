@@ -3,7 +3,15 @@
 id = "apk-loomy"
 name = { default = "Loomy 讯飞（模型网关）" }
 group = "client"
-login = "manual"
+# Password sign-in: the account service publishes an RSA key and a server nonce, so a
+# password can be exchanged for a session with no captcha and no browser. Verified
+# live 2026-11-21 (`getPuKey` answers 200 with `pukey` + `rcode`).
+#
+# This is the only flow in the catalogue that takes the operator's password. It is
+# used once inside the request and never stored; the session token is what the vault
+# keeps. An SMS option exists too (declared below for reference) but needs the
+# operator to receive a code, which is not more automated — just slower.
+login = "password"
 base_url = "https://loomyad.xunfei.cn/api/v1"
 login_url = "https://loomy.xunfei.cn/login"
 plugin_id = "openai-compatible"
@@ -16,3 +24,51 @@ models = [
   "qwen-3.8-max",
   "qwen3.8-flash",
 ]
+
+[login_params]
+# Reference: _refs/Patrick130306-loomy2api/docs/PROTOCOL.md §4.1 and
+# loomy2api/account.py:296-320. Two hops: the key, then the encrypted password.
+#
+# No token endpoint in the polling sense: the exchange returns the session directly,
+# so nothing here is polled.
+token_endpoint = "https://account.xfinfr.com/login/account/byPwd"
+pending = "status200"
+
+[login_params.password]
+key_endpoint = "https://account.xfinfr.com/login/account/getPuKey"
+# The reply is `{"code":"000000","data":{"pukey":"<base64 DER>","rcode":"<32 hex>"}}`.
+key_path = "data.pukey"
+nonce_path = "data.rcode"
+login_endpoint = "https://account.xfinfr.com/login/account/byPwd"
+loginid_field = "loginid"
+password_field = "password"
+
+# Fixed `param` fields. `type: 1` is a number on the wire, and the values below are
+# parsed as JSON so the type is preserved.
+[login_params.password.param]
+type = "1"
+# 14 days, the client's own session length. There is no refresh token.
+expire = "1209600"
+
+[login_params.account_signature]
+# HMAC-SHA1 over a fixed nine-line string. Verified live: without it the account
+# service answers a bare `401 Unauthorized`, which reads as "wrong password".
+scheme = "account"
+key_id = "2thryby66wxi53sk"
+key_secret = "zsak6eadrbawz683wf5r3m2snrwj868r"
+# The official client sends this on every account call; the service only checks that
+# it is present.
+version_header = "loomy-version"
+version = "0.9.38"
+# `traceid` must be 32 fresh hex characters on every call. Omitting it is answered
+# with `010003 请求参数错误`, which names neither the field nor the reason.
+base_random_hex = ["traceid"]
+
+# The envelope both requests carry. These are client identifiers baked into the
+# official Electron app, not account credentials.
+[login_params.account_signature.base]
+appid = "GM3LOOMY"
+modelid = "Web"
+version = "1.0.0"
+devid = "web"
+ua = "Loomy|Desktop|Electron|macOS"

@@ -186,6 +186,110 @@ fn login_signature(
     }
 }
 
+/// Headers for one iFlytek account-service call.
+///
+/// The signed string is nine lines, two of which are empty when no `x-*` headers are
+/// sent — dropping them silently produces a signature mismatch, which the platform
+/// reports only as `Unauthorized`. Ported from the official client via
+/// `_refs/Patrick130306-loomy2api/loomy2api/signer.py`.
+fn account_signature_headers(
+    signature: &gateway_plugin_registry::providers::AccountSignature,
+    path: &str,
+    body: &str,
+) -> Vec<(String, String)> {
+    use base64::Engine as _;
+    let content_type = "application/json";
+    let date = httpdate_now();
+    let nonce = uuid_v4();
+    let md5 = {
+        use md5::{Digest, Md5};
+        let mut hasher = Md5::new();
+        hasher.update(body.as_bytes());
+        base64::engine::general_purpose::STANDARD.encode(hasher.finalize())
+    };
+    let string_to_sign = [
+        "POST".to_owned(),
+        path.to_owned(),
+        String::new(),
+        md5.clone(),
+        content_type.to_owned(),
+        date.clone(),
+        nonce.clone(),
+        String::new(),
+        String::new(),
+    ]
+    .join("\n");
+    let digest = {
+        use hmac::{Hmac, Mac};
+        let mut mac = Hmac::<sha1::Sha1>::new_from_slice(signature.key_secret.as_bytes())
+            .expect("HMAC accepts any key length");
+        mac.update(string_to_sign.as_bytes());
+        mac.finalize().into_bytes()
+    };
+    let sign = base64::engine::general_purpose::STANDARD.encode(digest);
+    let mut headers = vec![
+        (
+            "authorization".to_owned(),
+            format!("{} {}:{}", signature.scheme, signature.key_id, sign),
+        ),
+        ("date".to_owned(), date),
+        ("nonce".to_owned(), nonce),
+        ("content-type".to_owned(), content_type.to_owned()),
+        ("content-md5".to_owned(), md5),
+    ];
+    if let (Some(name), Some(value)) = (&signature.version_header, &signature.version) {
+        headers.push((name.clone(), value.clone()));
+    }
+    headers
+}
+
+/// RFC 1123 date in GMT, the format the account service validates.
+fn httpdate_now() -> String {
+    // `chrono` is not a dependency; the format is fixed-width and derived from the
+    // epoch, so it is built directly.
+    const DAYS: [&str; 7] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"];
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let secs = now_ms() / 1000;
+    let days = secs / 86_400;
+    let rem = secs % 86_400;
+    let (hour, minute, second) = (rem / 3600, (rem % 3600) / 60, rem % 60);
+    // 1970-01-01 was a Thursday.
+    let weekday = DAYS[(days % 7) as usize];
+    // Civil-from-days: Howard Hinnant's algorithm, valid for the whole epoch range.
+    let z = days as i64 + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if month <= 2 { y + 1 } else { y };
+    format!(
+        "{weekday}, {day:02} {} {year} {hour:02}:{minute:02}:{second:02} GMT",
+        MONTHS[(month - 1) as usize]
+    )
+}
+
+/// A random UUIDv4 in the canonical dashed form.
+fn uuid_v4() -> String {
+    let bytes = {
+        let mut buffer = [0u8; 16];
+        use rand::RngCore;
+        rand::rngs::OsRng.fill_bytes(&mut buffer);
+        buffer
+    };
+    format!(
+        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+        bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], (bytes[6] & 0x0f) | 0x40,
+        (bytes[7] & 0x3f) | 0x80, bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13],
+        bytes[14], bytes[15]
+    )
+}
+
 #[derive(Debug, Clone)]
 struct Outcome {
     access_token: String,
@@ -281,6 +385,16 @@ pub struct LoginStartInput {
     /// Connector id. Only platforms this build ships are accepted.
     pub platform: String,
     pub name: String,
+    /// Account identifier, for a platform whose flow is a password exchange.
+    ///
+    /// Used once inside the login request and never stored: what the vault keeps is
+    /// the session token the platform issues. A platform that does not need it
+    /// ignores it, so one input shape serves every flow.
+    #[serde(default)]
+    pub login_id: Option<String>,
+    /// The account password, for the same flow. Never logged, never persisted.
+    #[serde(default)]
+    pub password: Option<String>,
 }
 
 /// Begin a device authorization against the platform.
@@ -322,6 +436,16 @@ pub async fn start(
             )
         }
         other => {
+            // A password flow completes in one exchange, so it is handled before the
+            // pending-flow machinery: there is nothing to poll.
+            if let Some(outcome) = begin_with_password(&state, other, &input).await? {
+                let created = create_account_at(&state, other, &name, &outcome).await?;
+                return Ok(Json(json!({
+                    "status": "authorized",
+                    "platform": other,
+                    "account": created,
+                })));
+            }
             let begun = begin_from_catalogue(&state, other).await?;
             provider_flow = Some(begun.flow);
             (other, begun.poll_value, begun.authorize_url, begun.detail)
@@ -770,6 +894,227 @@ fn login_start_error(error: &gateway_relay::RelayError) -> ApiError {
         401 | 403 | 404 | 400 | 422 => ApiError::new(400, "LOGIN_REFUSED_BY_PLATFORM"),
         _ => ApiError::new(502, "LOGIN_START_FAILED"),
     }
+}
+
+/// Exchange an account password for a session, when the platform publishes a key.
+///
+/// Returns `Ok(None)` when the platform is not a password flow, so the caller falls
+/// through to the device/QR path. Returns `Ok(Some(outcome))` when the exchange
+/// succeeded — the account is created by the caller, because the shape of the record
+/// must match what a polled flow produces.
+///
+/// The password is used inside this function and dropped. It is never logged, never
+/// written to the vault, and never carried on the pending-flow table: what the vault
+/// keeps is the session token the platform issued in exchange.
+async fn begin_with_password(
+    state: &GatewayContext,
+    provider_id: &str,
+    input: &LoginStartInput,
+) -> Result<Option<Outcome>, ApiError> {
+    let provider = state
+        .providers
+        .get(provider_id)
+        .ok_or_else(|| ApiError::new(400, "PLATFORM_UNSUPPORTED"))?;
+    let Some(params) = provider.login_params.as_ref() else {
+        return Ok(None);
+    };
+    let Some(password) = params.password.as_ref() else {
+        return Ok(None);
+    };
+    // Both values are required; saying which one is missing is more useful than a
+    // generic "invalid request".
+    let login_id = input
+        .login_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty() && value.len() <= 256)
+        .ok_or_else(|| ApiError::new(400, "LOGIN_ACCOUNT_REQUIRED"))?;
+    let secret = input
+        .password
+        .as_deref()
+        .filter(|value| !value.is_empty() && value.len() <= 256)
+        .ok_or_else(|| ApiError::new(400, "LOGIN_PASSWORD_REQUIRED"))?;
+
+    // The envelope both requests carry: client identifiers the platform uses to tell
+    // one client build from another. Not secrets — they are baked into the official
+    // client.
+    //
+    // Fresh random values the envelope requires per call (iFlytek's `traceid`). A
+    // missing or repeated one is answered with `010003 请求参数错误`, which names
+    // neither the field nor the reason.
+    let mut base_map: serde_json::Map<String, Value> = params
+        .account_signature
+        .as_ref()
+        .map(|signature| {
+            signature
+                .base
+                .iter()
+                .map(|(key, value)| (key.clone(), Value::String(value.clone())))
+                .collect()
+        })
+        .unwrap_or_default();
+    if let Some(signature) = &params.account_signature {
+        for name in &signature.base_random_hex {
+            base_map.insert(name.clone(), Value::String(crate::oauth::random_hex(16)));
+        }
+    }
+    let base = Value::Object(base_map);
+
+    // Step one: the published key and the server nonce. Only the `base` envelope is
+    // sent — the key endpoint takes no account data, which is why it is a safe first
+    // probe.
+    let key_body = json!({ "base": base }).to_string();
+    let key_path = url_path(&password.key_endpoint);
+    let key_headers = match &params.account_signature {
+        Some(signature) => account_signature_headers(signature, &key_path, &key_body),
+        None => Vec::new(),
+    };
+    let key_header_refs: Vec<(&str, &str)> = key_headers
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    let key_reply = state
+        .relay
+        .device_login_request(
+            &password.key_endpoint,
+            reqwest::Method::POST,
+            &key_header_refs,
+            Some(&key_body),
+        )
+        .await
+        .map_err(|error| login_start_error(&error))?;
+    let pick = |path: &str| -> Option<String> {
+        key_reply
+            .pointer(&format!("/{}", path.replace('.', "/")))
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned)
+    };
+    // Distinguish the two hops in the error code: "the key endpoint did not answer"
+    // and "the login endpoint refused" are different problems, and collapsing them
+    // into one code made the first look like a gateway bug.
+    let public_key =
+        pick(&password.key_path).ok_or_else(|| ApiError::new(502, "LOGIN_KEY_UNAVAILABLE"))?;
+    let rcode =
+        pick(&password.nonce_path).ok_or_else(|| ApiError::new(502, "LOGIN_KEY_UNAVAILABLE"))?;
+
+    // Step two: the encrypted password. The platform's key is DER, base64-wrapped.
+    let encrypted = rsa_encrypt(&public_key, secret)?;
+    let mut param = serde_json::Map::new();
+    // Values that parse as JSON go out as that JSON: `type: 1` is the number 1, and
+    // `expire: 1209600` is a number too — quoting them changes the request.
+    let typed = |value: &str| -> Value {
+        serde_json::from_str::<Value>(value).unwrap_or_else(|_| Value::String(value.to_owned()))
+    };
+    // The fixed `param` fields are protocol literals.
+    for (key, value) in &password.param {
+        param.insert(key.clone(), typed(value));
+    }
+    param.insert(
+        password.loginid_field.clone(),
+        Value::String(login_id.to_owned()),
+    );
+    param.insert(password.password_field.clone(), Value::String(encrypted));
+    param.insert("rcode".to_owned(), Value::String(rcode));
+    let login_body = json!({ "base": base, "param": param }).to_string();
+    let login_path = url_path(&password.login_endpoint);
+    let login_headers = match &params.account_signature {
+        Some(signature) => account_signature_headers(signature, &login_path, &login_body),
+        None => Vec::new(),
+    };
+    let login_header_refs: Vec<(&str, &str)> = login_headers
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    let reply = state
+        .relay
+        .device_login_request(
+            &password.login_endpoint,
+            reqwest::Method::POST,
+            &login_header_refs,
+            Some(&login_body),
+        )
+        .await
+        .map_err(|error| login_start_error(&error))?;
+    // The account service answers **HTTP 200 with a business code** for a wrong
+    // password (`{"code":"220202","desc":"解密密码失败"}`), so a missing token is not
+    // by itself a gateway failure — it is the platform saying no. Reporting
+    // `LOGIN_START_FAILED` here hid the real reason behind "start failed", which
+    // reads as a bug on our side.
+    let refusal = reply
+        .get("desc")
+        .or_else(|| reply.get("message"))
+        .and_then(Value::as_str)
+        .filter(|text| !text.trim().is_empty())
+        .map(str::to_owned);
+    let success = reply
+        .get("code")
+        .and_then(Value::as_str)
+        .map(|code| code == "000000")
+        .unwrap_or(true);
+    let access = crate::device_flow::read_token(&reply)
+        .or_else(|| {
+            reply
+                .pointer("/data/session")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        })
+        .ok_or_else(|| {
+            if !success && refusal.is_some() {
+                ApiError::new(400, "LOGIN_CREDENTIAL_REFUSED")
+            } else {
+                ApiError::new(502, "LOGIN_START_FAILED")
+            }
+        })?;
+    Ok(Some(Outcome {
+        access_token: access,
+        refresh_token: None,
+        domain: None,
+    }))
+}
+
+/// Path component of a URL, for the signature's second line.
+fn url_path(url: &str) -> String {
+    url::Url::parse(url)
+        .ok()
+        .map(|parsed| parsed.path().to_owned())
+        .unwrap_or_else(|| url.to_owned())
+}
+
+/// Encrypt a password with the platform's published RSA key.
+///
+/// PKCS#1 v1.5 against a base64 DER SubjectPublicKeyInfo, which is what the iFlytek
+/// account service hands out. The result is base64 — the platform base64-decodes it
+/// before decrypting.
+fn rsa_encrypt(public_key_b64: &str, plaintext: &str) -> Result<String, ApiError> {
+    use base64::Engine as _;
+    // The platform publishes a base64 DER SubjectPublicKeyInfo. This build's `rsa`
+    // feature set exposes `from_public_key_pem`, not the DER entry point, so the DER
+    // body is wrapped in PEM framing — the same bytes, no extra feature flag.
+    let body: String = public_key_b64
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    let pem = format!(
+        "-----BEGIN PUBLIC KEY-----\n{}\n-----END PUBLIC KEY-----\n",
+        body.as_bytes()
+            .chunks(64)
+            .map(|chunk| String::from_utf8_lossy(chunk).into_owned())
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+    let key = {
+        // `from_public_key_pem` / `from_public_key_der` live on the pkcs8 trait, not
+        // on the key type; without the import the call reads as "no such function".
+        use rsa::pkcs8::DecodePublicKey as _;
+        rsa::RsaPublicKey::from_public_key_pem(&pem)
+    }
+    .map_err(|_| ApiError::new(502, "LOGIN_START_FAILED"))?;
+    let mut rng = rand::thread_rng();
+    let encrypted = key
+        .encrypt(&mut rng, rsa::Pkcs1v15Encrypt, plaintext.as_bytes())
+        .map_err(|_| ApiError::new(500, "LOGIN_PASSWORD_ENCRYPT_FAILED"))?;
+    Ok(base64::engine::general_purpose::STANDARD.encode(encrypted))
 }
 
 /// Begin a login for a platform that a catalogue entry describes.
@@ -1499,9 +1844,23 @@ async fn create_account(
     entry: &Pending,
     outcome: &Outcome,
 ) -> Result<Value, ApiError> {
+    create_account_at(state, &entry.platform, &entry.name, outcome).await
+}
+
+/// Store a credential as an account.
+///
+/// Split out from [`create_account`] because the password flow finishes inside the
+/// start request: it has no `Pending` entry to pass in, but the account it writes must
+/// be identical to what a polled flow produces.
+async fn create_account_at(
+    state: &GatewayContext,
+    platform: &str,
+    name: &str,
+    outcome: &Outcome,
+) -> Result<Value, ApiError> {
     let account_id = new_id("sub_");
     let credential = gateway_domain::StoredSubscriptionCredential {
-        platform: entry.platform.clone(),
+        platform: platform.to_owned(),
         access_token: outcome.access_token.clone(),
         refresh_token: outcome.refresh_token.clone(),
         // The platform does not report a lifetime; the main project observed
@@ -1529,8 +1888,8 @@ async fn create_account(
         .map_err(ApiError::vault)?;
     let account = gateway_domain::SubscriptionAccount {
         id: account_id,
-        platform: entry.platform.clone(),
-        name: entry.name.clone(),
+        platform: platform.to_owned(),
+        name: name.to_owned(),
         status: "active".into(),
         expires_at: None,
         last_refresh_at: Some(now_ms()),

@@ -14,6 +14,38 @@
 
 ## 2026-11-21
 
+### 接入 apk-loomy：唯一一条真正「程序化登录」的链路，密码加密后换会话
+
+按 `CLIENT-RELAY-REFERENCES.md` §1 继续，这一条是这批里最省事的——**没有验证码，没有浏览器，没有扫码**。
+
+**流程**（两跳，参考 `_refs/Patrick130306-loomy2api/docs/PROTOCOL.md` §4.1）：
+
+1. `POST /login/account/getPuKey` → `{pukey: <base64 DER>, rcode: <服务端 nonce>}`。**`rcode` 是服务端 nonce，不是人机验证码**，这是整条链路可脚本化的关键。
+2. `POST /login/account/byPwd`，密码用 RSA PKCS#1 v1.5 加密，随 `rcode` 提交 → `{session, userid}`。
+
+两个接口都要 HMAC-SHA1 签名，签的是**九行**字符串（其中两行在没有自定义头时为空但必须保留）。少一行就是 `401 Unauthorized`，看起来像「密码错了」。
+
+为此新增：`LoginKind::Password`、`LoginParams::password`（两跳端点与字段名）、`LoginParams::account_signature`（签名方案 + `base` 信封 + 随机字段）。
+
+**三个只有实测才发现的坑**：
+
+| 现象 | 真实原因 |
+|---|---|
+| `010003 请求参数错误` | `base` 信封缺 `traceid`（必须 32 位 hex 且每次不同）。错误文案既不说是哪个字段，也不说为什么 |
+| `401 Unauthorized` | 九行签名里那两行空行必须保留 |
+| `LOGIN_START_FAILED`（网关自己的 502） | 平台用 **HTTP 200 + `code`** 表达业务失败（`220202` 解密失败 / `220204` 密码错误），网关只看到「没有 token」就当成自己的故障了 |
+
+最后一条改了两个错误码：`LOGIN_KEY_UNAVAILABLE`（取公钥那跳失败）与 `LOGIN_CREDENTIAL_REFUSED`（平台拒绝这组账号密码），不再把平台判定说成网关故障。
+
+**这是第一条密码经过网关的流程**，所以界面文案必须诚实：原来的通用提示是「网关会打开平台自己的授权页；你的密码不会经过网关」——对这条流程是错的。现在 password 流程不显示通用提示，改为「密码会经过网关（加密后发给平台），但不会被保存」。密码只在那一次请求里存在：提交后立刻从组件状态清除。
+
+实测：`getPuKey` 返回 200 + 公钥；用真实 RSA 加密提交后平台返回 `220204 密码错误`；网关把它转成 `LOGIN_CREDENTIAL_REFUSED` 并显示中文说明；提交后密码输入框已清空（`passwordValue: ""`）。`verify` REAL_EXIT=0（前端 228 tests，Rust 全绿）；`ui-audit` 新增 `drawer-login-password` 步骤，412×915 与 1440×900 全 PASS。
+
+剩余：
+- 没有可用的真实 loomy 账号，**密码正确的那一步未验证**（只验证到「加密正确、平台判定凭据错误」）。
+- `apk-antigravity` 未接：Google OAuth 在本机被墙（`accounts.google.com` 返回 HTTP 000），无法实测授权链路。
+- 参考实现里还有 12 条可代跑链路未接。
+
 ### 客户端反代登录：上一轮我把「我们发错请求」写成了「平台拒绝」
 
 用户贴了 WorkBuddy 截图：界面说 `LOGIN_REFUSED_BY_PLATFORM`。我去查 `_refs/` 里的参考实现，四个平台**全是我们请求错**，上游一个都没拒绝：

@@ -252,8 +252,14 @@ export interface PresetStart { authorization_id: string; authorization_url: stri
 
 /** Where a source's credential comes from. Mirrors the provider catalogue. */
 export type ProviderGroup = 'official' | 'sub' | 'client' | 'charity' | 'free' | 'custom';
-/** Whether the gateway can obtain the credential itself. */
-export type LoginKind = 'one_click' | 'qr' | 'device' | 'oauth' | 'manual' | 'none';
+/**
+ * Whether the gateway can obtain the credential itself.
+ *
+ * `password` is the one kind that takes the operator's account password: the
+ * platform publishes an RSA key, so a password can be exchanged for a session with
+ * no captcha. Used once inside the request, never stored.
+ */
+export type LoginKind = 'one_click' | 'qr' | 'device' | 'oauth' | 'password' | 'manual' | 'none';
 /** How a device flow answers "not yet". Qoder says 404, MiniMax says 400. */
 export type DevicePending = 'status200' | 'status404' | 'status400_pending';
 export interface ProviderLoginParams {
