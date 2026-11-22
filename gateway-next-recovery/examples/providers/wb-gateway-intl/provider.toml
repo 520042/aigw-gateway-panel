@@ -37,7 +37,13 @@ token_endpoint = "https://copilot.tencent.com/v2/plugin/auth/token"
 body_encoding = "json"
 auth_query = { platform = "workbuddy-ai" }
 auth_headers = { "X-No-Authorization" = "true", "X-No-User-Id" = "true", "X-No-Enterprise-Id" = "true", "X-No-Department-Info" = "true" }
-pending = "status200"
+# Waiting is HTTP 200 with code 11217 and msg "login ing..." (verified live). A 200
+# with code 0 carries the token, so the status alone cannot decide.
+pending = "status200_code_pending"
+# The poll is GET /auth/token?state=<state>. Verified live: a POST to that path
+# answers `404 page not found`, and the grant field is `state`, not `device_code`.
+poll_method = "get"
+poll_field = "state"
 poll_headers = [
   "X-No-Authorization",
   "X-No-User-Id",

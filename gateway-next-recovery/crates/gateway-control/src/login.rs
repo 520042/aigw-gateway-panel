@@ -100,6 +100,13 @@ struct ProviderFlow {
     client_id: Option<String>,
     /// Encoding the platform expects for the poll body.
     body_encoding: gateway_plugin_registry::providers::LoginBody,
+    /// How the token poll is issued (POST body vs GET query).
+    poll_method: gateway_plugin_registry::providers::LoginPollMethod,
+    /// Key carrying the grant on the poll (`device_code`, or `state` for WorkBuddy).
+    poll_field: Option<String>,
+    /// A per-attempt nonce the poll must repeat verbatim (Qoder). It is chosen when
+    /// the authorize URL is built, so it cannot be regenerated at poll time.
+    poll_nonce: Option<String>,
 }
 
 /// Percent-encode one form value.
@@ -561,9 +568,14 @@ async fn fetch_cline_token(
         // for, or WorkOS treats it as a different application.
         urlencode(ClineConnector::WORKOS_CLIENT_ID)
     );
-    let body = state
+    // Use the tolerant request: RFC 8628 says "not yet" is **HTTP 400 with
+    // `error: authorization_pending`**, which `device_login_request` turns into an
+    // Err before the body can be read. That made every poll of a login the operator
+    // had not finished yet report `warning: login request failed`, which reads as a
+    // broken flow while it is simply waiting.
+    let (status, text) = state
         .relay
-        .device_login_request(
+        .device_login_poll(
             &authenticate_url,
             reqwest::Method::POST,
             &[
@@ -574,10 +586,16 @@ async fn fetch_cline_token(
         )
         .await
         .map_err(|_| "login request failed".to_owned())?;
+    let body: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
     // RFC 8628: `authorization_pending` means "keep polling", and it is a normal
-    // state, not a failure.
-    if body.get("error").and_then(Value::as_str) == Some("authorization_pending") {
+    // state, not a failure. WorkOS uses 400 for it, so the status is not the test.
+    if body.get("error").and_then(Value::as_str) == Some("authorization_pending")
+        || body.get("error").and_then(Value::as_str) == Some("slow_down")
+    {
         return Ok(None);
+    }
+    if !(200..300).contains(&status) {
+        return Err(format!("cline poll rejected with {status}"));
     }
     let workos_access = body
         .get("access_token")
@@ -739,13 +757,19 @@ async fn begin_from_catalogue(
         };
         let verifier = crate::oauth::random_token(48);
         let challenge = crate::oauth::pkce_challenge(&verifier);
+        // The nonce is part of this attempt's identity: it goes into the authorize
+        // URL and must be presented unchanged on every poll. Regenerating it per poll
+        // answers `DeviceTokenNonceRequired` even though a nonce *was* sent — the
+        // platform is matching it against the URL the operator opened, not merely
+        // checking for the parameter's presence.
+        let nonce = crate::oauth::random_token(16);
         let mut url =
             url::Url::parse(authorize).map_err(|_| ApiError::new(500, "LOGIN_FLOW_UNSUPPORTED"))?;
         {
             let mut query = url.query_pairs_mut();
             query.append_pair("challenge", &challenge);
             query.append_pair("challenge_method", "S256");
-            query.append_pair("nonce", &crate::oauth::random_token(16));
+            query.append_pair("nonce", &nonce);
             if let Some(client_id) = &params.client_id {
                 query.append_pair("client_id", client_id);
             }
@@ -762,6 +786,10 @@ async fn begin_from_catalogue(
             code_verifier: Some(verifier.clone()),
             client_id: params.client_id.clone(),
             body_encoding: params.body_encoding,
+            poll_method: params.poll_method,
+            poll_field: params.poll_field.clone(),
+            // Presented verbatim on every poll, alongside the verifier.
+            poll_nonce: Some(nonce),
         };
         return Ok(Begun {
             // The poll presents the verifier itself; the platform matches it against
@@ -885,6 +913,9 @@ async fn begin_from_catalogue(
         code_verifier: verifier,
         client_id: params.client_id.clone(),
         body_encoding: params.body_encoding,
+        poll_method: params.poll_method,
+        poll_field: params.poll_field.clone(),
+        poll_nonce: None,
     };
 
     if provider.login == LoginKind::Qr {
@@ -948,18 +979,41 @@ async fn poll_from_catalogue(
     // carries the PKCE verifier when the platform asked for PKCE. Sending JSON to a
     // form-only token endpoint is what makes a correctly-authorized login look like
     // a rejected one.
-    let mut fields: Vec<(&str, String)> = vec![
-        ("device_code", poll_value.to_owned()),
-        (
+    //
+    // The grant's key is declared (`poll_field`): RFC 8628 calls it `device_code`,
+    // WorkBuddy calls it `state` and rejects a body that also carries `grant_type`.
+    let grant_field = flow.poll_field.as_deref().unwrap_or("device_code");
+    // An empty `poll_field` means the platform has no separate grant value: the
+    // verifier and nonce collected below *are* the whole credential of the poll
+    // (Qoder). Emitting `device_code=` there would be a parameter the platform does
+    // not read, and a non-empty one that looks like a malformed grant.
+    let mut fields: Vec<(&str, String)> = if grant_field.is_empty() {
+        Vec::new()
+    } else {
+        vec![(grant_field, poll_value.to_owned())]
+    };
+    // `grant_type` belongs to the RFC 8628 shape only; a platform that names its own
+    // grant field does not want it.
+    if flow.poll_field.is_none() {
+        fields.push((
             "grant_type",
             "urn:ietf:params:oauth:grant-type:device_code".to_owned(),
-        ),
-    ];
+        ));
+    }
     if let Some(client_id) = &flow.client_id {
         fields.push(("client_id", client_id.clone()));
     }
     if let Some(verifier) = &flow.code_verifier {
         fields.push(("code_verifier", verifier.clone()));
+    }
+    // Qoder matches the poll against the nonce it embedded in the authorize URL, so
+    // the same value has to travel here — under its own name, `nonce`.
+    if let Some(nonce) = &flow.poll_nonce {
+        fields.push(("nonce", nonce.clone()));
+        if let Some(verifier) = &flow.code_verifier {
+            fields.push(("verifier", verifier.clone()));
+        }
+        fields.push(("challenge_method", "S256".to_owned()));
     }
     use gateway_plugin_registry::providers::LoginBody;
     // `device_login_poll` sends the string it is given, so the body is built as a
@@ -983,7 +1037,6 @@ async fn poll_from_catalogue(
         )
         .to_string(),
     };
-    let poll_body = encoded;
     let poll_content_type = match flow.body_encoding {
         LoginBody::Form => Some("application/x-www-form-urlencoded"),
         LoginBody::Json => Some("application/json"),
@@ -992,9 +1045,37 @@ async fn poll_from_catalogue(
     if let Some(content_type) = poll_content_type {
         headers.push(("content-type", content_type));
     }
+    // Qoder and WorkBuddy poll with a GET and the grant in the query string; the
+    // RFC 8628 platforms POST a body. `body_encoding = "query"` and
+    // `poll_method = "get"` are two spellings of that same fact, so either selects
+    // the query form here.
+    let get_poll = matches!(
+        flow.body_encoding,
+        gateway_plugin_registry::providers::LoginBody::Query
+    ) || matches!(
+        flow.poll_method,
+        gateway_plugin_registry::providers::LoginPollMethod::Get
+    );
+    let (method, target, body) = if get_poll {
+        let mut url = url::Url::parse(&flow.token_endpoint)
+            .map_err(|_| "login poll endpoint invalid".to_owned())?;
+        {
+            let mut query = url.query_pairs_mut();
+            for (key, value) in &fields {
+                query.append_pair(key, value);
+            }
+        }
+        (reqwest::Method::GET, url.to_string(), None)
+    } else {
+        (
+            reqwest::Method::POST,
+            flow.token_endpoint.clone(),
+            Some(encoded.as_str()),
+        )
+    };
     let (status, text) = state
         .relay
-        .device_login_poll(&flow.token_endpoint, &headers, &poll_body)
+        .device_login_poll(&target, method, &headers, body)
         .await
         .map_err(|error| error.code.clone())?;
     // "Not yet" is the platform's own vocabulary, declared per provider: Qoder

@@ -46,5 +46,14 @@ models = [
 authorize_endpoint = "https://qoder.com/device/selectAccounts"
 client_id = "e883ade2-e6e3-4d6d-adf7-f92ceff5fdcb"
 token_endpoint = "https://openapi.qoder.sh/api/v1/deviceToken/poll"
+# The poll is a GET with the grant in the query string. Verified live 2026-11-21:
+# a POST answers 401, a bare GET answers 400 DeviceTokenNonceRequired, and
+# GET ?nonce=&verifier=&challenge_method=S256 answers 404 = "no session yet".
+body_encoding = "query"
 pending = "status404"
 pkce = true
+# No `device_code` on this poll: the platform identifies the attempt by the nonce it
+# embedded in the authorize URL plus the PKCE verifier. An empty `poll_field` says
+# exactly that, and keeps `grant_type` off the query too.
+poll_method = "get"
+poll_field = ""

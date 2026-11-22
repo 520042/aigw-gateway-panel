@@ -175,6 +175,13 @@ pub enum DevicePending {
     /// operator had a chance to finish authorizing.
     #[serde(rename = "status200_or_400_pending")]
     Status200Or400Pending,
+    /// HTTP 200 carrying a platform-specific "not ready" code in the body.
+    ///
+    /// WorkBuddy answers `200 {"code":11217,"msg":"login ing..."}` while the
+    /// operator has not finished, and `200 {"code":0,…}` with the token. The status
+    /// alone cannot decide which of the two it is.
+    #[serde(rename = "status200_code_pending")]
+    Status200CodePending,
 }
 
 /// Parameters a login flow needs, when the flow is one this build drives.
@@ -243,6 +250,31 @@ pub struct LoginParams {
     /// The `audience` parameter, when the platform requires one (MiniMax).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audience: Option<String>,
+    /// Whether the poll is a GET with every field in the query string.
+    ///
+    /// WorkBuddy polls with `GET /auth/token?state=…`: a POST answers 404, and the
+    /// grant is the whole `state`, not a `device_code` + `grant_type` pair. Declaring
+    /// it keeps the poll generic without guessing the platform.
+    #[serde(default)]
+    pub poll_method: LoginPollMethod,
+    /// The query/body key carrying the grant on the poll.
+    ///
+    /// RFC 8628 calls it `device_code`. WorkBuddy calls it `state` and rejects a
+    /// request carrying `device_code`+`grant_type` at all, so the key is declared
+    /// rather than assumed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub poll_field: Option<String>,
+}
+
+/// How the token poll is issued.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LoginPollMethod {
+    /// POST with a body (RFC 8628: `device_code` + `grant_type`).
+    #[default]
+    Post,
+    /// GET with the same fields in the query string (WorkBuddy).
+    Get,
 }
 
 /// How the authorization request body is encoded.
@@ -834,6 +866,47 @@ mod catalog_tests {
                 "no shipped provider in group {}",
                 group.as_str()
             );
+        }
+    }
+
+    /// Every catalogue login flow must declare a pending policy its poll can judge.
+    ///
+    /// Written after three separate "the platform refused us" reports that were all
+    /// a declared shape not matching the real answer: WorkBuddy waits with
+    /// `200 code:11217`, MiniMax with `400 authorization_pending`, Qoder with `404`,
+    /// Cline with `400 authorization_pending`. The declaration is what makes one
+    /// poller correct for all four.
+    #[test]
+    fn every_catalogue_login_declares_how_its_poll_waits() {
+        let catalog = shipped();
+        for provider in catalog.providers() {
+            let Some(params) = &provider.login_params else {
+                continue;
+            };
+            assert!(
+                params.token_endpoint.is_some(),
+                "{} declares login params without a token endpoint",
+                provider.id
+            );
+            // A flow with no device-code endpoint builds its authorize URL locally
+            // (Qoder), so it must name the page to open.
+            assert!(
+                params.device_authorization_endpoint.is_some()
+                    || params.authorize_endpoint.is_some(),
+                "{} has neither a device-code endpoint nor an authorize endpoint",
+                provider.id
+            );
+            // A GET poll carries its fields in the query string; the poll code builds
+            // that URL when `poll_method = "get"` regardless of how the *start*
+            // request was encoded. WorkBuddy is exactly that case — start is JSON,
+            // poll is GET — so requiring both to match would forbid a real platform.
+            if params.poll_method == LoginPollMethod::Get {
+                assert!(
+                    params.poll_field.is_some(),
+                    "{} polls with GET and must name the field carrying the grant",
+                    provider.id
+                );
+            }
         }
     }
 

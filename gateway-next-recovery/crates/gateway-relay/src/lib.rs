@@ -1588,28 +1588,41 @@ impl OpenAiRelay {
     pub async fn device_login_poll(
         &self,
         url: &str,
+        method: reqwest::Method,
         headers: &[(&str, &str)],
-        body: &str,
+        body: Option<&str>,
     ) -> Result<(u16, String), RelayError> {
         let loopback_test = url.starts_with("http://127.0.0.1:")
             || url.starts_with("http://localhost:")
             || url.starts_with("https://127.0.0.1:");
         if !loopback_test {
-            security::base_url(url, false)?;
+            // Validate the origin only: several platforms put the pending grant in
+            // the **query string** (Qoder's `?nonce=&verifier=`), and `base_url`
+            // refuses any URL that carries a query because it guards chat
+            // destinations.
+            let origin = url.split_once('?').map_or(url, |(head, _)| head);
+            security::base_url(origin, false)?;
         }
+        // The method and content type follow the platform: Qoder polls with a GET
+        // and no body, RFC 8628 platforms POST a form, WorkBuddy POSTs JSON.
+        let mut content_type = "application/json";
         let mut request = self
             .public_client
-            .post(url)
-            .timeout(MODELS_TIMEOUT)
-            .header(header::CONTENT_TYPE, "application/json");
+            .request(method.clone(), url)
+            .timeout(MODELS_TIMEOUT);
         for (name, value) in headers {
+            if name.eq_ignore_ascii_case("content-type") {
+                content_type = *value;
+                continue;
+            }
             request = request.header(*name, *value);
         }
-        let response = request
-            .body(body.to_owned())
-            .send()
-            .await
-            .map_err(RelayError::from_transport)?;
+        if let Some(body) = body {
+            request = request
+                .header(header::CONTENT_TYPE, content_type)
+                .body(body.to_owned());
+        }
+        let response = request.send().await.map_err(RelayError::from_transport)?;
         let status = response.status().as_u16();
         let bytes = read_bounded(response, MAX_MODELS_BYTES).await?;
         // A body that is not JSON is not a failure here: a waiting answer may be

@@ -35,6 +35,8 @@ pub enum Pending {
     Status400,
     /// Either of the above: the platform's own client accepts both.
     Status200Or400,
+    /// HTTP 200 with a platform-specific "not ready" code in the body.
+    Status200Code,
 }
 
 impl Pending {
@@ -49,6 +51,7 @@ impl Pending {
             Declared::Status404 => Self::Status404,
             Declared::Status400Pending => Self::Status400,
             Declared::Status200Or400Pending => Self::Status200Or400,
+            Declared::Status200CodePending => Self::Status200Code,
         }
     }
 
@@ -67,6 +70,26 @@ impl Pending {
                 // `status: "pending"` in the body, which is neither an error nor a
                 // token, so the 200 arm already covers it.
                 status == 200 || (status == 400 && body.contains("authorization_pending"))
+            }
+            // WorkBuddy answers 200 in both cases: `code: 11217` while the operator
+            // has not finished, `code: 0` with the token. A status-only rule would
+            // either call a waiting login a failure or swallow the token.
+            Self::Status200Code => {
+                if status != 200 {
+                    return false;
+                }
+                match serde_json::from_str::<Value>(body) {
+                    Ok(body) => match body.get("code").and_then(Value::as_i64) {
+                        // Success: the token is here, not waiting.
+                        Some(0) => false,
+                        // Any other explicit code is the platform saying "not yet".
+                        Some(_) => true,
+                        // No code field: waiting only if there is no payload either.
+                        None => body.get("data").is_none(),
+                    },
+                    // Unparseable is not "waiting"; the caller decides what it means.
+                    Err(_) => false,
+                }
             }
         }
     }
@@ -164,6 +187,18 @@ mod tests {
             token_endpoint: Some("https://a.example/token".into()),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn minimax_pending_shape_is_waiting() {
+        // MiniMax answers `400 {"error":"authorization_pending"}` while the operator
+        // has not finished (verified live 2026-11-21). If this maps to an error the
+        // console reports a rejected poll for a login that is simply waiting.
+        let declared = gateway_plugin_registry::providers::DevicePending::Status200Or400Pending;
+        let pending = Pending::from_pending(declared);
+        assert!(pending.is_pending(400, r#"{"error":"authorization_pending"}"#));
+        assert!(pending.is_pending(200, r#"{"status":"pending"}"#));
+        assert!(!pending.is_pending(400, r#"{"error":"access_denied"}"#));
     }
 
     #[test]

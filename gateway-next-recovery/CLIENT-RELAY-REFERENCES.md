@@ -120,11 +120,22 @@
 ## 6. 实测证据
 
 ```
-cline            OK  user_code=HRDX-HDDD
-minimax          OK  user_code=7CZ9-W62Q
-wb-gateway       OK  authUrl=https://copilot.tencent.com/login?platform=workbuddy&state=…
-wb-gateway-intl  OK  authUrl=https://copilot.tencent.com/login?platform=workbuddy-ai&state=…
-apk-qoder        OK  authUrl=https://qoder.com/device/selectAccounts?challenge=…&client_id=…
+cline            start=OK user_code=HRDX-HDDD   poll=pending clean
+minimax          start=OK user_code=7CZ9-W62Q   poll=pending clean
+wb-gateway       start=OK authUrl=…workbuddy…   poll=pending clean
+wb-gateway-intl  start=OK authUrl=…workbuddy-ai… poll=pending clean
+apk-qoder        start=OK authorize_url=…       poll=pending clean
 ```
+
+「五个平台各说各话」是这一部分最容易漏掉的东西——**「还在等」不是一种形状**：
+
+| 平台 | 「还在等」的真实形状 | 传错时的样子 |
+|---|---|---|
+| cline | `400 {"error":"authorization_pending"}` | 折叠成 `Err` 后显示「login request failed」 |
+| minimax | `400 {"error":"authorization_pending"}`，且**必须**带 `code_verifier` | 缺 verifier 是 `400 invalid_request`（另一种失败，不是等待） |
+| wb-gateway(-intl) | `200 {"code":11217,"msg":"login ing..."}` | 状态码是 200，只看状态码会把「等待」当「成功」 |
+| apk-qoder | `404 {"errorCode":"NotFound"}`，且必须是 `GET ?nonce=&verifier=` | POST 返回 401；裸 GET 返回 400 DeviceTokenNonceRequired |
+
+对应实现：`DevicePending::Status200CodePending`、`LoginParams::{poll_method, poll_field}`、`ProviderFlow::poll_nonce`。
 
 `verify` REAL_EXIT=0（前端 228 tests，Rust 全绿）；`ui-audit` 412×915 / 1440×900 PASS。
