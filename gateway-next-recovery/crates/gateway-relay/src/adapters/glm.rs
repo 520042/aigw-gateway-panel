@@ -65,15 +65,30 @@ pub fn parts_content(value: &Value) -> Option<String> {
     let parts = value.get("parts")?.as_array()?;
     let mut last = String::new();
     for part in parts {
-        let text = match part.get("content").and_then(Value::as_str) {
-            Some(text) => text,
+        // `content` is a **block array** of typed blocks, not a string:
+        //
+        //   {"content":[{"type":"text","text":"OK","tool_calls":{}}]}
+        //
+        // Verified live 2026-11-22 against a real guest session. The older string
+        // shape is still accepted because the platform has answered both ways, and a
+        // reader that knew only one of them produced an empty answer with HTTP 200 —
+        // the worst kind of failure, since nothing looks wrong.
+        let text = match part.get("content") {
+            Some(Value::String(text)) => text.clone(),
+            Some(Value::Array(blocks)) => blocks
+                .iter()
+                .filter(|block| block.get("type").and_then(Value::as_str) == Some("text"))
+                .filter_map(|block| block.get("text").and_then(Value::as_str))
+                .collect::<String>(),
+            // A bare string part: an older shape that carried the text directly.
+            Some(_) => continue,
             None => match part.as_str() {
-                Some(text) => text,
+                Some(text) => text.to_owned(),
                 None => continue,
             },
         };
         if !text.is_empty() {
-            last = text.to_owned();
+            last = text;
         }
     }
     (!last.is_empty()).then_some(last)
@@ -131,15 +146,36 @@ impl PlatformAdapter for Glm {
             .map(|elapsed| elapsed.as_millis())
             .unwrap_or(0);
         let (sign, nonce, timestamp) = sign_headers(now);
-        // The signature covers only the nonce and timestamp, so the client
-        // identity headers are independent of it — but the upstream still wants
-        // them, and it serves a stream only when Accept says so.
+        // The signature covers only the nonce and timestamp, so the client identity
+        // headers are independent of it — but the upstream still wants them, and it
+        // serves a stream only when Accept says so.
+        //
+        // `X-Device-Id` and `X-Request-Id` are **not** optional. Verified live
+        // 2026-11-22: a request carrying only `Authorization`, `Referer` and the
+        // signature trio is answered `40001 bad request`, the same code a missing
+        // signature produces — so their absence reads as a signing bug rather than a
+        // missing header. Both are fresh identifiers per request, not credentials.
+        let fresh_id = || {
+            let mut buffer = [0u8; 16];
+            rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut buffer);
+            buffer
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>()
+        };
         vec![
             ("accept".to_owned(), "text/event-stream".to_owned()),
             ("user-agent".to_owned(), UA_CHROME.to_owned()),
             ("X-Sign".to_owned(), sign),
             ("X-Nonce".to_owned(), nonce),
             ("X-Timestamp".to_owned(), timestamp),
+            ("X-Device-Id".to_owned(), fresh_id()),
+            ("X-Request-Id".to_owned(), fresh_id()),
+            // The client build the web app reports. Constant, not per-request.
+            ("X-App-Fr".to_owned(), "default".to_owned()),
+            ("X-App-Platform".to_owned(), "pc".to_owned()),
+            ("X-App-Version".to_owned(), "0.0.1".to_owned()),
+            ("X-Lang".to_owned(), "zh".to_owned()),
         ]
     }
 
@@ -158,6 +194,14 @@ impl PlatformAdapter for Glm {
         // The platform keeps only user and assistant turns. Dropping system
         // messages here mirrors what it would do anyway, and keeps the request
         // honest about what is actually being sent.
+        //
+        // Each turn's content is a **block array**, not a string.
+        //
+        // Verified live 2026-11-22: `{"role":"user","content":"say OK"}` is answered
+        // `400 {"status":400,"message":"invalid param"}` while
+        // `{"role":"user","content":[{"type":"text","text":"say OK"}]}` is accepted and
+        // streams. The two errors differ from a signature failure (`40001`), so a
+        // string here reads as "the request shape is wrong" without saying which field.
         let conversation: Vec<Value> = request
             .messages
             .iter()
@@ -165,15 +209,16 @@ impl PlatformAdapter for Glm {
             .map(|message| {
                 json!({
                     "role": message.role,
-                    // A message whose content is not plain text contributes
-                    // nothing the platform can use, so it becomes an empty turn
-                    // rather than a malformed one.
-                    "content": match &message.content {
-                        gateway_domain::MessageContent::Text(text) => text.clone(),
-                        // A message with no text contributes an empty turn: the
-                        // platform has no representation for a null content slot.
-                        _ => String::new(),
-                    },
+                    "content": [{
+                        "type": "text",
+                        // A message whose content is not plain text contributes
+                        // nothing the platform can use, so it becomes an empty turn
+                        // rather than a malformed one.
+                        "text": match &message.content {
+                            gateway_domain::MessageContent::Text(text) => text.clone(),
+                            _ => String::new(),
+                        },
+                    }],
                 })
             })
             .collect();
@@ -183,6 +228,17 @@ impl PlatformAdapter for Glm {
             // sessions, and an empty id is what the web client sends for one.
             "conversation_id": "",
             "messages": conversation,
+            // The web client always sends this envelope. Verified live: the platform
+            // answers 200 with or without it, but it is what the client sends, so it
+            // stays rather than being guessed away.
+            "meta_data": {
+                "channel": "",
+                "chat_mode": "",
+                "draft_id": "",
+            },
+            // The base model with modifiers stripped. The platform ignores this field
+            // (the suffix on the request's model name is what selects the variant), but
+            // sending it costs nothing and matches the client's own body.
             "model": model,
             "stream": true,
             "prompt": "",
@@ -302,6 +358,12 @@ mod tests {
         assert_eq!(messages.len(), 2);
         assert_eq!(messages[0]["role"], "user");
         assert_eq!(messages[1]["role"], "assistant");
+        // Each turn's content is a typed block array. A plain string is answered
+        // `400 {"status":400,"message":"invalid param"}` (verified live 2026-11-22),
+        // which is a different code from a signature failure — so a regression here
+        // would look like a request-shape problem with no field named.
+        assert_eq!(messages[0]["content"][0]["type"], "text");
+        assert_eq!(messages[0]["content"][0]["text"], "hello");
         // And nothing OpenAI-specific leaked through.
         assert!(body.get("max_tokens").is_none());
         assert!(body.get("tools").is_none());

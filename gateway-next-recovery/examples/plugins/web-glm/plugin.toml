@@ -71,4 +71,15 @@ builtin_id = "glm"
 chat_path = "backend-api/assistant/stream"
 # The web protocol has no model-list endpoint; the source keeps a static list.
 models_path = "backend-api/assistant/stream"
-auth_placement = "cookie"
+# `authorization: Bearer <jwt>`, not a Cookie.
+#
+# Verified live 2026-11-22: the guest token from `/user-api/guest/access` is a JWT and
+# the chat endpoint accepts it as `Authorization: Bearer …`. Declaring `cookie` put it
+# into a `Cookie:` header, which the endpoint rejects with `40001 bad request` — the
+# same code a missing signature produces, so the mismatch read as a signature problem.
+#
+# A browser session cookie is a *different* credential for the same platform: it is
+# what manual entry stores when the operator copies cookies out of DevTools. The two
+# cannot share one header, so this profile declares the one the driven login produces
+# and a pasted cookie is refused rather than silently sent to the wrong place.
+auth_placement = "bearer"

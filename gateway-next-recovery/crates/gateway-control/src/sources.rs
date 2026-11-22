@@ -108,8 +108,20 @@ fn save(
     } else {
         old.as_ref().and_then(|r| r.encrypted_secret.clone())
     };
-    validate_bound_values(descriptor, &input.base_url, encrypted.is_some())?;
-    if input.auth_kind == AuthKind::Bearer && encrypted.is_none() && !subscription_backed {
+    // A plugin that declares its secret as required needs one at save time unless the
+    // source is (or is about to be) backed by a subscription account. The narrowing is
+    // deliberate: a newly created source has no account bound yet, so this only opens
+    // the door when the caller names a catalogue platform that has a login flow —
+    // which is exactly the source the console will bind an account to. A hand-typed
+    // endpoint names no platform and keeps the strict rule.
+    let will_bind_account = input
+        .provider_id
+        .as_deref()
+        .and_then(|provider_id| state.providers.get(provider_id))
+        .is_some_and(|provider| provider.login_params.is_some());
+    let secret_expectation = encrypted.is_some() || subscription_backed || will_bind_account;
+    validate_bound_values(descriptor, &input.base_url, secret_expectation)?;
+    if input.auth_kind == AuthKind::Bearer && encrypted.is_none() && !secret_expectation {
         return Err(ApiError::new(400, "SECRET_REQUIRED"));
     }
     let old_settings = state
@@ -278,6 +290,12 @@ pub(crate) fn runnable_plugin<'a>(
     Ok(descriptor)
 }
 
+/// Validate the host-bound values a plugin declares as required.
+///
+/// `has_secret` is what the *call site* can prove. Saving a new source may proceed
+/// without one because a subscription account can be bound afterwards; a chat call
+/// may not, because by then the absence is real. The distinction lives in the caller
+/// so this function stays a statement about the schema.
 fn validate_bound_values(
     descriptor: &gateway_plugin_api::PluginDescriptor,
     base_url: &str,
@@ -325,7 +343,16 @@ pub(crate) fn validate_chat(
     {
         return Err(ApiError::new(400, "PLUGIN_CAPABILITY_UNSUPPORTED"));
     }
-    validate_bound_values(descriptor, &source.base_url, source.has_secret)
+    // A source backed by a subscription account has no stored secret by design: the
+    // credential lives in the account and is fetched per call. Treating "no stored
+    // secret" as "no credential" made every such source unusable for chat.
+    let backed = state
+        .store
+        .subscription_for_source(&source.id)
+        .ok()
+        .flatten()
+        .is_some();
+    validate_bound_values(descriptor, &source.base_url, source.has_secret || backed)
 }
 
 fn enqueue_automatic(
@@ -495,7 +522,15 @@ pub fn transport_profile(
     source: &Source,
 ) -> Result<gateway_relay::TransportProfile, ApiError> {
     let descriptor = runnable_plugin(state, &source.plugin_id, 503)?;
-    validate_bound_values(descriptor, &source.base_url, source.has_secret)?;
+    // Same rule as `validate_chat`: the credential may live in a bound subscription
+    // account rather than in the source record.
+    let backed = state
+        .store
+        .subscription_for_source(&source.id)
+        .ok()
+        .flatten()
+        .is_some();
+    validate_bound_values(descriptor, &source.base_url, source.has_secret || backed)?;
     let profile = state
         .plugins
         .transport_profile(&source.plugin_id)

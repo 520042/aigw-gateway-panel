@@ -177,18 +177,22 @@ async fn execute_attributed(
     // The adapter that owns this platform's protocol, if any. Read once: it
     // decides both the body shape (in the relay) and how a stream frame is read.
     let adapter = profile.adapter.and_then(gateway_relay::adapters::builtin);
-    // A streaming-only upstream cannot answer a single-shot request. Send it a
-    // streaming request and aggregate the frames into the non-streaming shape
-    // the client asked for; the client's contract does not change. A platform
-    // with a non-OpenAI wire framing (AWS Event Stream) always goes through the
-    // adapter's transform + read path, even when the caller asked for a stream.
+    // A streaming-only upstream cannot answer a single-shot request: send it a stream
+    // and aggregate the frames into the shape the client asked for.
+    //
+    // `eof_completes_stream` is deliberately **not** part of this decision. It says
+    // "the stream ending is the terminal signal" (AWS Event Stream has no `[DONE]`),
+    // which is a fact about reading frames, not a reason to aggregate. Including it
+    // made every GLM/Kiro request aggregate — so a client that asked for a stream got
+    // a single JSON body back, and `stream: true` silently meant `stream: false`.
     let aggregate = !request.stream
         && sources::runnable_plugin(&state, &source.plugin_id, 503)
             .map(|descriptor| descriptor.capabilities.streaming_only)
-            .unwrap_or(false)
-        || adapter.is_some_and(|adapter| adapter.eof_completes_stream());
+            .unwrap_or(false);
     let mut upstream_request = request.clone();
-    if aggregate {
+    // A streaming-only platform must be asked for a stream even when the caller wants
+    // one answer; the aggregation below assembles it.
+    if aggregate || adapter.is_some_and(|adapter| adapter.eof_completes_stream()) {
         upstream_request.stream = true;
     }
     let request_id = new_id("req_");
@@ -578,6 +582,31 @@ async fn execute_attributed(
                         return;
                     }
                 };
+                // An adapter's frame is in the platform's vocabulary; translate it
+                // before the OpenAI-shaped checks below see it. Without this, every
+                // streaming request to an adapter-backed source was rejected as
+                // malformed while the same request succeeded with `stream: false`.
+                let value = match adapter {
+                    Some(adapter) => match adapter.read(&value) {
+                        // A frame that carried no assistant output (a setup envelope,
+                        // a heartbeat) contributes nothing and is not an error.
+                        Ok(None) => continue,
+                        Ok(Some(read)) => {
+                            if read.text.is_none()
+                                && read.tool_calls.is_empty()
+                                && read.finish_reason.is_none()
+                            {
+                                continue;
+                            }
+                            openai_chunk(&request.model, &read)
+                        }
+                        Err(_) => {
+                            fail_stream(&tx, &mut journal, "INVALID_SSE").await;
+                            return;
+                        }
+                    },
+                    None => value,
+                };
                 if let Err(error) = inspect_chat_json(&value) {
                     fail_stream(&tx, &mut journal, &error.code).await;
                     return;
@@ -600,10 +629,23 @@ async fn execute_attributed(
                 if usage.input_tokens.is_some() || usage.output_tokens.is_some() {
                     journal.record.usage = usage;
                 }
+                // Send the **translated** frame, not the upstream's own text. Passing
+                // `frame` through here was the actual leak: the adapter branch above
+                // built an OpenAI chunk and this line then shipped the platform's own
+                // bytes, so a client received GLM `parts` snapshots under a
+                // `text/event-stream` header and could not parse a single one.
+                //
+                // A passthrough frame is forwarded byte-for-byte (the decoder already
+                // joined multi-line `data:` fields), so provider extensions and exact
+                // formatting survive unchanged.
+                let payload = match adapter {
+                    Some(_) => serde_json::to_string(&value).unwrap_or_else(|_| "{}".to_owned()),
+                    None => frame.clone(),
+                };
                 if tx
                     .send(Ok(Bytes::from(format!(
                         "data: {}\n\n",
-                        frame.replace('\n', "\ndata: ")
+                        payload.replace('\n', "\ndata: ")
                     ))))
                     .await
                     .is_err()
@@ -628,6 +670,37 @@ async fn execute_attributed(
         .headers_mut()
         .insert("x-gateway-request-id", request_id.parse().unwrap());
     Ok(response)
+}
+
+/// Turn one adapter frame into an OpenAI streaming chunk.
+///
+/// The streaming path forwards frames to the caller, and an adapter's frames are in
+/// the *platform's* vocabulary — GLM sends cumulative `parts` snapshots, Kiro sends
+/// AWS Event Stream bytes. Forwarding them verbatim handed the caller something it
+/// could not parse, and `inspect_chat_json` then rejected them as malformed: a
+/// streaming request to any adapter-backed source failed even though the identical
+/// request worked with `stream: false`.
+///
+/// The aggregation path already translated frames through `adapter.read`; this makes
+/// both paths agree, so a source behaves the same either way.
+fn openai_chunk(model: &str, read: &gateway_relay::adapters::Frame) -> Value {
+    let delta = if read.tool_calls.is_empty() {
+        json!({ "content": read.text.clone().unwrap_or_default() })
+    } else {
+        json!({
+            "content": read.text.clone(),
+            "tool_calls": read.tool_calls,
+        })
+    };
+    json!({
+        "object": "chat.completion.chunk",
+        "model": model,
+        "choices": [{
+            "index": 0,
+            "delta": delta,
+            "finish_reason": read.finish_reason,
+        }],
+    })
 }
 
 /// Serialize an already-assembled completion value with standard response headers.

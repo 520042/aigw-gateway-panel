@@ -12,9 +12,49 @@
 
 ---
 
-## 2026-11-21
+## 2026-11-22
 
-### 接入 apk-loomy：唯一一条真正「程序化登录」的链路，密码加密后换会话
+### 第一条真实的端到端链路：登录 → 入库 → 绑定源 → 上游真实调用 → 标准格式返回
+
+需求台账 R17 是「每条登录链路必须走到真实发一次对话」。这篇是第一次做到。
+
+**链路**：`web-glm` 游客登录 → 账号入库 → 建源 → 绑定账号 → 客户端 key 发 `/v1/chat/completions` → GLM 上游真实返回。
+
+```
+非流式: {"choices":[{"message":{"content":"OK"}}],"object":"chat.completion"}
+流式:   data: {"choices":[{"delta":{"content":"1, 2, 3!"}}],"object":"chat.completion.chunk"}
+        data: [DONE]
+```
+
+**走通的过程中修掉 5 个真实缺陷**，每个都是拦路的：
+
+| # | 缺陷 | 症状 |
+|---|---|---|
+| 1 | **源必须有密钥才能创建**，但凭据来自订阅账号——先有鸡还是先有蛋 | `SECRET_REQUIRED`；登录拿到的账号无处可绑 |
+| 2 | 对话路径用 `source.has_secret` 判断「有没有凭据」，不算订阅账号 | 绑定成功的源仍然拒绝服务 |
+| 3 | `web-glm` 插件声明 `auth_placement = "cookie"`，但游客 token 是 JWT 需要 `Authorization: Bearer` | 上游 `40001 bad request`——和签名错同一个码 |
+| 4 | adapter 缺少 `X-Device-Id`/`X-Request-Id`/`X-App-*` 头 | 同上，`40001`，无法区分是缺头还是签名错 |
+| 5 | adapter 把 `content` 发成字符串，GLM 要**块数组** `[{type,text}]` | 上游 `400 invalid param` |
+
+**还有一个最严重的架构缺陷**（不是 glm 特有，影响所有 adapter 平台）：
+
+- `aggregate` 被 `eof_completes_stream()` 强制为真 → **`stream: true` 静默变成 `stream: false`**，客户端要流式却收到一整个 JSON。
+- 流式分支用 `inspect_chat_json` 检查 OpenAI 形状，**从不调用 `adapter.read`** → adapter 平台的流式请求全部被判 `INVALID_SSE`。
+- 更隐蔽：我加了 adapter 转换后，发送语句仍然用原始 `frame` 字符串，**转换结果被丢弃**。诊断打印 `adapter=Some("glm")` 但输出仍是 GLM 原始帧才暴露。
+
+修法：`aggregate` 只看 `streaming_only`（`eof_completes_stream` 是「流结束即完成」的事实，不是「要聚合」的理由）；流式分支对 adapter 帧调用 `read` 并转成 `openai_chunk`；发送 `value` 而不是 `frame`。
+
+**两个 manifest 层面的修正也只有在真实调用下才能发现**：GLM 的 `content` 块数组、`meta_data` 信封。我把 4 种 body 变体都实测了一遍（minimal / +model / +prompt / +model+prompt+stream 全部 200），确认**多余字段无害，唯一的硬要求是 `content` 必须是块数组**——所以 `model`/`prompt` 保留，只改 content 形状，并在 adapter 测试里固定住这个断言。
+
+**保留了一个诊断**：`check_status` 在 debug 构建下打印上游 4xx 的响应体（截断 400 字符）。理由是：上游 4xx 对调用方只报稳定错误码、不带 body，这让「请求形状错」和「凭据被拒」看起来完全一样——这个歧义已经让我误诊两次（URL 带 query 的 400、content 是字符串的 400）。
+
+证据：两种模式都实测通过（上面两段输出）；`verify` REAL_EXIT=0（前端 228 tests，Rust 全绿含新增的 content 块断言）。测试数据（账号/源/key）已清理。
+
+剩余：
+- 只有 `web-glm` 一条链路走完。另外 6 个已验证登录的平台（cline/minimax/wb×2/qoder/kiro/loomy）**没有对应 adapter 的端到端验证**——它们的 adapter 是否也有同类「字段形状与上游不符」的问题，只有真实账号能发现。
+- 游客身份能力受限（`is_guest: true`，只能调免费模型）。
+
+## 2026-11-21
 
 按 `CLIENT-RELAY-REFERENCES.md` §1 继续，这一条是这批里最省事的——**没有验证码，没有浏览器，没有扫码**。
 

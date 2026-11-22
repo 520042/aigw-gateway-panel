@@ -2836,7 +2836,28 @@ async fn check_status(response: Response) -> Result<Response, RelayError> {
     };
     // Consume only small, promptly arriving error bodies for connection reuse.
     // They are never logged, parsed as public messages, or returned to callers.
-    let _ = tokio::time::timeout(ERROR_BODY_TIMEOUT, read_bounded(response, MAX_ERROR_BYTES)).await;
+    let body = tokio::time::timeout(ERROR_BODY_TIMEOUT, read_bounded(response, MAX_ERROR_BYTES))
+        .await
+        .ok()
+        .and_then(Result::ok);
+    // Kept in debug builds on purpose. An upstream 4xx is reported to the caller as a
+    // stable code with no body, which is right for production — but it also means a
+    // wrong request shape and a rejected credential look identical. That ambiguity sent
+    // this project down two wrong diagnoses (a 400 from a URL that had a query string;
+    // a 400 from a body whose `content` was a string instead of a block array). The
+    // body is bounded to 400 characters and never leaves the operator's own console.
+    #[cfg(debug_assertions)]
+    if let Some(bytes) = &body {
+        eprintln!(
+            "[upstream-reject] {} {}",
+            status.as_u16(),
+            String::from_utf8_lossy(bytes)
+                .chars()
+                .take(400)
+                .collect::<String>()
+        );
+    }
+    let _ = body;
     Err(error)
 }
 
