@@ -582,9 +582,14 @@ impl Provider {
         // declares parameters but is not driven is a contradiction: one of the two
         // fields is wrong, and guessing which would hide the mistake.
         match (self.login, self.login_params.as_ref()) {
-            (LoginKind::OneClick | LoginKind::Qr, Some(_)) => {
+            // `qr` used to be listed here as "takes no parameters", which made the
+            // variant unusable: the arm below also required parameters for `qr`, so no
+            // manifest could satisfy both. A QR flow is *started* by asking the platform
+            // for a code and *finished* by polling it, so it needs both endpoints — the
+            // same shape as a device flow, with the operator scanning instead of typing.
+            (LoginKind::OneClick, Some(_)) => {
                 return Err(ProviderError::Invalid(
-                    "one_click and qr do not take login parameters",
+                    "one_click does not take login parameters",
                 ))
             }
             (LoginKind::None, Some(_)) => {
@@ -592,17 +597,12 @@ impl Provider {
                     "an anonymous source must not declare login parameters",
                 ))
             }
-            // `qr` belongs here: it is a driven flow, and without an endpoint to
-            // request the code from the button can only fail. Leaving it out let a
-            // manifest declare `login = "qr"` with no parameters, which loaded
-            // fine and then answered LOGIN_FLOW_UNSUPPORTED the moment an operator
-            // clicked it.
             (LoginKind::OAuth | LoginKind::Device | LoginKind::Qr, None) => {
                 return Err(ProviderError::Invalid(
                     "a driven login flow requires login_params",
                 ))
             }
-            (LoginKind::OAuth | LoginKind::Device, Some(params)) => {
+            (LoginKind::OAuth | LoginKind::Device | LoginKind::Qr, Some(params)) => {
                 if params
                     .token_endpoint
                     .as_deref()
@@ -647,12 +647,26 @@ impl Provider {
             }
             _ => {}
         }
-        // A credential-free lane must not ask for a login, or the console would
-        // show a login button for a source that needs nothing.
-        if self.login == LoginKind::None && self.group != ProviderGroup::Free {
-            return Err(ProviderError::Invalid(
-                "only free lanes may be credential-free",
-            ));
+        // A credential-free lane must not offer a way to sign in, or the console would
+        // show a login link for a source that needs nothing.
+        //
+        // The check used to be `group != Free`, which conflated "no credential" with
+        // "free pool": a client-reverse-proxy platform can be anonymous too. Metaso is
+        // exactly that — its search endpoint answers without an account, and a
+        // logged-in uid/sid only raises a quota. Pinning the rule to a shelf made the
+        // honest classification impossible, so it now looks at what the entry actually
+        // declares: a login flow, or a page to sign in at.
+        if self.login == LoginKind::None {
+            if self.login_params.is_some() {
+                return Err(ProviderError::Invalid(
+                    "a credential-free source must not declare login parameters",
+                ));
+            }
+            if self.login_url.is_some() {
+                return Err(ProviderError::Invalid(
+                    "a credential-free source must not offer a sign-in page",
+                ));
+            }
         }
         Ok(())
     }
@@ -883,16 +897,41 @@ mod tests {
     }
 
     #[test]
-    fn only_a_free_lane_may_be_credential_free() {
-        let mut paid = provider("paid-one");
-        paid.login = LoginKind::None;
-        assert!(paid.validate().is_err());
+    fn a_credential_free_entry_offers_no_way_to_sign_in() {
+        // The rule used to be "only the free group may be credential-free", which
+        // pinned a fact about credentials to a shelf. Metaso is a client-reverse-proxy
+        // platform whose search endpoint answers anonymously, so that rule made the
+        // honest classification impossible to express.
+        //
+        // What still must hold: an entry that needs no credential must offer neither a
+        // login flow nor a page to sign in at — either one would put a button in front
+        // of the operator for a source that needs nothing from them.
+        let mut with_page = provider("anon-with-page");
+        with_page.login = LoginKind::None;
+        assert!(
+            with_page.validate().is_err(),
+            "a credential-free entry must not offer a sign-in page"
+        );
 
-        let mut free = provider("free-one");
-        free.group = ProviderGroup::Free;
-        free.login = LoginKind::None;
-        free.login_url = None;
-        free.validate().unwrap();
+        let mut with_flow = provider("anon-with-flow");
+        with_flow.login = LoginKind::None;
+        with_flow.login_url = None;
+        with_flow.login_params = Some(Default::default());
+        assert!(
+            with_flow.validate().is_err(),
+            "a credential-free entry must not declare a login flow"
+        );
+
+        // A bare anonymous entry — any group — is valid.
+        for group in [ProviderGroup::Free, ProviderGroup::Client] {
+            let mut anon = provider("anon");
+            anon.group = group;
+            anon.login = LoginKind::None;
+            anon.login_url = None;
+            anon.validate().unwrap_or_else(|error| {
+                panic!("a bare anonymous entry must be valid, got {error:?}")
+            });
+        }
     }
 
     #[test]

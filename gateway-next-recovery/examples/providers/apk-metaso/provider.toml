@@ -3,9 +3,19 @@
 id = "apk-metaso"
 name = { default = "秘塔 AI 搜索" }
 group = "client"
-login = "manual"
+# No credential required: the search endpoint answers anonymously.
+#
+# Verified live 2026-11-22 and against both reference implementations
+# (`metaso-rsfree`, `metaso-free-api`): `GET /api/my-info` returns
+# `errCode: 401 需要登录` while search still succeeds. The credential the gateway
+# needs is not an account at all — it is a `meta-token` scraped from the page plus a
+# `JSESSIONID` from that prewarm call, both of which the adapter fetches per request.
+#
+# A logged-in account (uid + sid) only raises the daily quota. That is a *different*
+# credential for the same platform and cannot be obtained without a human copying it
+# out of DevTools, so it stays available through manual entry.
+login = "none"
 base_url = "https://metaso.cn"
-login_url = "https://metaso.cn/"
 plugin_id = "metaso"
 
 models = [

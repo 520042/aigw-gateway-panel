@@ -2,7 +2,14 @@
 # copied from it; `group` and `login` are this repo classification.
 id = "apk-coze"
 name = { default = "扣子 Coze（开放平台 bot）" }
-group = "client"
+# Not a client reverse proxy.
+#
+# The credential is a **personal access token from the open platform**
+# (`/open/oauth/pats`), which is exactly what an API-key source is. Filing it under
+# `client` was a prefix artefact: the reference project names its file `apk-coze`
+# because the *bot* is reached through a chat app, but the gateway talks to the
+# documented open API with a PAT — no client protocol is reproduced.
+group = "official"
 login = "manual"
 base_url = "https://api.coze.cn"
 login_url = "https://www.coze.cn/open/oauth/pats"

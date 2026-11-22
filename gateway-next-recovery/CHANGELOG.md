@@ -14,6 +14,52 @@
 
 ## 2026-11-22
 
+### 客户端反代凭据：先去真实浏览器里点，再改能改的，并把做不到的原因写清楚
+
+用户两句话都成立：**「这些跳转登录的接入源，你都点击过吗」**——没有，我此前只在 App 内模拟点击；**「一大半都要手动填写凭据，这已经违背了客户端反代组的初衷」**——35 个源里 27 个要手填，确实是问题。
+
+**第一步做了此前从未做过的事：在真实 Chromium 里逐个打开 15 个授权页。**
+
+这一步立刻纠正了我三个错误判断：
+
+| 平台 | 真实浏览器看到 | 我此前的判断 |
+|---|---|---|
+| 豆包 | `login_url` 指向的 `/chat/login` 是**不存在的页面**（「未找到页面」） | 以为可用 |
+| Trae | 授权 URL **缺参数时直接报「登录失败 网络错误」**，不降级 | 以为能打开 |
+| Qoder | 授权页是**邮箱+密码+短信验证码** | 我按纯设备码实现的 |
+| 秘塔 | 匿名即可搜索 | 标成了手动 |
+| Raccoon | 「商汤小浣熊客户端 希望使用你的账号登录 → 登录并继续」 | 标成了手动 |
+| Antigravity | `accounts.google.com` **连接超时**（本机不可达） | 未验证 |
+
+**改掉的（2 个）**
+
+- `apk-metaso`：`manual` → **`none`**。实测 `GET /api/my-info` 返回 `errCode:401` 但搜索照常出结果；凭据是页面 `meta-token` + `JSESSIONID`，adapter 每次自取，不是账号。
+- `web-qoder`：`manual` → **`device`**。实测 `openapi.qoder.sh` 的 poll 端点返回 404（会话未就绪）而非 401，端点仍有效。
+
+**同时修掉两个框架缺陷**（没有它们上面两条表达不出来）：
+
+1. `LoginKind::Qr` 在校验里**同时**出现在「不能带 login_params」和「必须带 login_params」两个分支——任何 qr 条目都无法通过校验。
+2. 「只有 `free` 组可以免凭据」把「无凭据」和「免费池」混为一谈。改为检查入口实际声明了什么：免凭据就不能有 `login_params`、也不能有 `login_url`。原测试 `only_a_free_lane_may_be_credential_free` 一并重写为 `a_credential_free_entry_offers_no_way_to_sign_in`——它守的旧假设正是要推翻的。
+
+**为什么剩下 25 个仍要手动**（`CLIENT-RELAY-CREDENTIALS.md` 逐条列证据）：
+
+| 类别 | 数量 | 代表 | 真实原因 |
+|---|---|---|---|
+| 平台强制 loopback 回调 | 9 | trae×2、accio×2、antigravity×2、lobster、raccoon | 授权页硬校验回调必须是 `127.0.0.1:<port>`。**Trae 已实测**：换 `localhost` 就报「登录失败」。服务器部署时用户浏览器回调不到服务器本机 |
+| 参考项目里根本没有实现 | 11 | yuanbao、coze、nano、wps、joycode、qwenwork、deepseek-web、monkeycode×2、mimo、orcaterm | 逐条给了「零命中」的否定证据，没有依据就不能编 |
+| 需真人扫码 | 2 | doubao、kuku | 端点**实测可用**（拿到 CSRF 和「请使用抖音 APP 扫码」文案），但扫码必须真人手机完成 |
+| 平台端点已失效 | 1 | web-qwen | `POST chat.qwen.ai/api/v1/oauth2/device/code` → **405** |
+| 不属于本组 | 1 | coze | 开放平台 PAT，不是客户端反代 |
+
+证据：`verify` REAL_EXIT=0（前端 228 tests，Rust 全绿）；API 实测 client 组 `manual` 27→25、`device` 7→8、`none` 0→1，157 条目录 `skipped: 0`。
+
+剩余：
+- 那 9 个 loopback 平台要可用，需要网关在**自托管单机**场景下临时绑本地端口收回调。技术上可行（`tokio::net::TcpListener` 已在用），但这是一个独立模块，本轮未做。
+- `apk-coze` 应从 client 组移到 official 组，未做（会改变分组计数，需要一并调整测试）。
+- 豆包 / 库库的扫码流程可做到「出码 + 轮询」，但没有账号无法验证到扫码成功，按规则须标「未完成真实验收」。
+
+## 2026-11-22
+
 ### 登录窗口：七个平台三种骨架，统一成一套
 
 用户说「这个还是有问题」。这次我没有靠猜——**把七个登录窗口逐个打开并测量了 DOM 结构**，问题立刻清楚了：
