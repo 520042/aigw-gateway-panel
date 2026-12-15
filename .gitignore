@@ -184,3 +184,13 @@ aigw2/crates/*/src/._*
 # 明文凭据导出（一次性运维产物，绝不入库）
 /accounts-plain-*.txt
 **/accounts-plain-*.txt
+
+# 本地 UI 走查产物（含浏览器 profile，体积大，不随仓库发布）
+/_ui_review/
+# 旧 gateway-next 项目副本（809 MB，不属于当前交付）
+/gateway-next/
+# 临时抓取/草稿文件
+/t2.json
+/plugins_tree.json
+/magpie_tree.json
+/aac.ts

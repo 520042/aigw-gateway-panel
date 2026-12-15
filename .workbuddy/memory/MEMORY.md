@@ -12,6 +12,12 @@
 **主力 = `aigw2/`（Rust workspace，9 crates + 百份 `providers/*.toml`）**，2026-10-16 起持续演进。
 `aigw-panel-rs/`（第一代 Rust）与 `aigw-panel/`（Python 原版）是历史实现，只作对照，不再加功能。
 
+**分支纪律（2026-11-14 用户当面纠正："不要动我的分支，你要改的是我的主线"）**：
+主线 = `main`（aigw2）。`newpanel` 上的 `gateway-next-recovery/` 是分支实验（9 crates，plugin/source/model-route 概念），**不许碰**。
+主工作区长期 checkout 在 newpanel 且常有未提交改动，改主线用 `git worktree`：
+`git worktree add C:/Users/liang.zhao/Downloads/网关项目-main main`，node_modules 用 `mklink /J` 复用主工作区那份。
+动手前一律先 `git branch --show-current`，别把分支当主线。
+
 ## 硬规则（被当面纠正过）
 
 - **UI 只显示「国内站 / 国际站」两行**（WorkBuddy/CodeBuddy 合并卡）。`apk-codebuddy`/`apk-codebuddy-cn` 是 `wb-gateway-intl`/`wb-gateway` 别名，不加 `gwlogin.PLATFORMS` 规格、不进 `api/login?action=platforms`。

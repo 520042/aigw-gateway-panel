@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>autoresearch: platforms-api-latency-clean</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #ffffff; --fg: #1f2328; --muted: #59636e;
+    --border: #d9dde1; --card-bg: #ffffff; --th-bg: #f5f6f8; --code-bg: #f0f1f3;
+    --keep: #1a7f37; --discard: #b35900; --fail: #c62828; --neutral: #6e7781;
+    --badge-keep-bg: #d4edda; --badge-discard-bg: #ffe5c2;
+    --badge-fail-bg: #f8d7da; --badge-neutral-bg: #e8eaed;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1;
+      --border: #3d444d; --card-bg: #161b22; --th-bg: #1c2129; --code-bg: #21262d;
+      --keep: #3fb950; --discard: #d29a22; --fail: #f85149; --neutral: #9198a1;
+      --badge-keep-bg: #12261e; --badge-discard-bg: #2d230f;
+      --badge-fail-bg: #2d1416; --badge-neutral-bg: #21262d;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { font-family: -apple-system, "PingFang SC", "Segoe UI", sans-serif; background: var(--bg); color: var(--fg); margin: 2rem auto; max-width: 900px; padding: 0 1rem; line-height: 1.5; }
+  h1 { font-size: 1.4rem; }
+  .meta { color: var(--muted); font-size: .9rem; margin-bottom: 1.5rem; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 1rem; margin-bottom: 1.5rem; }
+  .card { border: 1px solid var(--border); background: var(--card-bg); border-radius: 8px; padding: .8rem 1.2rem; }
+  .card .n { font-size: 1.4rem; font-weight: 600; }
+  .trend { margin-bottom: 1.5rem; }
+  .trend svg { display: block; width: 100%; height: auto; }
+  .trend .line { fill: none; stroke: var(--muted); opacity: .55; }
+  .trend .base { stroke: var(--muted); stroke-dasharray: 5 4; }
+  .trend .gline { stroke: var(--border); }
+  .trend .c-keep { fill: var(--keep); }
+  .trend .c-discard { fill: var(--card-bg); stroke: var(--discard); stroke-width: 1.5; }
+  .trend .c-fail { fill: var(--card-bg); stroke: var(--fail); stroke-width: 1.5; }
+  .trend .c-noop { fill: var(--card-bg); stroke: var(--neutral); stroke-width: 1.5; }
+  .trend text { fill: var(--muted); font-size: 10px; }
+  .tablewrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+  th, td { text-align: left; padding: .45rem .6rem; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { position: sticky; top: 0; background: var(--th-bg); color: var(--fg); }
+  .keep { color: var(--keep); }
+  .discard { color: var(--discard); }
+  .crash { color: var(--fail); }
+  .noop { color: var(--neutral); }
+  .badge { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: .78rem; }
+  .badge.keep { background: var(--badge-keep-bg); }
+  .badge.discard { background: var(--badge-discard-bg); }
+  .badge.crash { background: var(--badge-fail-bg); }
+  .badge.noop { background: var(--badge-neutral-bg); }
+  code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; font-size: .85em; }
+  .desc { max-width: 340px; overflow-wrap: anywhere; }
+  .revisits { color: var(--muted); font-size: .8rem; white-space: nowrap; }
+</style>
+</head>
+<body>
+<h1>autoresearch · platforms-api-latency-clean</h1>
+<div class="meta">
+  metric <code>platforms_ms</code> · direction <code>lower</code>
+   · unit <code>ms</code>
+</div>
+<div class="cards">
+  <div class="card"><div class="n">5</div>experiments</div>
+  <div class="card"><div class="n">2</div>kept</div>
+  <div class="card"><div class="n">3</div>reverted</div>
+  <div class="card"><div class="n">27262</div>baseline</div>
+  <div class="card"><div class="n">0</div>best</div>
+  
+</div>
+<div class="trend"><svg viewBox="0 0 860 120" role="img" aria-label="metric trend">
+<line class="gline" x1="44" y1="110.0" x2="816" y2="110.0"/><text x="38" y="113.0" text-anchor="end">0</text><line class="gline" x1="44" y1="73.3" x2="816" y2="73.3"/><text x="38" y="76.3" text-anchor="end">10000</text><line class="gline" x1="44" y1="36.6" x2="816" y2="36.6"/><text x="38" y="39.6" text-anchor="end">20000</text>
+<polyline class="line" points="44.0,10.0 237.0,110.0 430.0,110.0 623.0,110.0 816.0,110.0"/>
+<line class="base" x1="44" y1="10.0" x2="816" y2="10.0"/><text x="816" y="6.0" text-anchor="end">baseline 27262</text>
+<circle class="c-keep" cx="44.0" cy="10.0" r="3.5"/><circle class="c-keep" cx="237.0" cy="110.0" r="3.5"/><circle class="c-noop" cx="430.0" cy="110.0" r="3.5"/><circle class="c-noop" cx="623.0" cy="110.0" r="3.5"/><circle class="c-noop" cx="816.0" cy="110.0" r="3.5"/>
+</svg></div>
+
+<div class="tablewrap">
+<table>
+<thead><tr><th>#</th><th>status</th><th>metric</th><th>Δ vs baseline</th><th>commit</th><th>description</th></tr></thead>
+<tbody>
+<tr>
+  <td>5</td>
+  <td><span class="badge noop">no-op</span></td>
+  <td>3.6</td>
+  <td class="noop">▲ +27258.4</td>
+  <td>—</td>
+  <td class="desc">收尾段4：实测真实终值 platforms_ms=3.6（head_med，60样本），比 baseline 27.3 快 7.6×；账本此前记的 0 是静态字节维度的口径混入。剩余候选全部评估过——JSON 字段再砍（两次否决，gzip 后仅省 0.9~2.8%）、组装缓存（漏失效点会返回旧数据，正确性风险大于 3ms 收益）、拆包延迟加载（破坏单文件内嵌设计，需用户确认）。无新代码改动，本段按饱和关闭；后续若要继续压耗时，需先立新段（如 p99 或冷启动维度）。</td>
+</tr>
+<tr>
+  <td>4</td>
+  <td><span class="badge noop">no-op</span></td>
+  <td>0</td>
+  <td class="noop">▲ +27262</td>
+  <td>—</td>
+  <td class="desc">消除首屏重复的 /api/health 请求（浏览器时间线实测 2 次→1 次，资源总数 8→7）。指标（静态资源传输字节）本就已是 0，此为请求数维度的改进，不体现为本段指标</td>
+</tr>
+<tr>
+  <td>3</td>
+  <td><span class="badge noop">no-op</span></td>
+  <td>0</td>
+  <td class="noop">▲ +27262</td>
+  <td>—</td>
+  <td class="desc">给上一轮的 ETag 实现补回归测试（非优化，指标不变）：钉住四个语义 —— ETag 来自内容哈希且稳定、同 ETag 回 304 且零正文、不匹配必须 200 全量、多值与 W/ 前缀要能匹配。已用「把 if 条件改成 if false」反向验证测试确实能抓住退步</td>
+</tr>
+<tr>
+  <td>2</td>
+  <td><span class="badge keep">keep</span></td>
+  <td>0</td>
+  <td class="keep">▲ +27262</td>
+  <td><code>7d0d90a</code></td>
+  <td class="desc">给静态资源加 ETag + 304：内嵌资源字节编译期固定，用 fnv1a 内容哈希强校验。实测复访传输 264056 → 0 字节，浏览器 e2e 13/13 全通过</td>
+</tr>
+<tr>
+  <td>1</td>
+  <td><span class="badge keep">keep</span></td>
+  <td>27262</td>
+  <td class="keep">▼ +0</td>
+  <td><code>faa414b</code></td>
+  <td class="desc">启用条件式响应压缩（gzip/br）：仅当监听通配地址（可能被远程访问）时挂载。实测本机回环 gzip 反而慢 7-10ms，故不在本机模式启用；远程模式 166KB → 27KB（-83.6%）</td>
+</tr>
+</tbody>
+</table>
+</div>
+
+</body>
+</html>
