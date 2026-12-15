@@ -3,17 +3,39 @@
 id = "web-qoder"
 name = { default = "Qoder（直连模型端点）" }
 group = "client"
-# Same device-code flow as `apk-qoder`: the two differ only in which endpoint the
-# credential is later sent to, not in how it is obtained. The platform issues the
-# access token once, and both lanes use it.
+# Same client-authorization flow as `apk-qoder`: the two differ only in which endpoint
+# the credential is later sent to, not in how it is obtained.
 #
-# Verified live 2026-11-22: `GET openapi.qoder.sh/api/v1/deviceToken/poll` answers
-# 404 (no session yet) rather than 401 or 404-page, so the endpoint is present and
-# this flow is still what the platform expects.
+# **This is not RFC 8628 device authorization**, and the label is a shorthand this
+# catalogue uses for "the gateway builds the authorize URL and polls for the token".
+# The research (2026-11-22) established the facts:
+#
+#   * Qoder's official docs list only two sign-in methods — browser login with a
+#     loopback callback, and a PAT (`QODER_PERSONAL_ACCESS_TOKEN`). There is no
+#     device-code entry anywhere on docs.qoder.com.
+#   * `/device/selectAccounts` is the **official client's own** PKCE authorize page,
+#     found by reverse engineering. It carries `challenge` + `challenge_method` +
+#     `nonce` + `machine_id` + `client_id` — no `user_code`, no separate verification
+#     URI. Unauthenticated it 302s to the ordinary sign-in page.
+#
+# Evidence that the poll endpoint is real (this replaces an earlier, weaker argument —
+# "404 means the endpoint exists" proved nothing, because 404 is also the answer for a
+# missing route):
+#
+#   GET …/deviceToken/poll                    → 400 DeviceTokenNonceRequired
+#   GET …/deviceToken/poll?nonce=…            → 400 DeviceTokenVerifierRequired
+#   GET …/deviceToken/poll?nonce=…&verifier=… → 404 NotFound  (no session yet)
+#
+# Two required-parameter errors in sequence is what shows the route is mounted and
+# validated; the 404 after them is the "no such session" answer.
 login = "device"
 base_url = "https://api1.qoder.sh"
 login_url = "https://qoder.com/"
 plugin_id = "qoder"
+# The signed catalogue identity hop (userinfo) lives on the openapi host, not on
+# the inference host in `base_url`. Verified against qoder2api-hub
+# (`cfg["openapi"] + PATH_USERINFO`); calling it on api1 answers 404.
+models_identity_host = "https://openapi.qoder.sh"
 
 models = [
   "Auto",

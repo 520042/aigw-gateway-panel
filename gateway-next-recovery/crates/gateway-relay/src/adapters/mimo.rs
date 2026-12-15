@@ -168,6 +168,7 @@ impl PlatformAdapter for Mimo {
                     input_tokens: input,
                     output_tokens: output,
                     total_tokens: None,
+                    ..Default::default()
                 })
             });
             if let Some(usage) = usage {

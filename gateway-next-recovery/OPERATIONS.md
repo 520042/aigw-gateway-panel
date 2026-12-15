@@ -39,6 +39,7 @@ gatewayd.exe --host 127.0.0.1 --port 8830 `
 | `--admin-token` | `GATEWAY_ADMIN_TOKEN` | 必填，≥24 字符。**优先用环境变量**，避免出现在进程列表 |
 | `--allow-host` | — | 反向代理透传的额外 Host 名，逗号分隔 |
 | `--plugin-dir` | `GATEWAY_PLUGIN_DIR` | 扫描 `<name>/plugin.toml` 的插件目录 |
+| — | `GATEWAY_PRICE_FEED` | 价目快照的来源 URL，默认 `https://models.dev/api.json`；可指向镜像。只在管理员手动导入时访问 |
 | `--demo` | — | 起一个本地 mock 并登记演示源，仅用于试跑 |
 
 启动时若数据目录已被占用会立即失败（单实例运行锁）。进程退出或崩溃后系统自动释放。
@@ -70,8 +71,8 @@ gateway_requests_total          已处理对话请求
 gateway_requests_failed         失败请求
 gateway_requests_cancelled      客户端取消
 gateway_plugin_unavailable      插件不可用拒绝
-gateway_sources                 上游来源总数
-gateway_sources_enabled         已启用来源数
+gateway_connections             已配置 Provider 连接数
+gateway_connections_enabled     已启用连接数
 ```
 
 抓取方式说明：该端点只接受 `X-Gateway-Admin` 头（`Authorization: Bearer` 会被拒绝，客户端密钥不能代替）。Prometheus 原生不支持自定义请求头，因此需要一个转发层把请求头改写：
@@ -153,7 +154,6 @@ powershell -ExecutionPolicy Bypass -File scripts\backup.ps1 -Task restore -Archi
 ## 11. 当前不支持
 
 - 多节点 / 水平扩展（同一 SQLite 只能单实例）
-- 订阅管理、OAuth 登录态刷新
-- 响应侧字段映射（仅支持请求侧）
 - 热加载插件或来源配置（改清单需重启）
-- 图片、音频、向量、rerank
+- 音频、向量、rerank（图片已支持：只透传，不解码、不落盘；平台协议不支持时发请求前拒绝）
+- 插件包自己的 options 编辑（`magpie.options`）：路由策略目前以默认 options 运行

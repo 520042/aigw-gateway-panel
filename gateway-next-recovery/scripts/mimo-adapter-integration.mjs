@@ -26,7 +26,9 @@ const upstream = createServer((req, res) => {
   let raw = '';
   req.on('data', chunk => (raw += chunk));
   req.on('end', () => {
-    seen.push({ path: req.url, auth: req.headers.authorization ?? null, body: raw ? JSON.parse(raw) : null });
+    seen.push({ path: req.url, headers: Object.fromEntries(
+      Object.entries(req.headers).map(([k, v]) => [k.toLowerCase(), v])
+    ), body: raw ? JSON.parse(raw) : null });
     if (req.url.includes('/open-apis/chat/conversation/save')) {
       res.setHeader('content-type', 'application/json');
       return res.end(JSON.stringify({ code: 0, data: { conversationId: CONV } }));
@@ -112,6 +114,18 @@ try {
   assert.equal(seen[1].body.conversationId, CONV, JSON.stringify(seen[1].body));
   assert.equal(seen[1].body.query, 'user: hello');
   assert.equal(seen[1].body.query, 'user: hello');
+  // Full header gate — see HEADER-ASSERTION-AUDIT-2026-11-24.md.
+  {
+    const h = seen[1].headers;
+    assert.equal(h['content-type'], 'application/json', JSON.stringify(h));
+    assert.equal(h.accept, '*/*', JSON.stringify(h));
+    assert.equal(h['accept-language'], 'zh-CN,zh;q=0.9,en;q=0.8', JSON.stringify(h));
+    assert.equal(h.origin, 'https://aistudio.xiaomimimo.com', JSON.stringify(h));
+    assert.equal(h.referer, 'https://aistudio.xiaomimimo.com/', JSON.stringify(h));
+    assert.equal(h['x-timezone'], 'Asia/Shanghai', JSON.stringify(h));
+    assert.match(h['user-agent'] ?? '', /Mozilla\/5\.0 .*Chrome\/144/, JSON.stringify(h));
+    assert.match(h.cookie ?? '', /serviceToken=/, JSON.stringify(h));
+  }
   pass('the prepared conversation id reaches the chat request');
 
   const parsed = JSON.parse(body);

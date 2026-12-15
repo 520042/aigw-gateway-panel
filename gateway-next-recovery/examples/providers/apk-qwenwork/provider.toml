@@ -1,9 +1,59 @@
-# Migrated from ../aigw2/providers/apk-qwenwork.toml. base_url, name and models are
-# copied from it; `group` and `login` are this repo classification.
+# 千问办公 QwenWork 公有云（阿里）。
+#
+# 依据 opencode-qoder-auth 0.2.84 SITES.qwenwork（逐行读包源码，见
+# QODER-PLUGIN-MATRIX.md）：web=openapi=api 同为 gateway.qwenwork.cn；
+# deviceOnly —— 设备令牌即 chat 令牌，永不换 job；无 PAT（pat:false）；
+# 授权页带 redirect_uri=qwenwork-cn://；续期走 deviceToken/refresh 且 body
+# 必须带 target:"c"；身份读 account-context（data.user），uid 必须非空。
+# 每次 openapi 调用都要带 QwenWork 桌面客户端的头族，否则被当作无客户端拒绝。
+#
+# 旧稿（aigw2 迁移）把它当 qwenwork.cn 的 OpenAI 兼容透传 + manual Key，
+# 与包实测协议不符，已按包源码重写。**未完成真实验收**（无真实账号）。
 id = "apk-qwenwork"
-name = { default = "千问办公 QwenWork（阿里）" }
+name = { default = "千问办公 QwenWork（公有云）" }
 group = "client"
-login = "manual"
-base_url = "https://qwenwork.cn"
-login_url = "https://qwenwork.cn/signin"
-plugin_id = "openai-compatible"
+login = "device"
+base_url = "https://gateway.qwenwork.cn"
+login_url = "https://gateway.qwenwork.cn/"
+plugin_id = "qoder"
+models_identity_host = "https://gateway.qwenwork.cn"
+
+models = [
+  "标准",
+  "高级",
+  "Qwen3.8-Max",
+]
+
+[login_params]
+authorize_endpoint = "https://gateway.qwenwork.cn/device/selectAccounts"
+client_id = "e883ade2-e6e3-4d6d-adf7-f92ceff5fdcb"
+token_endpoint = "https://gateway.qwenwork.cn/api/v1/deviceToken/poll"
+body_encoding = "query"
+pending = "status404"
+pkce = true
+poll_method = "get"
+poll_field = ""
+device_only = true
+device_refresh_endpoint = "https://gateway.qwenwork.cn/api/v1/deviceToken/refresh"
+userinfo_path = "api/v1/adapter/user/account-context?include=user,plan,quota,page,data_sharing"
+userinfo_unwrap = ["data", "user"]
+
+[login_params.auth_query]
+redirect_uri = "qwenwork-cn://"
+
+[login_params.device_refresh_extra]
+target = "c"
+
+[login_params.client_headers]
+User-Agent = "qoderwork/1.2.1"
+X-QwenWork-Version = "1.2.1"
+X-QwenWork-Release-Version = "1.2.1-26092107"
+X-QwenWork-Build = "26092107"
+X-QwenWork-Platform = "win32"
+X-QwenWork-Arch = "x64"
+X-QwenWork-Channel = "stable"
+
+[[methods]]
+id = "device"
+kind = "device"
+label = { default = "Sign in with QwenWork", translations = { "zh-CN" = "使用千问办公登录" } }

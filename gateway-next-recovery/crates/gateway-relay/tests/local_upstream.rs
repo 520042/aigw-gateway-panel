@@ -8,7 +8,9 @@ use axum::{
 };
 use futures_util::{stream, StreamExt};
 use gateway_contracts::SourceInput;
-use gateway_domain::{AuthKind, CanonicalRequest, ChatMessage, Source};
+use gateway_domain::{
+    AuthKind, CanonicalRequest, ChatMessage, ContentPart, MessageContent, Source,
+};
 use gateway_relay::{
     inspect_chat_json, usage_from_openai, validate_source, AuthPlacement, OpenAiRelay,
     RequestFieldMap, SseDecoder, TransportProfile,
@@ -720,6 +722,96 @@ async fn a_protocol_profile_changes_paths_and_credential_header_on_the_wire() {
     assert!(chat_call.authorization.is_none());
     // The request body itself is forwarded unchanged.
     assert_eq!(chat_call.body["model"], "plain");
+}
+
+/// An image on a source with no platform adapter is passed through unchanged.
+///
+/// The gateway does not decode, resize or re-encode it: the vendor receives the
+/// caller's own part array, so a picture means the same thing on both sides.
+#[tokio::test]
+async fn an_image_part_reaches_a_generic_upstream_unchanged() {
+    let mock = MockUpstream::start().await;
+    let relay = OpenAiRelay::new().unwrap();
+    let request = CanonicalRequest {
+        model: "vision-model".into(),
+        messages: vec![ChatMessage {
+            role: "user".into(),
+            content: MessageContent::Parts(vec![
+                ContentPart::Text("what is this?".into()),
+                ContentPart::Image {
+                    url: "data:image/png;base64,AAAA".into(),
+                    detail: Some("low".into()),
+                },
+                ContentPart::Image {
+                    url: "https://example.invalid/cat.jpg".into(),
+                    detail: None,
+                },
+            ]),
+            ..Default::default()
+        }],
+        stream: false,
+        ..Default::default()
+    };
+    let response = relay
+        .send(&mock.source(AuthKind::None), &request, None)
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = mock.requests()[0].body.clone();
+    assert_eq!(
+        body["messages"][0]["content"],
+        serde_json::to_value(&request.messages[0].content).unwrap()
+    );
+    assert_eq!(
+        body["messages"][0]["content"][0],
+        json!({"type": "text", "text": "what is this?"})
+    );
+    assert_eq!(
+        body["messages"][0]["content"][1],
+        json!({"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA", "detail": "low"}})
+    );
+    // A missing detail stays missing rather than becoming null.
+    assert_eq!(
+        body["messages"][0]["content"][2],
+        json!({"type": "image_url", "image_url": {"url": "https://example.invalid/cat.jpg"}})
+    );
+}
+
+/// A platform whose protocol is text-only must refuse the request before it
+/// leaves. Letting the adapter rebuild the body would drop the picture, and the
+/// caller would get an answer to a different question.
+#[tokio::test]
+async fn an_image_is_refused_before_the_call_when_the_platform_cannot_carry_it() {
+    let mock = MockUpstream::start().await;
+    let relay = OpenAiRelay::new().unwrap();
+    let profile = TransportProfile {
+        adapter: Some("accio"),
+        ..Default::default()
+    };
+    let request = CanonicalRequest {
+        model: "text-only".into(),
+        messages: vec![ChatMessage {
+            role: "user".into(),
+            content: MessageContent::Parts(vec![ContentPart::Image {
+                url: "https://example.invalid/cat.jpg".into(),
+                detail: None,
+            }]),
+            ..Default::default()
+        }],
+        stream: false,
+        ..Default::default()
+    };
+    let error = relay
+        .send_with_profile(&mock.source(AuthKind::None), &request, None, &profile)
+        .await
+        .expect_err("a text-only platform cannot carry an image");
+    assert_eq!(error.code, "image_not_supported_by_platform");
+    assert_eq!(error.status, 400);
+    assert!(!error.retryable);
+    assert!(
+        mock.requests().is_empty(),
+        "the request must not reach the upstream"
+    );
 }
 
 #[tokio::test]

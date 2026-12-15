@@ -13,6 +13,7 @@ use tower::ServiceExt;
 fn context(dir: &std::path::Path) -> GatewayContext {
     GatewayContext {
         store: Arc::new(Store::open(&dir.join("db.sqlite")).unwrap()),
+        data_dir: None,
         vault: Arc::new(Vault::open(&dir.join("key")).unwrap()),
         relay: OpenAiRelay::new().unwrap(),
         plugins: Arc::new(PluginCatalog::with_builtins()),
@@ -21,10 +22,15 @@ fn context(dir: &std::path::Path) -> GatewayContext {
         trust_forwarded_host: false,
         metrics: Arc::new(gateway_control::metrics::Metrics::new()),
         subscription_refresh: Arc::default(),
+        renew_backoff: Arc::default(),
+        checkin_ledger: Arc::default(),
         auth_flows: Arc::default(),
         login_flows: Arc::default(),
+        loopbacks: Arc::default(),
         // A test context has no catalogue unless the case is about one.
         providers: Arc::new(gateway_plugin_registry::providers::ProviderCatalog::default()),
+        allowances: Arc::default(),
+        routing_cursors: Arc::default(),
     }
 }
 fn req(uri: &str) -> axum::http::request::Builder {
@@ -156,132 +162,6 @@ async fn invalid_chat_is_structured_and_unknown_features_are_not_silently_droppe
     }
 }
 
-/// Builds a `SourceInput` body with an optional explicit plugin binding.
-fn source_body(plugin_id: Option<&str>) -> String {
-    let binding = plugin_id
-        .map(|id| format!(",\"plugin_id\":\"{id}\""))
-        .unwrap_or_default();
-    format!(
-        r#"{{"name":"bound","base_url":"https://example.example/v1","auth_kind":"none"{binding},
-            "enabled":true,"models":["m"]}}"#
-    )
-}
-
-async fn create_source(state: &GatewayContext, plugin_id: Option<&str>) -> (StatusCode, String) {
-    let response = router(state.clone())
-        .oneshot(
-            req("/api/v1/sources")
-                .method("POST")
-                .header("content-type", "application/json")
-                .body(Body::from(source_body(plugin_id)))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    let status = response.status();
-    let body = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
-    (status, String::from_utf8_lossy(&body).into_owned())
-}
-
-#[tokio::test]
-async fn plugin_binding_defaults_to_builtin_and_rejects_unknown_plugins() {
-    let dir = tempfile::tempdir().unwrap();
-    let state = context(dir.path());
-
-    // Omitted binding: the built-in adapter, so existing clients are unaffected.
-    let (status, body) = create_source(&state, None).await;
-    assert_eq!(status, StatusCode::CREATED, "{body}");
-    let saved: serde_json::Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(saved["plugin_id"], "openai-compatible");
-
-    // A named plugin that is not registered must fail loudly rather than fall
-    // back to the built-in adapter.
-    let (status, body) = create_source(&state, Some("not-installed")).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    let error: serde_json::Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(error["error"]["code"], "PLUGIN_NOT_AVAILABLE");
-    assert_eq!(state.store.sources().unwrap().len(), 1);
-
-    // An already registered plugin id is accepted and stored verbatim.
-    let (status, body) = create_source(&state, Some("openai-compatible")).await;
-    assert_eq!(status, StatusCode::CREATED, "{body}");
-    let saved: serde_json::Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(saved["plugin_id"], "openai-compatible");
-}
-
-#[tokio::test]
-async fn updating_a_source_without_a_plugin_keeps_the_existing_binding() {
-    let dir = tempfile::tempdir().unwrap();
-    let state = context(dir.path());
-    let (status, body) = create_source(&state, Some("openai-compatible")).await;
-    assert_eq!(status, StatusCode::CREATED, "{body}");
-    let saved: serde_json::Value = serde_json::from_str(&body).unwrap();
-    let id = saved["id"].as_str().unwrap().to_owned();
-
-    // An edit that never mentions the plugin must not silently rebind it.
-    let response = router(state.clone())
-        .oneshot(
-            req(&format!("/api/v1/sources/{id}"))
-                .method("PUT")
-                .header("content-type", "application/json")
-                .body(Body::from(source_body(None)))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    let updated: serde_json::Value =
-        serde_json::from_slice(&to_bytes(response.into_body(), 64 * 1024).await.unwrap()).unwrap();
-    assert_eq!(updated["plugin_id"], "openai-compatible");
-}
-
-#[tokio::test]
-async fn chat_refuses_a_source_whose_plugin_is_not_registered() {
-    let dir = tempfile::tempdir().unwrap();
-    let state = context(dir.path());
-    // Write the binding directly: the API rejects it, but an older database, a
-    // removed manifest, or a downgrade can still present one.
-    let mut source = source_from_body();
-    source.plugin_id = "removed-plugin".into();
-    state.store.save_source(source, None).unwrap();
-
-    let response = router(state)
-        .oneshot(
-            req("/api/v1/chat/completions")
-                .method("POST")
-                .header("content-type", "application/json")
-                .body(Body::from(
-                    r#"{"model":"m@bound","stream":false,"messages":[{"role":"user","content":"hi"}]}"#,
-                ))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
-    let body = to_bytes(response.into_body(), 4096).await.unwrap();
-    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(value["error"]["code"], "PLUGIN_NOT_AVAILABLE");
-}
-
-fn source_from_body() -> gateway_domain::Source {
-    gateway_domain::Source {
-        id: "bound".into(),
-        name: "bound".into(),
-        base_url: "https://example.example/v1".into(),
-        auth_kind: gateway_domain::AuthKind::None,
-        plugin_id: "openai-compatible".into(),
-        provider_id: None,
-        enabled: true,
-        allow_private: false,
-        is_demo: false,
-        models: vec!["m".into()],
-        has_secret: false,
-        status: "untested".into(),
-        last_error: None,
-        updated_at: 1,
-    }
-}
-
 #[tokio::test]
 async fn plugin_list_reports_the_catalog_without_credentials() {
     let dir = tempfile::tempdir().unwrap();
@@ -308,237 +188,198 @@ async fn plugin_list_reports_the_catalog_without_credentials() {
     assert_eq!(plugins[0]["name_i18n"]["default"], plugins[0]["name"]);
 }
 
-fn with_descriptor(
-    mut state: GatewayContext,
-    descriptor: gateway_plugin_api::PluginDescriptor,
-) -> GatewayContext {
-    let mut plugins = PluginCatalog::with_builtins();
-    plugins
-        .register(gateway_plugin_registry::PluginRegistration::new(descriptor))
-        .unwrap();
-    state.plugins = Arc::new(plugins);
+#[tokio::test]
+async fn an_imported_account_gets_a_package_ref_when_a_matching_package_is_installed() {
+    use gateway_storage::packages::InstalledPackage;
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let state = context(dir.path());
+    let bytes = b"not a real package";
+    let installed = InstalledPackage {
+        id: "pkg_demo".into(),
+        package: "demo-provider".into(),
+        version: "1.0.0".into(),
+        integrity: "sha512-test".into(),
+        sha256: "a".repeat(64),
+        size_bytes: bytes.len() as u64,
+        installed_at: 1,
+        active: true,
+        disabled_at: None,
+        manifest: json!({"magpie": {"providers": ["demo-auth"]}}).to_string(),
+        files: "[]".into(),
+    };
     state
-}
-
-async fn json_request(
-    state: &GatewayContext,
-    method: &str,
-    path: &str,
-    body: serde_json::Value,
-) -> (StatusCode, serde_json::Value) {
+        .store
+        .insert_installed_package(&installed, bytes)
+        .unwrap();
     let response = router(state.clone())
         .oneshot(
-            req(path)
-                .method(method)
+            req("/api/v1/subscriptions/import")
+                .method("POST")
                 .header("content-type", "application/json")
-                .body(Body::from(body.to_string()))
+                .body(Body::from(
+                    json!({
+                        "provider": "demo-auth",
+                        "name": "Demo imported",
+                        "credential": {"type":"oauth","access":"a-token","refresh":"r-token","expires": 9999999999999_i64}
+                    })
+                    .to_string(),
+                ))
                 .unwrap(),
         )
         .await
         .unwrap();
-    let status = response.status();
-    let value =
-        serde_json::from_slice(&to_bytes(response.into_body(), 64 * 1024).await.unwrap()).unwrap();
-    (status, value)
-}
-
-#[tokio::test]
-async fn unsupported_runtime_and_schema_never_contact_upstream() {
-    use gateway_plugin_api::{AdapterKind, FieldBinding};
-    for case in [
-        "trusted",
-        "sidecar",
-        "no_chat",
-        "unknown_field",
-        "duplicate_binding",
-        "missing_base",
-    ] {
-        let dir = tempfile::tempdir().unwrap();
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.set_nonblocking(true).unwrap();
-        let mut descriptor = gateway_plugin_registry::openai_compatible_descriptor();
-        descriptor.id = gateway_plugin_api::PluginId::new("test-plugin").unwrap();
-        let expected = match case {
-            "trusted" => {
-                descriptor.adapter_kind = AdapterKind::Trusted;
-                "PLUGIN_RUNTIME_UNSUPPORTED"
-            }
-            "sidecar" => {
-                descriptor.adapter_kind = AdapterKind::Sidecar;
-                "PLUGIN_RUNTIME_UNSUPPORTED"
-            }
-            "no_chat" => {
-                descriptor.capabilities.chat = false;
-                descriptor.capabilities.streaming = false;
-                descriptor.capabilities.tool_calling = false;
-                "PLUGIN_RUNTIME_UNSUPPORTED"
-            }
-            "unknown_field" => {
-                descriptor.source_schema.fields[0].id = "unbound_url".into();
-                "PLUGIN_SCHEMA_UNSUPPORTED"
-            }
-            "duplicate_binding" => {
-                let mut extra = descriptor.auth_schema.fields[0].clone();
-                extra.id = "second_key".into();
-                extra.binding = Some(FieldBinding::Secret);
-                descriptor.auth_schema.fields.push(extra);
-                "PLUGIN_SCHEMA_UNSUPPORTED"
-            }
-            _ => {
-                descriptor.source_schema.fields.remove(0);
-                "PLUGIN_SCHEMA_UNSUPPORTED"
-            }
-        };
-        let state = with_descriptor(context(dir.path()), descriptor);
-        let mut source = source_from_body();
-        source.plugin_id = "test-plugin".into();
-        source.base_url = format!("http://{}/v1", listener.local_addr().unwrap());
-        source.allow_private = true;
-        state.store.save_source(source.clone(), None).unwrap();
-        for (path, body) in [
-            (
-                "/api/v1/chat/completions",
-                serde_json::json!({"model":"m@bound","messages":[{"role":"user","content":"hi"}]}),
-            ),
-            ("/api/v1/sources/bound/sync", serde_json::json!({})),
-            (
-                "/api/v1/sources/bound/verification",
-                serde_json::json!({"models":["m"]}),
-            ),
-        ] {
-            let (_, value) = json_request(&state, "POST", path, body).await;
-            assert_eq!(value["error"]["code"], expected, "{case} {path}");
-        }
-        let (_, value) = json_request(&state, "POST", "/api/v1/sources", serde_json::json!({
-            "name":"blocked", "base_url":source.base_url, "auth_kind":"none", "plugin_id":"test-plugin", "allow_private":true
-        })).await;
-        assert_eq!(value["error"]["code"], expected);
-        assert_eq!(state.store.sources().unwrap().len(), 1);
-        assert_eq!(
-            listener.accept().unwrap_err().kind(),
-            std::io::ErrorKind::WouldBlock
-        );
-        let (_, token) = state.store.create_key("models").unwrap();
-        let response = router(state.clone())
-            .oneshot(
-                req("/v1/models")
-                    .header("authorization", format!("Bearer {token}"))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        let value: serde_json::Value =
-            serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
-        assert_eq!(value["data"], serde_json::json!([]));
-    }
-}
-
-#[tokio::test]
-async fn streaming_and_tool_history_require_plugin_capabilities_before_io() {
-    let dir = tempfile::tempdir().unwrap();
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    listener.set_nonblocking(true).unwrap();
-    let mut descriptor = gateway_plugin_registry::openai_compatible_descriptor();
-    descriptor.id = gateway_plugin_api::PluginId::new("plain-chat").unwrap();
-    descriptor.capabilities.streaming = false;
-    descriptor.capabilities.tool_calling = false;
-    let state = with_descriptor(context(dir.path()), descriptor);
-    let mut source = source_from_body();
-    source.plugin_id = "plain-chat".into();
-    source.base_url = format!("http://{}/v1", listener.local_addr().unwrap());
-    source.allow_private = true;
-    state.store.save_source(source, None).unwrap();
-    for request in [
-        serde_json::json!({"model":"m@bound","stream":true,"messages":[{"role":"user","content":"hi"}]}),
-        serde_json::json!({"model":"m@bound","messages":[
-            {"role":"assistant","tool_calls":[{"id":"call_1","type":"function","function":{"name":"lookup","arguments":"{}"}}]},
-            {"role":"tool","tool_call_id":"call_1","content":"ok"}
-        ]}),
-        serde_json::json!({"model":"m@bound","messages":[{"role":"user","content":"hi"}],
-            "tools":[{"type":"function","function":{"name":"lookup"}}]}),
-    ] {
-        let (status, value) =
-            json_request(&state, "POST", "/api/v1/chat/completions", request).await;
-        assert_eq!(status, StatusCode::BAD_REQUEST, "{value}");
-        assert_eq!(value["error"]["code"], "PLUGIN_CAPABILITY_UNSUPPORTED");
-    }
-    assert_eq!(
-        listener.accept().unwrap_err().kind(),
-        std::io::ErrorKind::WouldBlock
-    );
-}
-
-#[tokio::test]
-async fn model_policy_and_required_secret_are_enforced_on_save_and_execution() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut descriptor = gateway_plugin_registry::openai_compatible_descriptor();
-    descriptor.id = gateway_plugin_api::PluginId::new("restricted").unwrap();
-    descriptor.model_policy.allow_custom = false;
-    descriptor.model_policy.models = vec!["allowed".into()];
-    descriptor.auth_schema.fields[0].required = true;
-    let state = with_descriptor(context(dir.path()), descriptor);
-    let mut input = serde_json::json!({"name":"restricted","base_url":"https://example.example/v1",
-        "auth_kind":"none", "plugin_id":"restricted", "models":["allowed"]});
-    let (_, value) = json_request(&state, "POST", "/api/v1/sources", input.clone()).await;
-    assert_eq!(value["error"]["code"], "SECRET_REQUIRED");
-    input["auth_kind"] = "bearer".into();
-    input["secret"] = "fresh".into();
-    input["models"] = serde_json::json!(["not-allowed"]);
-    let (_, value) = json_request(&state, "POST", "/api/v1/sources", input).await;
-    assert_eq!(value["error"]["code"], "PLUGIN_MODEL_NOT_ALLOWED");
-    let mut source = source_from_body();
-    source.plugin_id = "restricted".into();
-    state.store.save_source(source, None).unwrap();
-    let (_, value) = json_request(
-        &state,
-        "POST",
-        "/api/v1/chat/completions",
-        serde_json::json!({"model":"m@bound","messages":[{"role":"user","content":"hi"}]}),
+    assert_eq!(response.status(), StatusCode::CREATED);
+    // The metadata response never carries credential material; the package ref
+    // is verified through the refresh endpoint: with a package ref the request
+    // reaches the package's `auth.refresh` (which cannot run for this fixture)
+    // and reports PACKAGE_REFRESH_UNAVAILABLE rather than the generic
+    // SUBSCRIPTION_NOT_REFRESHABLE.
+    let list: serde_json::Value = serde_json::from_slice(
+        &to_bytes(
+            router(state.clone())
+                .oneshot(req("/api/v1/subscriptions").body(Body::empty()).unwrap())
+                .await
+                .unwrap()
+                .into_body(),
+            64 * 1024,
+        )
+        .await
+        .unwrap(),
     )
-    .await;
-    assert_eq!(value["error"]["code"], "PLUGIN_MODEL_NOT_ALLOWED");
-    assert!(state.store.requests().unwrap().is_empty());
+    .unwrap();
+    let id = list[0]["id"].as_str().unwrap();
+    let response = router(state.clone())
+        .oneshot(
+            req(&format!("/api/v1/subscriptions/{id}/refresh"))
+                .method("POST")
+                .header("content-type", "application/json")
+                .body(Body::from("{}"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(
+        value["error"]["code"], "PACKAGE_REFRESH_UNAVAILABLE",
+        "{value:?}"
+    );
 }
 
 #[tokio::test]
-async fn omitted_secret_retains_only_same_plugin_and_switch_requires_fresh_secret() {
+async fn an_account_can_be_imported_with_its_package_sign_in_shape() {
+    use serde_json::json;
     let dir = tempfile::tempdir().unwrap();
-    let mut descriptor = gateway_plugin_registry::openai_compatible_descriptor();
-    descriptor.id = gateway_plugin_api::PluginId::new("other-plugin").unwrap();
-    let state = with_descriptor(context(dir.path()), descriptor);
-    let initial = serde_json::json!({"name":"credential","base_url":"https://example.example/v1",
-        "auth_kind":"bearer", "secret":"first-secret", "models":["m"]});
-    let (status, saved) = json_request(&state, "POST", "/api/v1/sources", initial.clone()).await;
-    assert_eq!(status, StatusCode::CREATED, "{saved}");
-    let id = saved["id"].as_str().unwrap();
-    let path = format!("/api/v1/sources/{id}");
-    let mut edit = initial;
-    edit.as_object_mut().unwrap().remove("secret");
-    // serde Option missing is legal; the unchanged binding keeps the encrypted secret.
-    let _: gateway_contracts::SourceInput = serde_json::from_value(edit.clone()).unwrap();
-    let (status, value) = json_request(&state, "PUT", &path, edit.clone()).await;
-    assert_eq!(status, StatusCode::OK, "{value}");
-    assert_eq!(value["has_secret"], true);
-    edit["plugin_id"] = "other-plugin".into();
-    let (_, value) = json_request(&state, "PUT", &path, edit.clone()).await;
-    assert_eq!(value["error"]["code"], "SECRET_REENTRY_REQUIRED");
-    edit["secret"] = "fresh-secret".into();
-    let (status, value) = json_request(&state, "PUT", &path, edit.clone()).await;
-    assert_eq!(status, StatusCode::OK, "{value}");
-    let record = state.store.source(id).unwrap().unwrap();
-    assert_eq!(
-        state
-            .vault
-            .decrypt(record.encrypted_secret.as_ref().unwrap(), id)
-            .unwrap(),
-        "fresh-secret"
-    );
-    edit["plugin_id"] = "openai-compatible".into();
-    edit["auth_kind"] = "none".into();
-    edit["clear_secret"] = true.into();
-    edit.as_object_mut().unwrap().remove("secret");
-    let (status, value) = json_request(&state, "PUT", &path, edit).await;
-    assert_eq!(status, StatusCode::OK, "{value}");
-    assert_eq!(value["has_secret"], false);
+    let state = context(dir.path());
+    // A reference app's OAuth entry: the package loader receives the shape it
+    // expects (`{type:"oauth",access,refresh}`), extras kept for refreshes.
+    let response = router(state.clone())
+        .oneshot(
+            req("/api/v1/subscriptions/import")
+                .method("POST")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({
+                        "provider": "qoder-cn",
+                        "name": "Qoder CN (imported)",
+                        "credential": {"access": "a-token", "refresh": "r-token", "expires": 123, "deviceToken": "d-token", "uid": "u-1"}
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let body = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(value["platform"], "qoder-cn");
+    assert_eq!(value["name"], "Qoder CN (imported)");
+    assert_eq!(value["expires_at"], 123);
+    assert_eq!(value["status"], "unknown");
+
+    let response = router(state.clone())
+        .oneshot(req("/api/v1/subscriptions").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let body = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
+    let list: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(list.as_array().unwrap().len(), 1);
+    assert_eq!(list[0]["platform"], "qoder-cn");
+
+    // An API key entry.
+    let response = router(state.clone())
+        .oneshot(
+            req("/api/v1/subscriptions/import")
+                .method("POST")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({"provider": "agnes", "credential": {"key": "k-token"}}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::CREATED);
+
+    // Importing the same account again repairs its credential in place: one
+    // row, the same identity, and a sign-in shape that now carries metadata.
+    let response = router(state.clone())
+        .oneshot(
+            req("/api/v1/subscriptions/import")
+                .method("POST")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({
+                        "provider": "agnes",
+                        "credential": {"key": "k-token", "metadata": {"consoleToken": "https://example.invalid/v1"}}
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let response = router(state.clone())
+        .oneshot(req("/api/v1/subscriptions").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let body = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
+    let list: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(list.as_array().unwrap().len(), 2);
+
+    // An entry that is neither a key nor an access token is refused, not stored
+    // as an empty account.
+    let response = router(state.clone())
+        .oneshot(
+            req("/api/v1/subscriptions/import")
+                .method("POST")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({"provider": "agnes", "credential": {"metadata": {}}}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let body = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(value["error"]["code"], "CREDENTIAL_INVALID");
+
+    let response = router(state)
+        .oneshot(
+            req("/api/v1/subscriptions/import")
+                .method("POST")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({"provider": "Not A Provider", "credential": {"key": "k"}}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }

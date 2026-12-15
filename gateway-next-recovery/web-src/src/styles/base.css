@@ -29,6 +29,11 @@ textarea { resize: vertical; min-height: 38px; }
 input[type="checkbox"] { width: 15px; height: 15px; flex-shrink: 0; accent-color: var(--accent); margin: 0; }
 fieldset { min-width: 0; border: 0; margin: 0; padding: 0; }
 summary { cursor: pointer; padding: 10px 0; font-size: 12px; color: var(--text-secondary); }
+/* A closed <details> hides its content with a UA rule that any author `display`
+   on the child overrides — `.model-list { display: flex }` did exactly that, so
+   a collapsed source still rendered its model rows below the card and the action
+   row sat on top of them. Keep the UA rule with enough specificity. */
+details:not([open]) > *:not(summary) { display: none; }
 summary:hover { color: var(--accent-text); }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
 .stack { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
@@ -58,13 +63,7 @@ summary:hover { color: var(--accent-text); }
 .notice svg { margin-top: 2px; }
 .notice > .button { margin-left: auto; flex-shrink: 0; }
 .notice-error { color: var(--bad); background: var(--bad-soft); border-color: transparent; }
-.notice-success { color: var(--good); background: var(--good-soft); border-color: transparent; }
-/* A notice that carries a multi-step instruction block must stack vertically:
-   the default row layout squeezes long links and inputs into unreadable columns. */
-.notice-stack { flex-direction: column; align-items: stretch; gap: 8px; }
-.notice-stack > p { margin: 0; }
-.break-any { overflow-wrap: anywhere; word-break: break-word; }
-.notice-warning { color: var(--warning); background: var(--warning-soft); border-color: transparent; }
+.notice-success { color: var(--good); background: var(--good-soft); border-color: transparent; }.notice-warning { color: var(--warning); background: var(--warning-soft); border-color: transparent; }
 .error-meta { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 11px; font-weight: 400; }
 .loading { display: flex; align-items: center; justify-content: center; gap: 9px; padding: 36px 16px; color: var(--muted); }
 .empty-state { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 32px 20px; gap: 10px; }
@@ -75,9 +74,8 @@ summary:hover { color: var(--accent-text); }
 .field > span:first-child { font-size: 12px; font-weight: 550; }
 .field small { font-size: 11px; font-weight: 400; line-height: 1.6; color: var(--muted); }
 .check-label { display: flex; align-items: center; gap: 8px; font-size: 12px; }
-.form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 15px; }
-.span-all { grid-column: 1 / -1; }
-.form-actions { justify-content: flex-end; border-top: 1px solid var(--border); padding-top: 16px; }
+.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.check-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 6px 12px; }.form-actions { justify-content: flex-end; border-top: 1px solid var(--border); padding-top: 16px; }
 .copy-row { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
 .copy-value { min-width: 0; }
 .copy-row textarea { flex: 1; background: var(--code); font: 12px/1.7 "Cascadia Code", Consolas, monospace; }
@@ -95,28 +93,14 @@ summary:hover { color: var(--accent-text); }
 @keyframes spin { to { transform: rotate(360deg); } }
 .spin { animation: spin 1s linear infinite; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }
-@media (max-width: 480px) { .form-grid { grid-template-columns: minmax(0, 1fr); } .modal-body { padding: 16px; } .notice { flex-wrap: wrap; } }
+@media (max-width: 480px) { .modal-body { padding: 16px; } .notice { flex-wrap: wrap; } }
 
 /* A single collapsed row for setup details that most operators set once.
    Keeps the four required connection fields visible without hiding the rest. */
 .disclosure { display: flex; align-items: center; gap: 8px; width: 100%; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2); color: var(--text); font-size: 13px; cursor: pointer; text-align: left; }
 .disclosure:hover { border-color: var(--border-strong); }
 .disclosure svg { transition: transform 140ms ease; flex: none; }
-.disclosure svg.disclosure-open { transform: rotate(90deg); }
-.disclosure-summary { margin-left: auto; font-size: 12px; color: var(--muted); }
-.disclosure-summary + .disclosure-summary { margin-left: 12px; }
-
-/* A profile that needs no credential: state it instead of showing a disabled box. */
-.field-note { padding: 10px 12px; border: 1px dashed var(--border); border-radius: var(--radius); }
-.field-note strong { display: block; font-size: 12px; margin-bottom: 4px; }
-.field-note .hint { margin: 0; }
-
-/* A closed model list: the names are the only accepted values, so they are
-   checkboxes rather than a free-text box that can only fail on submit. */
-.model-picks { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px 14px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-subtle); }
-.model-picks .check-label { min-width: 0; }
-.model-picks code { min-width: 0; word-break: break-word; }
-
+.disclosure svg.disclosure-open { transform: rotate(90deg); }.field-note .hint { margin: 0; }.model-picks .check-label { min-width: 0; }
 /* Settings that change the gateway's own safety posture live behind one
    disclosure, not inline with the connection fields. */
 .advanced { border: 1px solid var(--border); border-radius: var(--radius); padding: 0 12px 4px; background: var(--surface-subtle); }

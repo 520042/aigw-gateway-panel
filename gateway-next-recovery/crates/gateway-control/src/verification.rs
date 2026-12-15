@@ -120,6 +120,11 @@ impl Journal {
                 ttfb_ms: None,
                 duration_ms: 0,
                 usage: Usage::default(),
+                purpose: None,
+                agent: None,
+                // A probe is recorded like any call, but its price is not looked
+                // up: the record exists to prove the upstream works.
+                cost_usd: None,
                 created_at: now_ms(),
             },
         }
@@ -463,18 +468,25 @@ async fn probe(
     {
         return Outcome::error(502, "upstream_response_too_large");
     }
+    let adapter = profile.adapter.and_then(gateway_relay::adapters::builtin);
+    // Which wire shape the adapter actually speaks. A declared extra content
+    // type is not a synonym for SSE: CommandCode answers NDJSON and Kiro answers
+    // a binary Event Stream. Sending either through the SSE decoder, or through
+    // the JSON branch, judged a working model as broken.
+    let is_json = mime
+        .split(';')
+        .next()
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case("application/json"));
+    let ndjson = adapter.is_some_and(|adapter| adapter.is_ndjson());
+    let binary = adapter_accepts && !is_sse && !ndjson && !is_json;
     let mut stream = response.bytes_stream();
     let mut body = Vec::new();
-    if is_sse {
-        // Judge the stream with the same decoder the relay uses, so a verdict
-        // never depends on where the transport split the bytes. The probe stops
-        // as soon as one decodable event proves the model answers; waiting for
-        // the whole generation would hold the worker slot for no extra evidence.
-        // A hand-rolled "buffer contains a blank line" test would disagree with
-        // the relay on CRLF, multi-line `data:` and comment-only frames.
+    if is_sse || ndjson || binary {
         let mut decoder = SseDecoder::new();
+        let mut wire_buffer = Vec::new();
+        let mut ndjson_buffer = Vec::new();
         let mut verdict: Option<Outcome> = None;
-        while let Some(chunk) = stream.next().await {
+        'read: while let Some(chunk) = stream.next().await {
             let chunk = match chunk {
                 Ok(chunk) => chunk,
                 Err(_) => return Outcome::error(502, "upstream_read_failed"),
@@ -483,38 +495,55 @@ async fn probe(
                 return Outcome::error(502, "upstream_response_too_large");
             }
             body.extend_from_slice(&chunk);
-            let frames = match decoder.push(&chunk) {
-                Ok(frames) => frames,
-                Err(_) => return Outcome::error(502, "upstream_invalid_response"),
+            // A binary framer (AWS Event Stream) turns its bytes into SSE text
+            // here. Every other adapter and passthrough source gets the identity
+            // transform, exactly as the chat path does.
+            let wire = match adapter {
+                Some(adapter) => match adapter.transform_chunk(&chunk, &mut wire_buffer) {
+                    Ok(bytes) => bytes,
+                    Err(_) => return Outcome::error(502, "upstream_invalid_response"),
+                },
+                None => chunk.to_vec(),
+            };
+            let frames = if ndjson {
+                ndjson_buffer.extend_from_slice(&wire);
+                let mut lines = Vec::new();
+                while let Some(position) = ndjson_buffer.iter().position(|byte| *byte == b'\n') {
+                    let mut line = ndjson_buffer.drain(..=position).collect::<Vec<_>>();
+                    line.pop();
+                    if let Ok(text) = String::from_utf8(line) {
+                        let trimmed = text.trim();
+                        if !trimmed.is_empty() {
+                            lines.push(trimmed.to_owned());
+                        }
+                    }
+                }
+                lines
+            } else {
+                match decoder.push(&wire) {
+                    Ok(frames) => frames,
+                    Err(_) => return Outcome::error(502, "upstream_invalid_response"),
+                }
             };
             for frame in frames {
-                // A platform adapter decides what a frame means. Judging its
-                // frames with the OpenAI shape made a working adapter source
-                // report as broken: CommandCode answers in NDJSON and Kiro in
-                // binary Event Stream frames, neither of which has `choices`.
-                // The probe must reach the same verdict the chat path would.
-                if let Some(adapter) = profile.adapter.and_then(gateway_relay::adapters::builtin) {
-                    if frame.trim() == "[DONE]" {
-                        continue;
-                    }
+                if frame.trim() == "[DONE]" {
+                    continue;
+                }
+                if let Some(adapter) = adapter {
                     let value: Value = match serde_json::from_str(&frame) {
                         Ok(value) => value,
                         Err(_) => return Outcome::error(502, "upstream_invalid_response"),
                     };
                     match adapter.read(&value) {
                         Ok(Some(read)) => {
-                            let answered =
-                                read.text.as_deref().is_some_and(|text| {
-                                    text.chars().any(|c| !c.is_whitespace() && !c.is_control())
-                                }) || read.finish_reason.as_deref().is_some_and(|r| !r.is_empty());
-                            if answered {
+                            if read_answered(&read) {
                                 verdict = Some(Outcome {
                                     status: "available",
                                     http: 200,
                                     code: None,
                                     usage: Usage::default(),
                                 });
-                                break;
+                                break 'read;
                             }
                             continue;
                         }
@@ -524,7 +553,6 @@ async fn probe(
                 }
                 match inspect_probe_frame(&frame) {
                     ProbeFrame::Signal => {
-                        // Text or a non-empty finish_reason: the model answered.
                         verdict = Some(Outcome {
                             status: "available",
                             http: 200,
@@ -537,10 +565,30 @@ async fn probe(
                     }
                     ProbeFrame::Nothing => continue,
                 }
-                break;
+                break 'read;
             }
-            if verdict.is_some() {
-                break;
+        }
+        // NDJSON has no blank-line sentinel: a final line without a trailing
+        // newline is still a complete frame and must be judged, not discarded.
+        if verdict.is_none() && ndjson {
+            if let Ok(text) = String::from_utf8(std::mem::take(&mut ndjson_buffer)) {
+                let trimmed = text.trim();
+                if !trimmed.is_empty() {
+                    if let Some(adapter) = adapter {
+                        if let Ok(value) = serde_json::from_str::<Value>(trimmed) {
+                            if let Ok(Some(read)) = adapter.read(&value) {
+                                if read_answered(&read) {
+                                    verdict = Some(Outcome {
+                                        status: "available",
+                                        http: 200,
+                                        code: None,
+                                        usage: Usage::default(),
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
         return verdict.unwrap_or_else(|| Outcome::error(502, "upstream_invalid_response"));
@@ -589,6 +637,17 @@ async fn probe(
         code: None,
         usage: usage_from_openai(&value),
     }
+}
+
+/// Whether a decoded adapter frame proves the model actually produced something.
+fn read_answered(read: &gateway_relay::adapters::Frame) -> bool {
+    read.text
+        .as_deref()
+        .is_some_and(|text| text.chars().any(|c| !c.is_whitespace() && !c.is_control()))
+        || read
+            .finish_reason
+            .as_deref()
+            .is_some_and(|reason| !reason.is_empty())
 }
 
 pub async fn state(
@@ -760,15 +819,31 @@ pub async fn test_model(ctx: GatewayContext, id: String, model: String) -> Resul
             .find(|j| j.id == job.id)
         {
             if !matches!(done.status.as_str(), "queued" | "running") {
-                let applied = current.checks.iter().any(|c| {
+                let check = current.checks.iter().find(|c| {
                     c.model == model
                         && c.revision == current.revision
                         && Some(c.request_id.as_str()) == done.request_id.as_deref()
                 });
-                return Ok(
-                    json!({"status":done.status,"model":model,"request_id":done.request_id,
-                    "applied":applied}),
-                );
+                let applied = check.is_some();
+                // Latency is what tells an operator whether a model is merely
+                // reachable or actually usable; the check already records it, so it
+                // travels with the answer instead of being dropped here.
+                // The check carries the measured latency; a job that produced no
+                // check (refused before a request) reports zero rather than a
+                // number the operator would read as "fast".
+                let duration_ms = check.map(|c| c.duration_ms).unwrap_or(0);
+                // The job's own error code is the only explanation a failed test has.
+                // Without it the console can say no more than "the check did not
+                // pass", which reads as a credential problem even when the upstream
+                // answered 429 or refused that one model.
+                return Ok(json!({
+                    "status": done.status,
+                    "model": model,
+                    "request_id": done.request_id,
+                    "applied": applied,
+                    "duration_ms": duration_ms,
+                    "error_code": done.error_code,
+                }));
             }
         }
         if tokio::time::Instant::now() >= deadline {

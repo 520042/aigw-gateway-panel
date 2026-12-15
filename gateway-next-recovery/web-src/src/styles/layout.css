@@ -56,8 +56,12 @@
 .page-heading p { color: var(--muted); font-size: 12px; margin-top: 6px; }
 .panel { min-width: 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--gradient-surface); padding: 18px; box-shadow: var(--shadow); }
 .panel:hover { border-color: var(--border-strong); }
-.section-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; min-width: 0; }
+.section-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; min-width: 0; flex-wrap: wrap; }
 .section-heading > div { min-width: 0; }
+/* A heading action never collapses into a one-character column. The grant
+   panel's long hint used to squeeze its "subscriptions" button to ~30px, which
+   rendered the label vertically and read as a clipped control. */
+.section-heading > .button { flex-shrink: 0; white-space: nowrap; }
 .section-heading p { font-size: 11px; color: var(--muted); margin-top: 4px; }
 .stats-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 13px; }
 .stat-card { padding: 15px 16px; min-width: 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--gradient-surface); display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 5px 10px; box-shadow: var(--shadow); }

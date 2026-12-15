@@ -110,6 +110,10 @@ if ($Task -eq 'release') {
   $exe = Join-Path $TargetDir 'x86_64-pc-windows-msvc\release\gatewayd.exe'
   if (!(Test-Path $exe)) { throw "Release binary not found: $exe" }
   Copy-Item $exe (Join-Path $stage 'gatewayd.exe')
+  # The M3 worker is a separate binary; gatewayd finds it next to itself.
+  $hostExe = Join-Path $TargetDir 'x86_64-pc-windows-msvc/release/gateway-provider-host.exe'
+  if (!(Test-Path $hostExe)) { throw "Release provider host not found: $hostExe" }
+  Copy-Item $hostExe (Join-Path $stage 'gateway-provider-host.exe')
   # Deployment and operational files travel with the binary: a bundle without
   # them is not a deployable artifact.
   foreach ($file in 'README.md','OPERATIONS.md','REQUIREMENTS.md','SOURCE-MATRIX.md','ARCHITECTURE.md') {
@@ -132,6 +136,7 @@ if ($Task -eq 'release') {
     "commit: $commit",
     "target: x86_64-pc-windows-msvc (release)",
     "gatewayd.exe: $size bytes, sha256 $sha",
+    "gateway-provider-host.exe: standalone QuickJS worker; keep beside gatewayd",
     '',
     'Quick start (Windows):',
     '  1. set GATEWAY_ADMIN_TOKEN to at least 24 characters',
@@ -168,7 +173,7 @@ if ($Task -eq 'release') {
     if (!(Test-Path $bundledExe)) { throw 'Bundle is missing gatewayd.exe after extraction' }
     $bundledSha = (Get-FileHash $bundledExe -Algorithm SHA256).Hash.ToLowerInvariant()
     if ($bundledSha -ne $sha) { throw 'Extracted binary differs from the built binary' }
-    foreach ($required in 'BUILD-INFO.txt','deploy\DEPLOY.md','backup.ps1','examples\plugins\client-reverse-proxy\plugin.toml') {
+    foreach ($required in 'BUILD-INFO.txt','gateway-provider-host.exe','deploy\DEPLOY.md','backup.ps1','examples\plugins\client-reverse-proxy\plugin.toml') {
       if (!(Test-Path (Join-Path $verifyDir $required))) { throw "Bundle is missing $required" }
     }
   } finally {

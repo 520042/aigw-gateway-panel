@@ -124,6 +124,10 @@ pub struct PluginSummary {
     pub chat: bool,
     pub embeddings: bool,
     pub streaming: bool,
+    /// The platform publishes no model-list endpoint, so a sync cannot work.
+    /// The console hides the sync control instead of offering one that can only
+    /// fail with `STATIC_MODEL_CATALOG`.
+    pub static_models: bool,
     pub tool_calling: bool,
     pub vision: bool,
     pub built_in: bool,
@@ -397,6 +401,10 @@ fn execution_identity(descriptor: &PluginDescriptor) -> String {
         canonical.push_str(&part);
         canonical.push('\n');
     }
+    // Absent maps preserve the identity of existing manifests.
+    if let Some(fields) = &profile.response_fields {
+        canonical.push_str(&format!("response_fields:{fields:?}\n"));
+    }
     let digest = Sha256::digest(canonical.as_bytes());
     let mut hex = String::with_capacity(digest.len() * 2);
     for byte in digest {
@@ -414,6 +422,10 @@ fn execution_identity(descriptor: &PluginDescriptor) -> String {
 pub struct RelayProfile {
     pub chat_path: String,
     pub models_path: String,
+    /// How the ids are nested in the catalogue reply.
+    pub models_shape: gateway_plugin_api::ModelCatalogShape,
+    /// The catalogue names models by display name or alias rather than `id`.
+    pub models_tolerant: bool,
     pub auth: RelayAuth,
     pub api_version_header: Option<String>,
     pub api_version: Option<String>,
@@ -461,6 +473,8 @@ impl From<&gateway_plugin_api::ProtocolProfile> for RelayProfile {
         Self {
             chat_path: profile.chat_path.clone(),
             models_path: profile.models_path.clone(),
+            models_shape: profile.models_shape,
+            models_tolerant: profile.models_tolerant,
             auth: match profile.auth_placement {
                 AuthPlacement::Bearer => RelayAuth::Bearer,
                 // Validation guarantees a name is present for the header placement.
@@ -522,6 +536,7 @@ fn plugin_summary(registration: &PluginRegistration) -> PluginSummary {
         chat: capabilities.chat,
         embeddings: capabilities.embeddings,
         streaming: capabilities.streaming,
+        static_models: capabilities.static_models,
         tool_calling: capabilities.tool_calling,
         vision: capabilities.vision,
         built_in: registration.source.is_none(),
@@ -936,6 +951,20 @@ mod tests {
         ] {
             assert_ne!(identity_of(&changed), base_identity);
         }
+    }
+
+    #[test]
+    fn response_paths_affect_execution_identity_not_declaration_order() {
+        let base = valid_manifest("response-mapped")
+            .replace("tool_calling = true", "tool_calling = false");
+        let mapped = format!("{base}\n[protocol_profile.response_fields]\nchoices = '/result'\ncontent = '/answer'\nfinish_reason = '/done'\n");
+        let reordered = format!("{base}\n[protocol_profile.response_fields]\ncontent = '/answer'\nfinish_reason = '/done'\nchoices = '/result'\n");
+        assert_ne!(identity_of(&base), identity_of(&mapped));
+        assert_ne!(
+            identity_of(&mapped),
+            identity_of(&mapped.replace("'/answer'", "'/text'"))
+        );
+        assert_eq!(identity_of(&mapped), identity_of(&reordered));
     }
 
     #[test]

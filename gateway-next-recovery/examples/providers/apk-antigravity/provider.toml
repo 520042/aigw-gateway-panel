@@ -3,7 +3,7 @@
 id = "apk-antigravity"
 name = { default = "Antigravity / Google Cloud Code" }
 group = "client"
-login = "manual"
+login = "device"
 base_url = "https://daily-cloudcode-pa.googleapis.com"
 login_url = "https://accounts.google.com/"
 plugin_id = "cloudcode"
@@ -19,3 +19,34 @@ models = [
   "claude-opus-4-6-thinking",
   "gpt-oss-120b-medium",
 ]
+
+[login_params]
+# Reference: justlovemaki-AIClient2API/src/auth/gemini-oauth.js:25-33 (the
+# `gemini-antigravity` entry: client id, port 8086, scopes) and :335-345
+# (`const host = 'localhost'; const redirectUri = http://${host}:${port}`), plus
+# Agent2API .../providers/antigravity/oauth.rs:26-40 and :100-137, which documents the
+# same deployment: a desktop-type Google client whose loopback redirect may use any
+# port, with **`localhost` spelled literally**.
+#
+# That spelling is why this manifest declares `loopback_host`: `127.0.0.1` and
+# `localhost` are different strings to the token endpoint, and the exchange must
+# repeat the redirect_uri the authorize request declared, character for character.
+# The reference's own comment says it uses `localhost` because the client it was
+# reverse-engineered from does.
+#
+# The path is empty in the reference (`http://localhost:8086` with no path), so the
+# loopback listener serves `/` — the one path a Google desktop client accepts
+# verbatim as registered.
+loopback_path = "/"
+loopback_host = "localhost"
+redirect_param_names = ["redirect_uri"]
+authorize_endpoint = "https://accounts.google.com/o/oauth2/v2/auth"
+token_endpoint = "https://oauth2.googleapis.com/token"
+client_id = "1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com"
+scopes = "https://www.googleapis.com/auth/cloud-platform https://www.googleapis.com/auth/userinfo.email"
+pkce = true
+
+[login_params.auth_query]
+response_type = "code"
+access_type = "offline"
+prompt = "consent"

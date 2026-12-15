@@ -1,17 +1,19 @@
 import { useState } from 'react';
+import { useQueries } from '@tanstack/react-query';
 import { CopyValue } from '../../components/CopyValue';
 import { usePreferences } from '../../components/Preferences';
-import { useKeys, useSources } from '../../lib/queries';
+import { useKeys, useProviderConnections } from '../../lib/queries';
+import { api } from '../../lib/api';
 import { clientExamples, clientRoutes, selectedClientRoute } from '../../lib/clientExamples';
 
 // Local until the parent page integrates these labels into shared translations.
 const labels = {
   en: {
-    title: 'Client setup', description: 'Choose an enabled source model. Examples use an explicit model@source route.',
-    endpoint: 'OpenAI-compatible base URL', model: 'Source model', placeholder: 'Choose a model and source',
-    loading: 'Loading sources…', failed: 'Sources could not be loaded. Examples are unavailable until sources refresh successfully.',
-    noRoutes: 'No enabled source has a model. Configure and enable a source with models on the Sources page.',
-    choose: 'Select a model and source to generate examples.', stale: 'The selected route is no longer available. Choose a route again.',
+    title: 'Client setup', description: 'Choose the model of an enabled connection. Examples use an explicit model@connection-id route.',
+    endpoint: 'OpenAI-compatible base URL', model: 'Connection model', placeholder: 'Choose a model and connection',
+    loading: 'Loading connections…', failed: 'Connections could not be loaded. Examples are unavailable until they refresh successfully.',
+    noRoutes: 'No enabled connection has a model. Sync models and enable a connection under Providers.',
+    choose: 'Select a model and connection to generate examples.', stale: 'The selected route is no longer available. Choose a route again.',
     unavailable: 'Previously selected route (unavailable)',
     keyLoading: 'Checking access keys…', keyFailed: 'Access keys could not be checked. Use an enabled gateway access key.',
     noKey: 'No enabled gateway access key. Create or enable one above before running examples.',
@@ -20,11 +22,11 @@ const labels = {
     curl: 'curl example', fetch: 'Node.js fetch example',
   },
   zh: {
-    title: '客户端接入', description: '选择已启用来源的模型，示例使用明确的 model@source 路由。',
-    endpoint: 'OpenAI 兼容基础地址', model: '来源模型', placeholder: '请选择模型与来源',
-    loading: '正在加载来源…', failed: '无法加载来源，成功刷新来源后才能生成示例。',
-    noRoutes: '没有已启用且包含模型的来源。请在来源页面配置模型并启用来源。',
-    choose: '请选择模型与来源以生成示例。', stale: '所选路由已不可用，请重新选择路由。',
+    title: '客户端接入', description: '选择已启用连接的模型，示例使用明确的 model@连接ID 路由。',
+    endpoint: 'OpenAI 兼容基础地址', model: '连接模型', placeholder: '请选择模型与连接',
+    loading: '正在加载连接…', failed: '无法加载连接，刷新成功后才能生成示例。',
+    noRoutes: '没有已启用且包含模型的连接。请在「接入连接」页同步模型并启用。',
+    choose: '请选择模型与连接以生成示例。', stale: '所选路由已不可用，请重新选择路由。',
     unavailable: '之前选择的路由（已不可用）',
     keyLoading: '正在检查访问密钥…', keyFailed: '无法检查访问密钥，请确保使用已启用的网关访问密钥。',
     noKey: '没有已启用的网关访问密钥，请先在上方创建或启用密钥再运行示例。',
@@ -37,7 +39,23 @@ const labels = {
 export function ClientSetup() {
   const { language } = usePreferences();
   const text = labels[language];
-  const sources = useSources();
+  const connections = useProviderConnections();
+  const modelQueries = useQueries({ queries: (connections.data ?? []).map(connection => ({
+    queryKey: ['connection-models', connection.id],
+    queryFn: () => api.providerConnectionModels(connection.id),
+    enabled: connection.enabled && connection.capabilities.includes('models'),
+    retry: false,
+  })) });
+  const sources = {
+    isPending: connections.isPending || modelQueries.some(query => query.isPending),
+    isError: connections.isError,
+    data: (connections.data ?? []).map((connection, index) => ({
+      id: connection.id,
+      name: connection.display_name,
+      enabled: connection.enabled && connection.capabilities.includes('models'),
+      models: modelQueries[index]?.data?.map(model => model.model) ?? [],
+    })),
+  };
   const keys = useKeys();
   const [selection, setSelection] = useState('');
   const routes = clientRoutes(sources.data ?? []);

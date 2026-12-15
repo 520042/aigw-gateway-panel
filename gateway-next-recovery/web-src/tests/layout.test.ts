@@ -12,6 +12,17 @@ describe('responsive shell stylesheet', () => {
     expect(scroll).toMatch(/position:\s*relative\s*;/);
     expect(scroll).toMatch(/overflow-x:\s*auto\s*;/);
   });
+  it('keeps entity cards equal height so one row shared by two cards is aligned', () => {
+    const features = readFileSync(new URL('../src/styles/features.css', import.meta.url), 'utf8');
+    const grid = features.match(/\.entity-grid\s*\{([^}]+)\}/)?.[1] ?? '';
+    const card = features.match(/\.entity-card\s*\{([^}]+)\}/)?.[1] ?? '';
+    const content = features.match(/\.entity-content\s*\{([^}]+)\}/)?.[1] ?? '';
+    expect(grid).toMatch(/align-items:\s*stretch\s*;/);
+    expect(card).toMatch(/height:\s*100%\s*;/);
+    expect(content).toMatch(/height:\s*100%\s*;/);
+    expect(features).toMatch(/\.entity-foot\s*\{\s*margin-top:\s*auto\s*;/);
+  });
+
   it('defines the desktop grid before responsive overrides', () => {
     const desktop = css.split('@media')[0];
     const shell = desktop.match(/\.app-shell\s*\{([^}]+)\}/)?.[1] ?? '';

@@ -10,7 +10,7 @@ import { adminToken, setAdminToken } from '../src/lib/auth';
 import { queryClient } from '../src/lib/queries';
 import type { Health } from '../src/lib/types';
 
-const health: Health = { version: 'test', mode: 'local', database: 'sqlite_wal', encryption: 'windows_dpapi', sources: 0, enabled_sources: 0, requests: 0, plugins: 1, skipped_plugins: 0, admin_auth_required: true, data_auth_required: true, limitations: [] };
+const health: Health = { version: 'test', mode: 'local', database: 'sqlite_wal', encryption: 'windows_dpapi', connections: 0, enabled_connections: 0, legacy_sources_retired: true, requests: 0, plugins: 1, skipped_plugins: 0, admin_auth_required: true, data_auth_required: true, limitations: [] };
 const key = { id: 'key-one', label: 'Client', prefix: 'gw_test', enabled: true, created_at: 0 };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 const unauthorized = () => json({ error: { code: 'ADMIN_AUTH_REQUIRED' } }, 401);
@@ -130,27 +130,22 @@ describe('public auth gate', () => {
     expect(fetchMock.mock.calls.every(([path]) => path === '/api/v1/health')).toBe(true);
   });
   it('keeps the requested route through a failed login and a subsequent successful login', async () => {
-    window.history.replaceState(null, '', '#sources');
+    window.history.replaceState(null, '', '#providers');
     fetchMock.mockResolvedValueOnce(unauthorized());
     mount(); login('wrong'); await screen.findByRole('alert');
-    expect(window.location.hash).toBe('#sources');
-    login(); await screen.findByTestId('source-add');
-    expect(screen.getByTestId('nav-sources').getAttribute('aria-current')).toBe('page');
+    expect(window.location.hash).toBe('#providers');
+    login(); await screen.findByTestId('provider-new');
+    expect(screen.getByTestId('nav-providers').getAttribute('aria-current')).toBe('page');
     expect(screen.queryByRole('alert')).toBeNull();
   });
 });
 
 describe('protected session teardown', () => {
   it('unmounts visited forms and one-time secrets, cancels queries and clears both caches on logout', async () => {
-    window.history.replaceState(null, '', '#sources');
+    window.history.replaceState(null, '', '#providers');
     mount(); login();
-    fireEvent.click(await screen.findByTestId('source-add'));
-    // The add button opens the picker, not a form: the form's shape depends on
-    // the platform, so there is nothing to fill until one is chosen.
-    fireEvent.click(await screen.findByTestId('drawer-custom'));
-    // The custom endpoint's own drawer: protocol, address, key. A typed address is
-    // the draft this test checks is destroyed by logging out.
-    fireEvent.change(await screen.findByTestId('custom-endpoint-url'), { target: { value: 'https://draft.example/v1' } });
+    fireEvent.click(await screen.findByTestId('provider-advanced-toggle'));
+    fireEvent.change(screen.getByLabelText('Provider ID'), { target: { value: 'draft-provider' } });
     navigate('keys');
     await screen.findByTestId('key-label');
     fetchMock.mockImplementation(async (path, init) => {
@@ -168,10 +163,8 @@ describe('protected session teardown', () => {
     expectLocked(); expect(signal?.aborted).toBe(true);
     expect(adminToken()).toBe(''); expect(window.sessionStorage.getItem('gateway.console.admin')).toBeNull();
     expect(screen.queryByRole('dialog', { hidden: true })).toBeNull();
-    // The draft's address, protocol and key must all be gone with the component.
-    expect(document.querySelector('[data-testid="custom-endpoint-url"]')).toBeNull();
-    expect(document.querySelector('[data-testid="custom-endpoint-key"]')).toBeNull();
-    expect(document.querySelector('[data-testid="custom-endpoint-drawer"]')).toBeNull();
+    // The draft must be gone with the unmounted page.
+    expect(document.querySelector('[data-testid="provider-create"]')).toBeNull();
     expect(queryClient.getQueryCache().getAll()).toHaveLength(0);
     expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
     await act(async () => { pending.resolve('old private data'); });
@@ -179,22 +172,10 @@ describe('protected session teardown', () => {
     login('another-admin'); await screen.findByTestId('key-label');
     expect(screen.queryByRole('dialog')).toBeNull();
     expect((screen.getByTestId('key-label') as HTMLInputElement).value).toBe('');
-    // Same path as the first draft: the add button opens the picker, and a custom
-    // endpoint is what it was. The assertion is that the *draft is gone*, which is
-    // what this test is about — not how the form is reached.
-    // Generous timeouts, because this assertion is about the draft being gone and
-    // not about how fast a drawer opens. With the default 1s polling window this
-    // step failed once while the full suite ran alongside a compile and passed on
-    // every other run: the machine's load decided the result, not the behaviour.
-    navigate('sources');
-    fireEvent.click(await screen.findByTestId('source-add', {}, { timeout: 5000 }));
-    fireEvent.click(await screen.findByTestId('drawer-custom', {}, { timeout: 5000 }));
-    // The custom endpoint has its own three-field drawer, so "the draft is gone"
-    // is asserted on the fields that drawer actually has. Asserting on
-    // `source-name` here would test the old shared form and pass for the wrong
-    // reason once that form stopped being what this entry point opens.
-    expect((await screen.findByTestId('custom-endpoint-url', {}, { timeout: 5000 }) as HTMLInputElement).value).toBe('');
-    expect((await screen.findByTestId('custom-endpoint-key', {}, { timeout: 5000 }) as HTMLInputElement).value).toBe('');
+    navigate('providers');
+    expect(screen.queryByTestId('provider-create')).toBeNull();
+    fireEvent.click(await screen.findByTestId('provider-advanced-toggle', {}, { timeout: 5000 }));
+    expect((screen.getByLabelText('Provider ID') as HTMLInputElement).value).toBe('');
     expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1);
   });
   it('fails closed on a protected mutation 401 and never replays it after reauthentication', async () => {
@@ -210,21 +191,22 @@ describe('protected session teardown', () => {
     expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1);
   });
   it('does not restart verification queries when a source mutation finishes after logout', async () => {
-    window.history.replaceState(null, '', '#sources');
-    const source = { id: 'one', name: 'Test', base_url: 'https://example.com/v1', auth_kind: 'none', plugin_id: 'openai-compatible', enabled: true, allow_private: false, is_demo: false, models: ['model'], has_secret: false, status: 'untested', last_error: null, updated_at: 0 };
+    window.history.replaceState(null, '', '#providers');
+    const connection = { id: 'pc_one', provider_id: 'test', display_name: 'Test', site: null, implementation_kind: 'first_party', implementation_id: 'openai-compatible', package_name: null, package_version: null, package_sha256: null, execution_fingerprint: null, base_url: 'https://example.com/v1', allow_private: false, auth_kind: 'none', credential_ref: null, capabilities: ['chat', 'models'], enabled: true, status: 'ready', last_error: null, revision: 1, created_at: 0, updated_at: 0 };
     const completion = deferred<Response>();
     fetchMock.mockImplementation(async (path, init) => {
       if (init?.method === 'POST') return completion.promise;
-      if (String(path).endsWith('/verification')) return json({ settings: { enabled: false, models: [] }, revision: 1, checks: [], batches: [], automatic_attempts_today: 0, daily_limit: 20 });
-      return json(String(path).endsWith('/health') ? health : [source]);
+      return json(String(path).endsWith('/health') ? health : [connection]);
     });
     vi.spyOn(window, 'confirm').mockReturnValue(true);
     mount(); login();
+    fireEvent.click(await screen.findByTestId('connection-open-pc_one'));
+    fireEvent.click(await screen.findByTestId('connection-tab-models-pc_one'));
     fireEvent.click(await screen.findByRole('button', { name: '同步模型' }));
     await waitFor(() => expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(true));
     fireEvent.click(screen.getByRole('button', { name: '退出登录' }));
     const count = fetchMock.mock.calls.length;
-    await act(async () => { completion.resolve(json(source)); });
+    await act(async () => { completion.resolve(json([])); });
     expectLocked(); expect(fetchMock).toHaveBeenCalledTimes(count);
     expect(queryClient.getQueryCache().getAll()).toHaveLength(0);
     expect(queryClient.getMutationCache().getAll()).toHaveLength(0);

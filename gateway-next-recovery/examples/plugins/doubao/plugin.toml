@@ -25,6 +25,13 @@ log_fields = ["request_id", "model", "status_code", "duration_ms"]
 chat = true
 streaming = true
 streaming_only = true
+# The model names are aliases of this adapter's own mode switches, not entries in a
+# platform catalogue: the reference doubao2api defines them in a literal dict
+# (`CHAT_MODELS: Dict[str, int]` in unified_server.py, mapping each alias to a
+# deep-think depth) and its `/v1/models` returns exactly that dict. The samantha
+# endpoint takes a bot id plus flags, not a model name, so the upstream has nothing
+# to enumerate.
+static_models = true
 tool_calling = false
 embeddings = false
 vision = false
@@ -37,7 +44,7 @@ label = { default = "Doubao login Cookie", translations = { "zh-CN" = "豆包登
 kind = "secret"
 required = true
 sensitive = true
-description = { default = "Full Cookie header from a doubao.com session.", translations = { "zh-CN" = "doubao.com 会话的完整 Cookie 请求头。" } }
+description = { default = "Log in at www.doubao.com, open DevTools > Application > Cookies, copy the full Cookie request header. NOT a Volcano Engine API key.", translations = { "zh-CN" = "登录 www.doubao.com，打开开发者工具 → Application → Cookies，复制完整的 Cookie 请求头。不是火山引擎的 API Key。" } }
 
 [[source_schema.fields]]
 id = "base_url"

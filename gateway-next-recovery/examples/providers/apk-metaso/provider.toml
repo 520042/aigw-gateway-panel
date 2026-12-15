@@ -3,17 +3,27 @@
 id = "apk-metaso"
 name = { default = "秘塔 AI 搜索" }
 group = "client"
-# No credential required: the search endpoint answers anonymously.
+# No *account* required — but it is not "no credential on the wire".
 #
-# Verified live 2026-11-22 and against both reference implementations
-# (`metaso-rsfree`, `metaso-free-api`): `GET /api/my-info` returns
-# `errCode: 401 需要登录` while search still succeeds. The credential the gateway
-# needs is not an account at all — it is a `meta-token` scraped from the page plus a
-# `JSESSIONID` from that prewarm call, both of which the adapter fetches per request.
+# Verified live 2026-11-22 (and confirmed against `metaso-rsfree` /
+# `metaso-free-api`): the search endpoint answers without signing in, while
+# `GET /api/my-info` returns `errCode: 401 需要登录`. What the request must carry is
+# not an account:
 #
-# A logged-in account (uid + sid) only raises the daily quota. That is a *different*
-# credential for the same platform and cannot be obtained without a human copying it
-# out of DevTools, so it stays available through manual entry.
+#   * `token` in the **body**, scraped from `<meta id="meta-token">` on the home page;
+#   * the `JSESSIONID` + `aliyungf_tc` cookies that the same prewarm call sets;
+#   * three fingerprint cookies whose values only have to exist (the service checks
+#     presence, not contents — `metaso-rsfree/app/client.py` says so explicitly).
+#
+# The adapter obtains all of these per request. Omitting them is answered with
+# `429 Too Many Requests` frames rather than a clean error, so an adapter that
+# skipped the prewarm would look like a rate-limited account.
+#
+# The anonymous lane is small: two back-to-back requests already rate-limited in
+# testing. A logged-in uid + sid raises it (the reference project reports 500/day vs
+# ~13 per egress per window) — that is a *different* credential and needs a human to
+# copy it out of DevTools, so it stays reachable through manual entry on the same
+# platform.
 login = "none"
 base_url = "https://metaso.cn"
 plugin_id = "metaso"

@@ -1,44 +1,42 @@
 // @vitest-environment jsdom
 //
-// The models page answers three questions at once: which models a source serves,
-// which adapter it uses, and which group those models can be called by. The
-// adapter facts used to be their own page listing 39 adapters, which answered a
-// question nobody has while operating a gateway.
+// Models and groups are the union of Provider connections. The page has two
+// surfaces: route groups (the callable names) and the read-only catalogue.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { PreferencesProvider } from '../src/components/Preferences';
 import { ModelsPage } from '../src/pages/Models';
 import { api } from '../src/lib/api';
-import type { Plugin, RouteGroup, Source, SubscriptionAccount } from '../src/lib/types';
+import type { ModelCatalogue, ProviderConnection, RouteGroup } from '../src/lib/types';
 
-const source = (overrides: Partial<Source> = {}): Source => ({
-  id: 'src_a', name: 'Alpha', base_url: 'https://a.example/v1', auth_kind: 'none',
-  plugin_id: 'relay-v2', enabled: true, allow_private: false, is_demo: false,
-  models: ['hy3', 'glm-5.3'], has_secret: false, status: 'ok', last_error: null,
-  updated_at: 0, ...overrides,
+const connection = (overrides: Partial<ProviderConnection> = {}): ProviderConnection => ({
+  id: 'pc_a', provider_id: 'river', display_name: 'River', site: null,
+  implementation_kind: 'first_party', implementation_id: 'openai-compatible',
+  package_name: null, package_version: null, package_sha256: null,
+  execution_fingerprint: null, base_url: 'https://river.example/v1', allow_private: false,
+  auth_kind: 'none', credential_ref: null, capabilities: ['chat', 'models'], checkin_enabled: true,
+  enabled: true, status: 'ready', last_error: null, revision: 1, created_at: 1, updated_at: 1, ...overrides,
 });
 
-const plugin: Plugin = {
-  id: 'relay-v2', version: '1.0.0', api_version: 1, name: 'Relay v2',
-  description: null, adapter_kind: 'builtin', chat: true, embeddings: false,
-  streaming: true, tool_calling: true, vision: false, built_in: true, manifest: null,
-  category: 'chat', runnable: true, unavailable_reason: null,
-  protocol_profile: { chat_path: '/v2/chat/completions', models_path: '/v2/models', auth_placement: 'cookie' },
-} as Plugin;
+function catalogue(models: ModelCatalogue['connections'][number]['models']): ModelCatalogue {
+  return {
+    connections: [{
+      id: 'pc_a', provider_id: 'river', display_name: 'River', enabled: true,
+      capabilities: ['chat', 'models'], models,
+    }],
+  };
+}
 
-const emptyGroups = (): RouteGroup[] => ([
-  { name: 'auto', description: null, members: [] },
-  { name: 'free', description: null, members: [] },
-]);
+const modelA = {
+  model: 'model-a', display_name: null, owned_by: 'acme', context_window: 128000,
+  max_output_tokens: null, modalities: ['text'], reasoning: false, free: false,
+  status: 'available', in_groups: [],
+};
 
 function mount() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-  return render(
-    <QueryClientProvider client={client}>
-      <PreferencesProvider><ModelsPage /></PreferencesProvider>
-    </QueryClientProvider>,
-  );
+  return render(<QueryClientProvider client={client}><PreferencesProvider><ModelsPage /></PreferencesProvider></QueryClientProvider>);
 }
 
 beforeEach(() => {
@@ -48,94 +46,407 @@ beforeEach(() => {
     value: { getItem: (k: string) => values.get(k) ?? null, setItem: (k: string, v: string) => { values.set(k, v); }, removeItem: (k: string) => { values.delete(k); }, clear: () => values.clear() },
   });
   vi.spyOn(window, 'confirm').mockReturnValue(true);
-  vi.spyOn(api, 'sources').mockResolvedValue([source()]);
-  vi.spyOn(api, 'plugins').mockResolvedValue({ plugins: [plugin], skipped: [] });
-  vi.spyOn(api, 'subscriptions').mockResolvedValue([] as SubscriptionAccount[]);
-  vi.spyOn(api, 'groups').mockResolvedValue(emptyGroups());
+  vi.spyOn(api, 'providerConnections').mockResolvedValue([connection()]);
+  vi.spyOn(api, 'groups').mockResolvedValue([] as RouteGroup[]);
+  vi.spyOn(api, 'modelCatalogue').mockResolvedValue(catalogue([modelA]));
+  vi.spyOn(api, 'foundGroups').mockResolvedValue({ on: false, groups: [] });
+  vi.spyOn(api, 'setFoundGroups').mockResolvedValue({ on: false, groups: [] });
+  vi.spyOn(api, 'switchFoundGroup').mockResolvedValue({ on: false, groups: [] });
+  vi.spyOn(api, 'copyGroup').mockResolvedValue({
+    format: 'gateway-next/route-group', version: 1, name: 'hand-copy',
+    description: null, strategy: 'order', members: [],
+  });
+  vi.spyOn(api, 'shareGroup').mockResolvedValue({
+    format: 'gateway-next/route-group', version: 1, name: 'hand',
+    description: null, strategy: 'order',
+    members: [{ provider: 'river', model: 'model-a', weight: 1 }],
+  });
+  vi.spyOn(api, 'importGroup').mockResolvedValue({ name: 'hand', members: 1, missing: [], replaced: false });
+  vi.spyOn(api, 'switchGroup').mockResolvedValue({ name: 'hand', enabled: true });
+  vi.spyOn(api, 'orderGroups').mockResolvedValue({ order: [] });
+  vi.spyOn(api, 'pluginPanels').mockResolvedValue({ panels: [], pages: [] });
+  vi.spyOn(api, 'keys').mockResolvedValue([
+    { id: 'key_1', label: 'one', prefix: 'gwk_demo', enabled: true, created_at: 1 },
+  ]);
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
-describe('models and groups', () => {
-  it('lists both default groups, and says an empty one returns an error', async () => {
+describe('connections and groups', () => {
+  it('shows route groups and the read-only catalogue as two tabs', async () => {
     mount();
-    expect(await screen.findByTestId('group-auto')).toBeTruthy();
-    expect(screen.getByTestId('group-free')).toBeTruthy();
-    // An empty group is not silently useless: calling it answers GROUP_EMPTY, and
-    // the page says so rather than looking merely unfinished.
-    expect(within(screen.getByTestId('group-auto')).getByText(/GROUP_EMPTY/)).toBeTruthy();
+    expect(await screen.findByTestId('group-panel')).toBeTruthy();
+    expect(screen.getByTestId('models-tab-catalogue')).toBeTruthy();
+    // The global alias editor no longer lives on this page.
+    expect(screen.queryByTestId('route-panel')).toBeNull();
+    fireEvent.click(screen.getByTestId('models-tab-catalogue'));
+    expect(await screen.findByTestId('model-catalogue')).toBeTruthy();
+    fireEvent.click(within(screen.getByTestId('catalogue-source-pc_a')).getByRole('button'));
+    expect(await screen.findByText('model-a')).toBeTruthy();
   });
 
-  it('shows the adapter facts inside the source they belong to', async () => {
+  it('pages long model lists and searches beyond the displayed page', async () => {
+    vi.mocked(api.modelCatalogue).mockResolvedValue(catalogue(
+      Array.from({ length: 82 }, (_, index) => ({ ...modelA, model: `fixture-${index}` })),
+    ));
     mount();
-    // Folded by default: the facts are diagnostic, not the first thing to read.
-    fireEvent.click(await screen.findByTestId('models-toggle-src_a'));
-    const facts = await screen.findByTestId('adapter-facts-src_a');
-    expect(facts.textContent).toContain('relay-v2');
-    expect(facts.textContent).toContain('/v2/chat/completions');
-    expect(facts.textContent).toContain('/v2/models');
-    expect(facts.textContent).toContain('cookie');
+    fireEvent.click(screen.getByTestId('models-tab-catalogue'));
+    const region = await screen.findByTestId('model-catalogue');
+    expect(within(region).queryAllByTestId(/^catalogue-model-fixture-/)).toHaveLength(0);
+    fireEvent.click(within(screen.getByTestId('catalogue-source-pc_a')).getByRole('button'));
+    expect(await within(region).findAllByTestId(/^catalogue-model-fixture-/)).toHaveLength(40);
+    fireEvent.click(within(region).getByRole('button', { name: '下一页' }));
+    expect(within(region).getByTestId('catalogue-model-fixture-40')).toBeTruthy();
+    expect(within(region).queryByTestId('catalogue-model-fixture-0')).toBeNull();
+    fireEvent.change(within(region).getByTestId('catalogue-search'), { target: { value: 'fixture-81' } });
+    expect(within(region).getByTestId('catalogue-model-fixture-81')).toBeTruthy();
+    expect(within(region).queryByRole('button', { name: '下一页' })).toBeNull();
+    fireEvent.change(within(region).getByTestId('catalogue-search'), { target: { value: '' } });
+    expect(within(region).getByTestId('catalogue-model-fixture-0')).toBeTruthy();
   });
 
-  it('shows each model with its group membership, or that it has none', async () => {
-    vi.spyOn(api, 'groups').mockResolvedValue([
-      { name: 'auto', description: null, members: [{ source_id: 'src_a', model: 'hy3' }] },
-      { name: 'free', description: null, members: [] },
-    ]);
+  it('switches one found group off and offers it back under "switched off"', async () => {
+    const on = {
+      on: true,
+      groups: [{
+        name: 'auto-glm-5.3', model: 'glm-5.3', ref: 'group/auto-glm-5.3', providers: 2,
+        members: [
+          { source_id: 'pc_a', model: 'glm-5.3', display_name: 'River', provider_id: 'river' },
+          { source_id: 'pc_b', model: 'glm-5.3', display_name: 'Other', provider_id: 'other' },
+        ],
+      }],
+      skip: [], off: [] as string[],
+      skippable: [{ id: 'river', name: 'River', skipped: false }],
+    };
+    const off = { ...on, groups: [], off: ['auto-glm-5.3'] };
+    vi.mocked(api.foundGroups).mockResolvedValueOnce(on).mockResolvedValue(off);
+    const toggle = vi.spyOn(api, 'switchFoundGroup').mockResolvedValue(off);
     mount();
-    fireEvent.click(await screen.findByTestId('models-toggle-src_a'));
-    const assigned = await screen.findByTestId('model-src_a-hy3');
-    // Position 1, because the order inside a group is the routing order.
-    expect(assigned.textContent).toContain('auto');
-    expect(assigned.textContent).toContain('1');
-    const unassigned = screen.getByTestId('model-src_a-glm-5.3');
-    expect(unassigned.textContent).toContain('未加入分组');
+    const row = await screen.findByTestId('found-group-auto-glm-5.3');
+    fireEvent.click(within(row).getByTestId('found-switch-auto-glm-5.3'));
+    await waitFor(() => expect(toggle).toHaveBeenCalledWith('auto-glm-5.3', false));
+    expect(await screen.findByTestId('found-groups-off')).toBeTruthy();
+    expect(screen.getByTestId('found-on-auto-glm-5.3')).toBeTruthy();
   });
 
-  it('adds a model to a group by source then model, never by model name alone', async () => {
-    const save = vi.spyOn(api, 'saveGroup').mockResolvedValue({ name: 'auto', description: null, members: [{ source_id: 'src_a', model: 'glm-5.3' }] });
+  it('skips a provider from found groups', async () => {
+    const state = {
+      on: true, groups: [], skip: [] as string[], off: [] as string[],
+      skippable: [{ id: 'river', name: 'River', skipped: false }],
+    };
+    vi.mocked(api.foundGroups).mockResolvedValue(state);
+    const set = vi.spyOn(api, 'setFoundGroups').mockResolvedValue({ ...state, skip: ['river'] });
     mount();
-    const group = await screen.findByTestId('group-auto');
-    // The source is chosen explicitly: the same model name can exist on several
-    // sources, so "glm-5.3" on its own is ambiguous.
-    fireEvent.change(within(group).getByLabelText('选择来源'), { target: { value: 'src_a' } });
-    fireEvent.change(within(group).getByLabelText('选择模型'), { target: { value: 'glm-5.3' } });
-    fireEvent.click(within(group).getByTestId('group-auto-add'));
-    await waitFor(() => expect(save).toHaveBeenCalled());
-    expect(save.mock.calls[0][0]).toMatchObject({
-      name: 'auto',
-      members: [{ source_id: 'src_a', model: 'glm-5.3' }],
+    const panel = await screen.findByTestId('found-groups-skip');
+    fireEvent.click(within(panel).getByTestId('found-skip-river'));
+    await waitFor(() => expect(set).toHaveBeenCalledWith(true, ['river']));
+  });
+
+  it('turns on found groups and lists them read-only', async () => {
+    const found = {
+      on: true,
+      groups: [{
+        name: 'auto-glm-5.3', model: 'glm-5.3', ref: 'group/auto-glm-5.3', providers: 2,
+        members: [
+          { source_id: 'pc_a', model: 'glm-5.3', display_name: 'River', provider_id: 'river' },
+          { source_id: 'pc_b', model: 'glm-5.3', display_name: 'Other', provider_id: 'other' },
+        ],
+      }],
+    };
+    vi.mocked(api.foundGroups).mockResolvedValueOnce({ on: false, groups: [] }).mockResolvedValue(found);
+    const set = vi.spyOn(api, 'setFoundGroups').mockResolvedValue(found);
+    mount();
+    const toggle = await screen.findByTestId('found-groups-toggle');
+    fireEvent.click(toggle);
+    await waitFor(() => expect(set).toHaveBeenCalledWith(true));
+    const row = await screen.findByTestId('found-group-auto-glm-5.3');
+    expect(row.textContent).toContain('group/auto-glm-5.3');
+    // Found groups are computed: no save or delete editor is offered.
+    expect(within(row).queryByTestId('group-save')).toBeNull();
+  });
+
+  it('shows a model price and where it came from, and nothing when unpriced', async () => {
+    vi.mocked(api.modelCatalogue).mockResolvedValue(catalogue([
+      {
+        ...modelA,
+        price: {
+          input: 3, output: 15, cache_read: 0.3, cache_write: null,
+          over_200k: { input: 6, output: 30, cache_read: 0.6, cache_write: null },
+          source: 'models.dev',
+        },
+      },
+      { ...modelA, model: 'model-b' },
+    ]));
+    mount();
+    fireEvent.click(await screen.findByTestId('models-tab-catalogue'));
+    fireEvent.click(within(await screen.findByTestId('catalogue-source-pc_a')).getByRole('button'));
+    const badge = await screen.findByTestId('model-price-model-a');
+    expect(badge.textContent).toContain('$3/$15');
+    const title = badge.getAttribute('title') ?? '';
+    expect(title).toContain('models.dev');
+    expect(title).toContain('200k');
+    expect(screen.queryByTestId('model-price-model-b')).toBeNull();
+  });
+
+  it('creates a group from the new-group editor and saves its name', async () => {
+    const save = vi.spyOn(api, 'saveGroup').mockResolvedValue({
+      name: 'hand', description: null, strategy: 'order', members: [], enabled: true, position: 0, patterns: [],
     });
+    mount();
+    fireEvent.click(await screen.findByTestId('group-new'));
+    fireEvent.change(await screen.findByTestId('group-name-input'), { target: { value: 'hand' } });
+    fireEvent.click(screen.getByTestId('group-save'));
+    await waitFor(() => expect(save).toHaveBeenCalledWith({
+      name: 'hand', description: null, members: [], strategy: 'order', patterns: [], nested: [],
+      picked: null, affinity: 'off', accounts: [], keys: [], rules: [],
+    }));
   });
 
-  it('removing a member sends the remaining list, not a partial update', async () => {
-    vi.spyOn(api, 'groups').mockResolvedValue([
-      { name: 'auto', description: null, members: [{ source_id: 'src_a', model: 'hy3' }, { source_id: 'src_a', model: 'glm-5.3' }] },
+  it('adds a model through one searchable picker, not two native selects', async () => {
+    vi.mocked(api.groups).mockResolvedValue([{ name: 'hand', description: null, strategy: 'order', members: [], enabled: true, position: 0 }]);
+    const save = vi.spyOn(api, 'saveGroup').mockResolvedValue({
+      name: 'hand', description: null, strategy: 'order',
+      members: [{ source_id: 'pc_a', model: 'model-a', weight: 1, enabled: true }],
+      enabled: true, position: 0, patterns: [],
+    });
+    mount();
+    const row = await screen.findByTestId('group-hand');
+    fireEvent.click(within(row).getByTestId('group-head-hand'));
+    fireEvent.change(await within(row).findByTestId('model-picker-input'), { target: { value: 'model-a' } });
+    fireEvent.click(await within(row).findByTestId('model-picker-option-pc_a-model-a'));
+    fireEvent.click(within(row).getByTestId('group-save'));
+    await waitFor(() => expect(save).toHaveBeenCalledWith({
+      name: 'hand', description: null, strategy: 'order',
+      members: [{ source_id: 'pc_a', model: 'model-a', weight: 1 }], patterns: [], nested: [],
+      picked: null, affinity: 'off', accounts: [], keys: [], rules: [],
+    }));
+  });
+
+  it('adds a pattern member and saves it with the group', async () => {
+    vi.mocked(api.groups).mockResolvedValue([{
+      name: 'hand', description: null, strategy: 'order',
+      members: [], enabled: true, position: 0, patterns: [],
+    }]);
+    const save = vi.spyOn(api, 'saveGroup').mockResolvedValue({
+      name: 'hand', description: null, strategy: 'order', members: [],
+      patterns: [{ pattern: 'free:opencode-zen/*', weight: 1 }],
+      enabled: true, position: 0,
+    });
+    mount();
+    const row = await screen.findByTestId('group-hand');
+    fireEvent.click(within(row).getByTestId('group-head-hand'));
+    fireEvent.change(await within(row).findByTestId('group-pattern-input'), {
+      target: { value: 'free:opencode-zen/*' },
+    });
+    fireEvent.click(within(row).getByTestId('group-pattern-add'));
+    fireEvent.click(within(row).getByTestId('group-save'));
+    await waitFor(() => expect(save).toHaveBeenCalledWith({
+      name: 'hand', description: null, strategy: 'order', members: [],
+      patterns: [{ pattern: 'free:opencode-zen/*', weight: 1 }], nested: [],
+      picked: null, affinity: 'off', accounts: [], keys: [], rules: [],
+    }));
+  });
+
+  it('copies a group under a new name and exports it as text', async () => {
+    vi.mocked(api.groups).mockResolvedValue([{
+      name: 'hand', description: null, strategy: 'order',
+      members: [{ source_id: 'pc_a', model: 'model-a', weight: 1 }], enabled: true, position: 0, patterns: [],
+    }]);
+    vi.spyOn(window, 'prompt').mockReturnValue('hand-copy');
+    const copy = vi.spyOn(api, 'copyGroup').mockResolvedValue({
+      format: 'gateway-next/route-group', version: 1, name: 'hand-copy',
+      description: null, strategy: 'order', members: [],
+    });
+    mount();
+    const row = await screen.findByTestId('group-hand');
+    fireEvent.click(within(row).getByTestId('group-head-hand'));
+    fireEvent.click(await within(row).findByTestId('group-copy-hand'));
+    await waitFor(() => expect(copy).toHaveBeenCalledWith('hand', 'hand-copy'));
+    fireEvent.click(within(row).getByTestId('group-share-hand'));
+    const drawer = await screen.findByTestId('group-share-drawer');
+    expect((within(drawer).getByTestId('group-share-text') as HTMLTextAreaElement).value)
+      .toContain('gateway-next/route-group');
+  });
+
+  it('imports a shared group and reports members this machine lacks', async () => {
+    const importGroup = vi.spyOn(api, 'importGroup').mockResolvedValue({
+      name: 'hand', members: 1, missing: [{ provider: 'gone', model: 'x' }], replaced: false,
+    });
+    mount();
+    fireEvent.click(await screen.findByTestId('group-import-toggle'));
+    fireEvent.change(await screen.findByTestId('group-import-text'), {
+      target: { value: '{"format":"gateway-next/route-group","version":1,"name":"hand","strategy":"order","members":[]}' },
+    });
+    fireEvent.click(screen.getByTestId('group-import-submit'));
+    await waitFor(() => expect(importGroup).toHaveBeenCalledWith(
+      '{"format":"gateway-next/route-group","version":1,"name":"hand","strategy":"order","members":[]}', false,
+    ));
+    expect(await screen.findByText(/1 个成员/)).toBeTruthy();
+  });
+
+  it('switches a group off without touching its members', async () => {
+    vi.mocked(api.groups).mockResolvedValue([{
+      name: 'hand', description: null, strategy: 'order',
+      members: [{ source_id: 'pc_a', model: 'model-a', weight: 1 }], enabled: true, position: 0, patterns: [],
+    }]);
+    const toggle = vi.spyOn(api, 'switchGroup').mockResolvedValue({ name: 'hand', enabled: false });
+    mount();
+    const row = await screen.findByTestId('group-hand');
+    fireEvent.click(within(row).getByTestId('group-switch-hand'));
+    await waitFor(() => expect(toggle).toHaveBeenCalledWith('hand', false));
+  });
+
+  it('moves a group in the list by saving the new order', async () => {
+    vi.mocked(api.groups).mockResolvedValue([
+      {
+        name: 'first', description: null, strategy: 'order',
+        members: [{ source_id: 'pc_a', model: 'model-a', weight: 1 }], enabled: true, position: 0, patterns: [],
+      },
+      {
+        name: 'second', description: null, strategy: 'order',
+        members: [{ source_id: 'pc_a', model: 'model-a', weight: 1 }], enabled: true, position: 1, patterns: [],
+      },
     ]);
-    const save = vi.spyOn(api, 'saveGroup').mockResolvedValue({ name: 'auto', description: null, members: [{ source_id: 'src_a', model: 'glm-5.3' }] });
+    const order = vi.spyOn(api, 'orderGroups').mockResolvedValue({ order: ['second', 'first'] });
     mount();
-    fireEvent.click(await screen.findByTestId('group-auto-remove-0'));
-    await waitFor(() => expect(save).toHaveBeenCalled());
-    // The backend replaces the whole list; sending only the removal would leave an
-    // empty group.
-    expect(save.mock.calls[0][0].members).toEqual([{ source_id: 'src_a', model: 'glm-5.3' }]);
+    const second = await screen.findByTestId('group-second');
+    fireEvent.click(within(second).getByTestId('group-up-second'));
+    await waitFor(() => expect(order).toHaveBeenCalledWith(['second', 'first']));
   });
 
-  it('keeps account renewal folded, with its count visible', async () => {
+  it('pauses a member without removing its place and saves enabled=false', async () => {
+    vi.mocked(api.groups).mockResolvedValue([{
+      name: 'hand', description: null, strategy: 'order',
+      members: [{ source_id: 'pc_a', model: 'model-a', weight: 1 }],
+      enabled: true, position: 0, patterns: [],
+    }]);
+    const save = vi.spyOn(api, 'saveGroup').mockResolvedValue({
+      name: 'hand', description: null, strategy: 'order',
+      members: [{ source_id: 'pc_a', model: 'model-a', weight: 1, enabled: false }],
+      enabled: true, position: 0, patterns: [],
+    });
     mount();
-    const admin = await screen.findByTestId('account-admin');
-    // The account panel was its own page and its empty state said it only managed
-    // existing credentials; it is maintenance now, not the page's subject.
-    expect(within(admin).queryByTestId('subscription-acc1')).toBeNull();
-    expect(admin.textContent).toContain('订阅账号');
-    fireEvent.click(within(admin).getByTestId('account-admin-toggle'));
-    expect(within(admin).getByText(/此页只治理/)).toBeTruthy();
+    const row = await screen.findByTestId('group-hand');
+    fireEvent.click(within(row).getByTestId('group-head-hand'));
+    fireEvent.click(await within(row).findByTestId('group-member-enabled-0'));
+    fireEvent.click(within(row).getByTestId('group-save'));
+    await waitFor(() => expect(save).toHaveBeenCalledWith({
+      name: 'hand', description: null, strategy: 'order',
+      members: [{ source_id: 'pc_a', model: 'model-a', weight: 1, enabled: false }], patterns: [], nested: [],
+      picked: null, affinity: 'off', accounts: [], keys: [], rules: [],
+    }));
   });
 
-  it('does not show a demo source as something to configure', async () => {
-    vi.spyOn(api, 'sources').mockResolvedValue([source(), source({ id: 'demo-local', name: 'Local mock', is_demo: true })]);
+  it('copies a found group into an editable draft so it can be reordered', async () => {
+    const found = {
+      on: true,
+      groups: [{
+        name: 'auto-glm-5.3', model: 'glm-5.3', ref: 'group/auto-glm-5.3', providers: 2,
+        members: [
+          { source_id: 'pc_a', model: 'glm-5.3', display_name: 'River', provider_id: 'river' },
+          { source_id: 'pc_b', model: 'glm-5.3', display_name: 'Other', provider_id: 'other' },
+        ],
+      }],
+    };
+    vi.mocked(api.foundGroups).mockResolvedValue(found);
     mount();
-    await screen.findByTestId('models-source-src_a');
-    // The mock is not an upstream; listing it invites grouping a fake model.
-    expect(screen.queryByTestId('models-source-demo-local')).toBeNull();
+    const row = await screen.findByTestId('found-group-auto-glm-5.3');
+    fireEvent.click(within(row).getByTestId('found-head-auto-glm-5.3'));
+    fireEvent.click(await within(row).findByTestId('found-adopt-auto-glm-5.3'));
+    expect((await screen.findByTestId('group-name-input') as HTMLInputElement).value).toBe('auto-glm-5.3');
+    expect(document.querySelectorAll('[data-testid="group-new"] .group-members li').length).toBe(2);
+  });
+
+  it('nests one group inside another, excludes cycles, and saves the removal', async () => {
+    vi.mocked(api.groups).mockResolvedValue([
+      {
+        name: 'outer', description: null, strategy: 'order', members: [], enabled: true, position: 0,
+        patterns: [], nested: [{ name: 'inner', weight: 1 }],
+      },
+      {
+        name: 'inner', description: null, strategy: 'order', members: [], enabled: true, position: 1,
+        patterns: [], nested: [],
+      },
+      {
+        name: 'other', description: null, strategy: 'order', members: [], enabled: true, position: 2,
+        patterns: [], nested: [],
+      },
+    ]);
+    const save = vi.spyOn(api, 'saveGroup').mockResolvedValue({
+      name: 'inner', description: null, strategy: 'order', members: [],
+      enabled: true, position: 1, patterns: [], nested: [{ name: 'other', weight: 1 }],
+    });
+    mount();
+    const outer = await screen.findByTestId('group-outer');
+    fireEvent.click(within(outer).getByTestId('group-head-outer'));
+    // The stored reference is shown as group/<name>; removing it saves an empty
+    // list so the reference is actually gone, not merely hidden.
+    expect(within(outer).getByText('group/inner')).toBeTruthy();
+    fireEvent.click(within(outer).getByTestId('group-nested-remove-0'));
+    fireEvent.click(within(outer).getByTestId('group-save'));
+    await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({
+      name: 'outer', nested: [],
+    })));
+
+    const inner = screen.getByTestId('group-inner');
+    fireEvent.click(within(inner).getByTestId('group-head-inner'));
+    const select = within(inner).getByTestId('group-nested-select') as HTMLSelectElement;
+    const values = [...select.options].map(option => option.value);
+    // outer already holds inner, so nesting outer here would close a loop; the
+    // choice is not offered at all.
+    expect(values).not.toContain('outer');
+    expect(values).toContain('other');
+    fireEvent.change(select, { target: { value: 'other' } });
+    fireEvent.click(within(inner).getByTestId('group-nested-add'));
+    fireEvent.click(within(inner).getByTestId('group-save'));
+    await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({
+      name: 'inner', nested: [{ name: 'other', weight: 1 }],
+    })));
+  });
+
+  it('edits a manual pick, affinity, account/key scope and turn rules in one save', async () => {
+    vi.mocked(api.providerConnections).mockResolvedValue([
+      connection(),
+      connection({ id: 'pc_b', provider_id: 'brook', display_name: 'Brook' }),
+    ]);
+    vi.mocked(api.groups).mockResolvedValue([{
+      name: 'hand', description: null, strategy: 'order',
+      members: [
+        { source_id: 'pc_a', model: 'model-a', weight: 1 },
+        { source_id: 'pc_b', model: 'model-b', weight: 1 },
+      ],
+      enabled: true, position: 0, patterns: [],
+    }]);
+    const save = vi.spyOn(api, 'saveGroup').mockResolvedValue({
+      name: 'hand', description: null, strategy: 'manual', members: [],
+      enabled: true, position: 0, patterns: [],
+    });
+    mount();
+    const row = await screen.findByTestId('group-hand');
+    fireEvent.click(within(row).getByTestId('group-head-hand'));
+    fireEvent.change(within(row).getByTestId('group-strategy-hand'), { target: { value: 'manual' } });
+    // Switching to manual picks the first member; choose the second instead.
+    fireEvent.change(within(row).getByTestId('group-manual-pick'), { target: { value: '1' } });
+    fireEvent.change(within(row).getByTestId('group-affinity'), { target: { value: 'session' } });
+    fireEvent.click(within(row).getByTestId('group-account-pc_b'));
+    fireEvent.click(await within(row).findByTestId('group-key-key_1'));
+    fireEvent.click(within(row).getByTestId('group-rule-add'));
+    fireEvent.change(within(row).getByTestId('group-rule-tokens-0'), { target: { value: '120' } });
+    fireEvent.change(within(row).getByTestId('group-rule-target-add-0'), { target: { value: '1' } });
+    fireEvent.click(within(row).getByTestId('group-save'));
+    await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({
+      name: 'hand',
+      strategy: 'manual',
+      picked: { source_id: 'pc_b', model: 'model-b' },
+      affinity: 'session',
+      accounts: ['pc_b'],
+      keys: ['key_1'],
+      rules: [{
+        min_tokens: 120, images: false, effort: null, agents: [],
+        targets: [
+          { source_id: 'pc_a', model: 'model-a' },
+          { source_id: 'pc_b', model: 'model-b' },
+        ],
+      }],
+    })));
   });
 });

@@ -291,6 +291,7 @@ impl PlatformAdapter for CloudCode {
                 input_tokens: input,
                 output_tokens: output,
                 total_tokens: None,
+                ..Default::default()
             })
         });
         let mut result = Frame {

@@ -107,8 +107,9 @@ for (i, j) if (intersect(kids[i], kids[j])) report('sibling overlap');
 | 页面 | 必测状态 | 截图数 |
 |---|---|---|
 | 概览 | 顶部 / 中部 / 底部 | 3 |
-| 上游源 | 折叠 / 已配置展开 / 授权展开 / 模型路由展开 / 全部展开 | 5 |
-| 模型与分组 | 折叠 / 每个源各自展开 / 订阅账号展开 / 全展开 | 3+ |
+| 接入连接 | 空态 / 连接卡展开模型 / 登录抽屉 / 退役摘要 / 新建表单 | 5 |
+| 插件 | 已安装 / 发现 / 安装与更新 / 卡内登录 / 详情抽屉 | 5 |
+| 模型与分组 | 折叠 / 每个连接各自展开 / 新建与删除自定义组 / 分配目标选择 / 全展开 | 4+ |
 | 访问密钥 | 列表 / 一次性密钥弹窗 | 2 |
 | 请求记录 | 列表 / 详情弹窗 | 2 |
 
@@ -116,9 +117,9 @@ for (i, j) if (intersect(kids[i], kids[j])) report('sibling overlap');
 
 | 弹层 | 组件 | 触发路径 |
 |---|---|---|
-| 选择抽屉 | `AddSourceDrawer` | 上游源 → 添加上游 |
-| 表单抽屉 | `SourceForm` | 上一步 → 选平台 / 选「自定义」 |
-| 登录抽屉 | `LoginDrawer` | 上一步 → 选 device/oauth 平台 |
+| 连接表单 | Providers 页内表单 | 接入连接 → 新建连接 |
+| 登录抽屉 | `LoginDrawer` | 连接卡 → 登录方法 |
+| 包登录抽屉 | `PackageLoginDrawer` | 插件卡 → 登录 |
 | 一次性密钥弹窗 | `SecretDialog` | 访问密钥 → 创建 |
 | 请求详情弹窗 | `RequestDetails` | 请求记录 → 详情 |
 
@@ -126,13 +127,13 @@ for (i, j) if (intersect(kids[i], kids[j])) report('sibling overlap');
 
 ### 3.3 折叠与细节
 
-- 每处 `Collapse`（`configured` / `grant` / `route` / `account-admin` / 每个源）
-- 每处 `<details>`（源卡片「模型验证」、表单「高级选项」）
+- 每处 `Collapse`（分组、插件详情、连接模型）
+- 每处 `<details>`（退役摘要、插件高级信息）
 - 长列表的分页按钮（「再显示 N 个」）
 
 ### 3.4 数据状态
 
-- 空态（无源、无密钥、无记录、空分组）
+- 空态（无连接、无插件、无密钥、无记录、空分组）
 - 单条 / 多条
 - 超长文本（模型名 40+ 字符、URL、错误码）
 - 查询失败（后端停掉或改 mock）
@@ -218,12 +219,68 @@ injected: [{"tag":"div","right":931}]   ← PASS
 
 > **规矩**：任何"检测类"工具写完，必须构造一个已知缺陷证明它能抓到。只看到 `PASS` 不能说明工具有效，只能说明它运行过。
 
+### 6.1b 弹层内部状态：`scripts/login-drawer-audit.mjs`
+
+`ui-audit.mjs` 只扫五页的初始态，所以**抽屉里**的元素从来没被量过。loopback 登录提示是第一个必须在这种状态里验的东西，于是有了这个脚本：
+
+```
+node scripts/login-drawer-audit.mjs --port 18815 --token <admin token>
+```
+
+它做的事：三个视口下按操作员真实路径打开（添加源 → 客户端反代 → Trae → 登录），把 `/api/v1/subscriptions/login` 用 CDP 拦下来返回一份**后端真实会产出的** loopback 响应（不启动真实登录：那会在服务器上绑端口、注册一条没人完成的 pending 流程），然后在等待态量提示框：几何、计算样式、中心点 hit-test、与状态行/授权按钮是否重叠、文字是否被裁。
+
+**这个工具也被注入了三种缺陷验证过**（否则 PASS 只说明它跑过）：
+
+| 注入 | 期望 | 实测 |
+|---|---|---|
+| `display:none` | 报「存在但不可见」 | ✅ 同时报出 0px 高和被 `aside.drawer` 覆盖 |
+| 真实元素盖在提示上（`--occlude`） | 报「被遮挡」 | ✅ `covered: true, coverTag: div` |
+| `width:200vw` | 报溢出 + 文字裁剪 | ✅ `overflowsViewport: true, textClipped: true (989 > 780)` |
+
+一次尝试性注入也顺便纠正了一个测量错误：用 `::after` 伪元素盖住时**探针没报**——伪元素不在 hit-test 链路里。所以遮挡验证必须用真实元素（`--occlude`），这条写进这里以免下次又用伪元素自我安慰。
+
+干净运行的结果（2026-11-23）：
+
+```
+PASS phone   390x844 : hint 336x81 at 237px, callback shown, no overlap
+PASS tablet  800x1000: hint 689x62 at 232px, callback shown, no overlap
+PASS desktop 1440x900: hint 689x62 at 232px, callback shown, no overlap
+intercepted: POST /api/v1/subscriptions/login, GET /api/v1/subscriptions/login/audit-loopback
+```
+
+第一版手机视口报「页面没加载」，查下来是测量口径问题而不是 UI 缺陷：`#sources` 是同文档 hash 跳转，不会重新加载，所以第一次导航后停在登录界面。改成先导航到无 hash 的 `/app/` 再带 hash 导航（并等待 `添加源` 真的出现）之后才通过。
+
+### 6.1c 真实交互：`scripts/login-paste-e2e.mjs`
+
+`login-drawer-audit.mjs` 量**布局**，从不打字。这一层的洞在于：几何全绿的窗口里，输入框可能根本没接线、提交可能没发请求、错误可能被吞掉。这个脚本补的就是交互：
+
+```
+node scripts/login-paste-e2e.mjs --port 18815 --token <admin token> --shots <dir>
+```
+
+做法与那三条铁律的关系：
+
+- **真输入**：用 CDP `Input.insertText` + 鼠标事件，**不是**给 `.value` 赋值。赋值会绕过 React 的 onChange，一个完全没接线的输入框在测试里会显得完全正常。
+- **真请求**：拦在 Fetch 层，断言控制台**实际发出**的 body 与头（含 `x-gateway-admin`），而不是断言"我点了按钮"。
+- **真看**：每步截图，最后逐张三视口各一张。
+
+这一次的产出是**三个缺陷，而且都没有被布局探针发现**：
+
+| 缺陷 | 类型 |
+|---|---|
+| 粘贴被拒时界面毫无反应（错误被 set 但从不渲染） | 状态机与渲染条件不一致 |
+| 轮询的 `warning` 从不显示（后端明说有，前端丢弃） | 契约字段被忽略 |
+| 同一屏上「不需要输入代码」与「请粘贴回调地址」并列 | **各自合法，整体矛盾** |
+
+> **新增的第四条铁律（来自这次的第三条缺陷）：各自合法 ≠ 整体自洽。**
+> 每个元素单独量都合格，但它们说的意思互相打架。自动化只能守住可枚举的一致性（脚本里已加"同屏不得自相矛盾"的断言），**文案层面的矛盾仍然只能靠看截图**。
+
 ### 6.2 还没自动化的
 
 | 项 | 现状 | 说明 |
 |---|---|---|
-| 弹层内部状态 | 手动 | 弹层需要点击打开，工具目前只扫五页的初始态 |
-| 折叠展开态 | 手动 | 同上 |
+| 其他弹层内部状态 | 手动 | `login-drawer-audit.mjs` 只覆盖登录抽屉；添加源/自定义/密钥等仍是手工 |
+| 折叠展开态 | 手动 | 工具目前只扫初始态 |
 | 截图对比 | 人工 | 界面还在改版，像素对比误报多；逐张看能发现"排得难看"这类自动化测不出的问题 |
 
 **因此：工具跑 PASS 之后，第 3 节的清单仍要人工过一遍。**
@@ -246,9 +303,9 @@ injected: [{"tag":"div","right":931}]   ← PASS
 curl -s -o /dev/null -w '%{http_code}
 ' https://<tunnel-host>/app/
 curl -s -o /dev/null -w '%{http_code}
-' -H "Origin: https://<tunnel-host>"   -H "x-gateway-admin: <token>" https://<tunnel-host>/api/v1/sources
+' -H "Origin: https://<tunnel-host>"   -H "x-gateway-admin: <token>" https://<tunnel-host>/api/v1/provider-connections
 curl -s -o /dev/null -w '%{http_code}
-' -H "Origin: https://evil.example"   -H "x-gateway-admin: <token>" https://<tunnel-host>/api/v1/sources   # 必须是 403
+' -H "Origin: https://evil.example"   -H "x-gateway-admin: <token>" https://<tunnel-host>/api/v1/provider-connections   # 必须是 403
 ```
 
 第二项验的是**代理下同源判定**：隧道把 `Host` 改写成后端地址，若同源规则写错，这一项会 403 而页面看起来正常。

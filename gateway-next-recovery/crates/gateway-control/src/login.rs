@@ -73,6 +73,7 @@ struct Pending {
     /// provider manifest rather than a compiled-in connector. `None` means the
     /// platform has its own path below.
     provider: Option<ProviderFlow>,
+    target: Option<LoginTarget>,
 }
 
 /// Everything a manifest-driven flow needs after it starts.
@@ -116,6 +117,46 @@ struct ProviderFlow {
     preauthorized: Option<Outcome>,
     /// The platform spells its JSON body fields in camelCase (AWS SSO OIDC).
     camel_case_fields: bool,
+    /// Id of a loopback listener bound for this flow, if any.
+    ///
+    /// An id rather than the listener: `Pending` is cloned on every claim, and a
+    /// listener owns a socket that must be bound exactly once. The registry holds the
+    /// socket; `crate::loopback::take` hands it to the callback handler.
+    loopback_id: Option<String>,
+    /// How this platform's authorization code is exchanged, when the RFC form post is
+    /// not what it accepts. `None` means the standard shape.
+    code_exchange: Option<gateway_plugin_registry::providers::LoginCodeExchange>,
+    /// When this flow started, in unix milliseconds.
+    ///
+    /// Some platforms want both ends of one login on the exchange — Lobster calls them
+    /// `firstKeyfrom` and `latestKeyfrom` — so the start time has to be captured at
+    /// begin and carried here rather than recomputed later.
+    started_at_ms: u64,
+    /// The device poll issued a device token; the platform's chat token is a job
+    /// token traded for it (`POST {job_token_endpoint}` with the client id).
+    /// Qoder works this way on qoder.com; without the trade the stored credential
+    /// would sign nothing.
+    job_token_endpoint: Option<String>,
+    /// A refused job-token trade (4xx) falls back to the device token as the chat
+    /// token (Qoder CN's CLI never makes a job token).
+    device_chat_fallback: bool,
+    /// The openapi host this flow talks to, resolved from the operator's enterprise
+    /// input when the method has a host rule. Identity is read here after the poll.
+    identity_host: Option<String>,
+    /// The chat host resolved the same way; stored on the account so requests route
+    /// to the enterprise instance, never to the public site.
+    chat_host: Option<String>,
+    /// Identity path on the openapi host (`api/v1/userinfo` unless declared).
+    userinfo_path: String,
+    /// Keys the identity reply nests the user under, tried in order.
+    userinfo_unwrap: Vec<String>,
+    /// Extra JSON fields for the device renewal body (QwenWork `target:"c"`).
+    refresh_extra: std::collections::BTreeMap<String, String>,
+    /// The identity reply must name a uid or the login fails (QwenWork/VPC sign
+    /// the request with it; an empty one would sign nothing).
+    uid_required: bool,
+    /// Fixed client headers the site demands on every openapi call (QwenWork).
+    client_headers: std::collections::BTreeMap<String, String>,
 }
 
 /// Percent-encode one form value.
@@ -290,7 +331,7 @@ fn uuid_v4() -> String {
     )
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 struct Outcome {
     access_token: String,
     /// A renewal token, when the platform issues one. Cline does; the WorkBuddy
@@ -300,6 +341,24 @@ struct Outcome {
     /// `X-Domain` does not match the account, so this travels with the
     /// credential rather than being guessed per request.
     domain: Option<String>,
+    /// The account's resolved chat host (enterprise instance / dedicated domain /
+    /// QwenWork flagship). `None` keeps the catalogue's public base_url.
+    chat_host: Option<String>,
+    /// The account's resolved identity (openapi) host.
+    identity_host: Option<String>,
+    /// The uid the identity hop named. The COSY signature covers it.
+    uid: Option<String>,
+    /// The device token, when it differs from the chat credential.
+    device_token: Option<String>,
+    /// Extra fields the renewal body must carry (QwenWork `target:"c"`).
+    refresh_extra: std::collections::BTreeMap<String, String>,
+    /// Fixed client headers the site demands on openapi calls (QwenWork).
+    client_headers: std::collections::BTreeMap<String, String>,
+    /// When the credential runs out, as the platform said (ms). `None` = unknown.
+    expires_at: Option<u64>,
+    /// The chat credential is the device token itself (device-only site, or a
+    /// refused job trade on a deviceChat site): renewal goes to the device endpoint.
+    device_chat: bool,
 }
 
 #[derive(Default)]
@@ -377,14 +436,33 @@ impl LoginFlows {
     async fn consume(&self, id: &str) -> Option<Pending> {
         self.take(id).await
     }
+
+    /// Read a flow without claiming or removing it.
+    ///
+    /// Used by the pasted-callback path, which only needs to know *where* to deliver
+    /// the value. It deliberately does not claim: the exchange is the poll's job and
+    /// runs under the poll's claim, so a submission arriving mid-exchange must not
+    /// take the flow away and leave the poll unable to finish it.
+    async fn peek(&self, id: &str) -> Option<Pending> {
+        let pending = self.pending.lock().await;
+        let entry = pending.get(id)?;
+        (entry.created.elapsed() < PENDING_TTL).then_some(entry.clone())
+    }
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LoginStartInput {
+    /// Existing connection to update; omission saves an unbound account.
+    pub connection_id: Option<String>,
     /// Connector id. Only platforms this build ships are accepted.
     pub platform: String,
     pub name: String,
+    /// Which authorization method to start. Omitted selects the primary method,
+    /// which is the legacy behavior; a platform with several methods must name
+    /// one so the host does not pick by label or manifest order.
+    #[serde(default)]
+    pub method: Option<String>,
     /// Account identifier, for a platform whose flow is a password exchange.
     ///
     /// Used once inside the login request and never stored: what the vault keeps is
@@ -395,6 +473,12 @@ pub struct LoginStartInput {
     /// The account password, for the same flow. Never logged, never persisted.
     #[serde(default)]
     pub password: Option<String>,
+    /// Answers to the method's declared prompts (an enterprise host name, a PAT),
+    /// keyed by `prompts[].key` — magpie hands the same map to `authorize(inputs)`.
+    /// A `password` prompt's answer is treated exactly like `password`: used once,
+    /// never logged, never persisted.
+    #[serde(default)]
+    pub inputs: std::collections::BTreeMap<String, String>,
 }
 
 /// Begin a device authorization against the platform.
@@ -415,6 +499,27 @@ pub async fn start(
     //      general path, and any platform added to the catalogue works through it
     //   2. one of the compiled-in connectors, which carry behaviour the general
     //      shape cannot express yet (see `device_flow`'s module note)
+    // A named method must exist and be one this host can actually start. The
+    // compiled-in connectors predate the provider catalogue, so their exposed
+    // method is the device flow with the stable id `device`.
+    if let Some(requested) = input.method.as_deref() {
+        let catalogue_method = state
+            .providers
+            .get(&input.platform)
+            .and_then(|provider| provider.login_method(Some(requested)))
+            .is_some_and(|method| method.available);
+        let connector_device = requested == "device"
+            && matches!(input.platform.as_str(), PLATFORM_WORKBUDDY | PLATFORM_CLINE);
+        if !catalogue_method && !connector_device {
+            return Err(ApiError::new(400, "LOGIN_METHOD_UNSUPPORTED"));
+        }
+    }
+    let target = LoginTarget::resolve(
+        &state,
+        input.connection_id.as_deref(),
+        &input.platform,
+        None,
+    )?;
     let mut provider_flow: Option<ProviderFlow> = None;
     let (platform, secret_state, auth_url, extra) = match input.platform.as_str() {
         PLATFORM_WORKBUDDY => {
@@ -438,15 +543,30 @@ pub async fn start(
         other => {
             // A password flow completes in one exchange, so it is handled before the
             // pending-flow machinery: there is nothing to poll.
-            if let Some(outcome) = begin_with_password(&state, other, &input).await? {
-                let created = create_account_at(&state, other, &name, &outcome).await?;
+            if let Some(outcome) =
+                begin_with_pat(&state, other, &input, input.method.as_deref()).await?
+            {
+                let created =
+                    create_account_at(&state, other, &name, &outcome, target.as_ref()).await?;
                 return Ok(Json(json!({
                     "status": "authorized",
                     "platform": other,
                     "account": created,
                 })));
             }
-            let begun = begin_from_catalogue(&state, other).await?;
+            if let Some(outcome) =
+                begin_with_password(&state, other, &input, input.method.as_deref()).await?
+            {
+                let created =
+                    create_account_at(&state, other, &name, &outcome, target.as_ref()).await?;
+                return Ok(Json(json!({
+                    "status": "authorized",
+                    "platform": other,
+                    "account": created,
+                })));
+            }
+            let begun =
+                begin_from_catalogue(&state, other, input.method.as_deref(), &input.inputs).await?;
             provider_flow = Some(begun.flow);
             (other, begun.poll_value, begun.authorize_url, begun.detail)
         }
@@ -461,6 +581,7 @@ pub async fn start(
             name,
             outcome: None,
             provider: provider_flow,
+            target,
         })
         .await?;
     Ok(Json(json!({
@@ -523,6 +644,15 @@ pub async fn poll(
                 state.login_flows.release(&id).await;
                 return Err(ApiError::new(410, "LOGIN_EXPIRED"));
             };
+            // The flow holds no more need of its listener: the credential is already
+            // here, so the port closes now rather than at the next sweep.
+            if let Some(loopback_id) = finished
+                .provider
+                .as_ref()
+                .and_then(|flow| flow.loopback_id.as_deref())
+            {
+                state.loopbacks.remove(loopback_id).await;
+            }
             let created = create_account(&state, &finished, &outcome).await;
             // The claim must be dropped whatever the account write did: a failed
             // write should not make the flow un-pollable forever.
@@ -559,6 +689,127 @@ pub async fn poll(
             })))
         }
     }
+}
+
+/// Input for delivering a callback the browser could not hand over directly.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CallbackSubmission {
+    /// The whole callback URL from the browser's address bar.
+    ///
+    /// The **whole** URL, not a code picked out of it. Every reference
+    /// implementation insists on this for the same reason: choosing which parameter
+    /// is the credential is the provider's decision, and the operator cannot know
+    /// whether this platform wants `code`, `refreshToken` or `authCode`. The flow
+    /// already knows, so it decides here.
+    pub callback_url: String,
+}
+
+/// Accept a callback the browser handed over out of band.
+///
+/// Why this endpoint exists: several platforms pin the redirect to
+/// `http://127.0.0.1:<port>/…`. The gateway binds that port when it can, but the
+/// binding is only reachable from **the machine the gateway runs on**. On a server,
+/// a phone, or in a container, the redirect goes to the operator's own loopback and
+/// dies there — the address bar, however, still holds the complete callback.
+///
+/// Pasting that URL back is what the reference implementations do:
+///
+///   * Agent2API `POST /api/session/login/callback` — "粘贴到下面提交", and its Trae
+///     path injects the raw query into the same listener the real redirect uses
+///     (`core/login.rs:784-800`);
+///   * trae2api-cn generates a local helper (`127.0.0.1:8765`) that forwards the
+///     callback to the server when the browser cannot reach it
+///     (`start_auth.sh:5`, `src/auth_helper.py:363`);
+///   * CPA-Manager tells the operator to paste the whole URL and explicitly **not**
+///     to pick out `code`/`state` by hand (`CPA-Manager-Plus-docs.md:895-899`).
+///
+/// This is a delivery channel, not a shortcut: the value lands in the same slot a
+/// real redirect writes to, so the state check, the one-shot exchange and the
+/// account write all run exactly once, in one place, from [`poll_loopback`].
+pub async fn submit_callback(
+    State(state): State<GatewayContext>,
+    Path(id): Path<String>,
+    Json(input): Json<CallbackSubmission>,
+) -> Result<Json<Value>, ApiError> {
+    // No claim here on purpose: this only stores the callback. The poll performs the
+    // exchange under its own claim, so a submission racing a poll cannot double-spend
+    // the grant.
+    let entry = state
+        .login_flows
+        .peek(&id)
+        .await
+        .ok_or_else(|| ApiError::new(410, "LOGIN_EXPIRED"))?;
+    let Some(flow) = entry.provider.as_ref() else {
+        return Err(ApiError::new(400, "LOGIN_FLOW_UNSUPPORTED"));
+    };
+    let Some(loopback_id) = flow.loopback_id.as_deref() else {
+        // A flow without a loopback listener has nothing to deliver into: its
+        // callback arrives on the platform's own poll, not by redirect.
+        return Err(ApiError::new(400, "LOGIN_FLOW_UNSUPPORTED"));
+    };
+    let Some(loopback) = state.loopbacks.get(loopback_id).await else {
+        // The listener is gone (cancelled, or past its TTL). Saying "paste it again"
+        // would be a lie: the flow cannot be finished at all.
+        return Err(ApiError::new(410, "LOGIN_EXPIRED"));
+    };
+    let query = parse_callback_url(&input.callback_url)?;
+    if !loopback.deliver(query) {
+        // A callback was already delivered — from the socket or an earlier paste.
+        // Reporting success would hide that this paste was ignored; reporting a hard
+        // failure would be wrong too, because the flow may already be completing.
+        return Ok(Json(json!({
+            "status": "already_received",
+            "poll_after_ms": POLL_INTERVAL.as_millis() as u64,
+        })));
+    }
+    Ok(Json(json!({
+        "status": "received",
+        "poll_after_ms": 0,
+    })))
+}
+
+/// Pull the query out of a pasted callback URL.
+///
+/// Deliberately forgiving about everything except the shape: an operator copies the
+/// address bar of a page whose host, scheme and path vary by platform (`127.0.0.1`,
+/// `localhost`, a custom scheme, an app's own page). What matters is the query, so
+/// only it is read — and a paste that carries no query is refused rather than
+/// guessed at, because a bare URL is almost always the authorize *page* rather than
+/// the post-login redirect.
+fn parse_callback_url(raw: &str) -> Result<HashMap<String, String>, ApiError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(ApiError::new(400, "LOGIN_CALLBACK_INCOMPLETE"));
+    }
+    // Bounded before parsing: the value arrives from a browser and is not trusted to
+    // be a URL at all.
+    if trimmed.len() > 8192 || trimmed.chars().any(|c| c.is_control()) {
+        return Err(ApiError::new(400, "LOGIN_CALLBACK_INCOMPLETE"));
+    }
+    // `Url::parse` refuses a bare `127.0.0.1:18080/authorize?…` because `127.0.0.1` is
+    // read as a scheme. An operator copying an address bar always includes `http://`,
+    // but one typing it from a mobile app's log may not, so a scheme is added rather
+    // than rejecting a callback that is otherwise complete.
+    let with_scheme = if trimmed.contains("://") {
+        trimmed.to_owned()
+    } else {
+        format!("http://{trimmed}")
+    };
+    let parsed = url::Url::parse(&with_scheme)
+        .map_err(|_| ApiError::new(400, "LOGIN_CALLBACK_URL_INVALID"))?;
+    let query = parsed.query().unwrap_or("");
+    if query.is_empty() {
+        return Err(ApiError::new(400, "LOGIN_CALLBACK_URL_INVALID"));
+    }
+    let pairs: HashMap<String, String> = parsed
+        .query_pairs()
+        .map(|(key, value)| (key.into_owned(), value.into_owned()))
+        .collect();
+    if pairs.is_empty() {
+        return Err(ApiError::new(400, "LOGIN_CALLBACK_URL_INVALID"));
+    }
+    Ok(pairs)
 }
 
 /// The platform redirected the browser back with the result of a login.
@@ -616,6 +867,7 @@ pub async fn callback(
                 .get("domain")
                 .filter(|value| !value.is_empty())
                 .cloned(),
+            ..Default::default()
         })
     })();
     let outcome = match result {
@@ -647,11 +899,24 @@ pub async fn callback(
 }
 
 /// Abandon a login without consuming it.
+/// Cancel a started login.
+///
+/// The listener is closed here as well as on success: a cancelled flow that kept its
+/// loopback port bound would still accept a redirect, and the browser would be told
+/// the login worked when nothing is listening for it any more.
 pub async fn cancel(
     State(state): State<GatewayContext>,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
-    state.login_flows.take(&id).await;
+    if let Some(entry) = state.login_flows.take(&id).await {
+        if let Some(loopback_id) = entry
+            .provider
+            .as_ref()
+            .and_then(|flow| flow.loopback_id.as_deref())
+        {
+            state.loopbacks.remove(loopback_id).await;
+        }
+    }
     Ok(Json(json!({"cancelled": true})))
 }
 
@@ -829,6 +1094,7 @@ async fn fetch_cline_token(
         refresh_token: refresh,
         // Cline has no per-account domain to carry.
         domain: None,
+        ..Default::default()
     }))
 }
 
@@ -906,16 +1172,162 @@ fn login_start_error(error: &gateway_relay::RelayError) -> ApiError {
 /// The password is used inside this function and dropped. It is never logged, never
 /// written to the vault, and never carried on the pending-flow table: what the vault
 /// keeps is the session token the platform issued in exchange.
+/// A Personal Access Token exchange: one JSON POST, no browser step. The PAT is
+/// the operator's own credential from the platform's integrations page; the
+/// exchange answers the same job-token pair the device flow produces, so the
+/// account it creates is identical in shape and refresh behaviour.
+async fn begin_with_pat(
+    state: &GatewayContext,
+    provider_id: &str,
+    input: &LoginStartInput,
+    method_id: Option<&str>,
+) -> Result<Option<Outcome>, ApiError> {
+    let Some(provider) = state.providers.get(provider_id) else {
+        return Ok(None);
+    };
+    let Some(method) = provider.login_method(method_id) else {
+        return Ok(None);
+    };
+    // A PAT method is the `pat` id, or any method whose params declare an exchange
+    // endpoint and whose prompts ask a password (an enterprise VPC PAT, say).
+    let params = method.params.as_ref().or(provider.login_params.as_ref());
+    let is_pat = method.id == "pat"
+        || method
+            .prompts
+            .iter()
+            .any(|prompt| prompt.kind == "password");
+    if !is_pat {
+        return Ok(None);
+    }
+    let Some(base_params) = params else {
+        return Ok(None);
+    };
+    let Some(base_endpoint) = base_params.pat_exchange_endpoint.as_deref() else {
+        return Ok(None);
+    };
+    // A password prompt's answer rides in `inputs` (magpie's shape); the legacy
+    // `password` field still works for the plain `pat` method.
+    let pat = method
+        .prompts
+        .iter()
+        .find(|prompt| prompt.kind == "password")
+        .and_then(|prompt| input.inputs.get(&prompt.key))
+        .map(|value| value.trim().to_owned())
+        .or_else(|| input.password.as_deref().map(str::trim).map(str::to_owned))
+        .filter(|value| !value.is_empty() && value.len() <= 512)
+        .ok_or_else(|| ApiError::new(400, "LOGIN_PAT_REQUIRED"))?;
+    // An enterprise PAT exchanges on the instance's own openapi host.
+    let mut endpoint = base_endpoint.to_owned();
+    let mut chat_host = None;
+    let mut identity_host = None;
+    if let Some(rule) = base_params.host_rule.as_deref() {
+        let answer = method
+            .prompts
+            .iter()
+            .find(|prompt| prompt.kind == "text")
+            .and_then(|prompt| input.inputs.get(&prompt.key))
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| ApiError::new(400, "LOGIN_INPUT_REQUIRED"))?;
+        let (_, openapi, api) = resolve_enterprise_hosts(state, rule, base_params, &answer).await?;
+        endpoint = format!("{openapi}/api/v1/jobToken/exchange");
+        chat_host = Some(api);
+        identity_host = Some(openapi);
+    }
+    let body = json!({ "personal_token": pat }).to_string();
+    let (status, text) = state
+        .relay
+        .device_login_poll(
+            &endpoint,
+            reqwest::Method::POST,
+            &[("content-type", "application/json")],
+            Some(&body),
+        )
+        .await
+        .map_err(|_| ApiError::new(502, "LOGIN_PAT_EXCHANGE_FAILED"))?;
+    if status == 400 || status == 401 || status == 403 {
+        return Err(ApiError::new(401, "LOGIN_PAT_REFUSED"));
+    }
+    if !(200..300).contains(&status) {
+        return Err(ApiError::new(502, "LOGIN_PAT_EXCHANGE_FAILED"));
+    }
+    let traded: Value =
+        serde_json::from_str(&text).map_err(|_| ApiError::new(502, "LOGIN_PAT_EXCHANGE_FAILED"))?;
+    let access = crate::device_flow::read_token(&traded)
+        .ok_or_else(|| ApiError::new(502, "LOGIN_PAT_EXCHANGE_FAILED"))?;
+    // The exchange gives a job token; read the uid on the openapi host with it
+    // (the reference client's patSignIn does the same userinfo hop).
+    let identity = identity_host.clone().or_else(|| {
+        url::Url::parse(&endpoint)
+            .ok()
+            .map(|url| url.origin().ascii_serialization())
+            .filter(|origin| origin != "null")
+    });
+    let mut uid = None;
+    if let Some(host) = identity.as_deref() {
+        let path = base_params
+            .userinfo_path
+            .as_deref()
+            .unwrap_or("api/v1/userinfo");
+        let url = format!("{}/{}", host.trim_end_matches('/'), path);
+        if let Ok((info_status, info_text)) = state
+            .relay
+            .device_login_poll(
+                &url,
+                reqwest::Method::GET,
+                &[("authorization", &format!("Bearer {access}"))],
+                None,
+            )
+            .await
+        {
+            if (200..300).contains(&info_status) {
+                if let Ok(info) = serde_json::from_str::<Value>(&info_text) {
+                    let user = unwrap_user(&info, &base_params.userinfo_unwrap);
+                    uid = ["uid", "id", "user_id"]
+                        .iter()
+                        .find_map(|key| user.get(*key))
+                        .and_then(|value| match value {
+                            Value::String(text) if !text.is_empty() => Some(text.clone()),
+                            Value::Number(number) => Some(number.to_string()),
+                            _ => None,
+                        });
+                }
+            }
+        }
+    }
+    Ok(Some(Outcome {
+        access_token: access,
+        refresh_token: crate::device_flow::read_refresh(&traded),
+        domain: crate::device_flow::read_domain(&traded),
+        chat_host,
+        identity_host: identity,
+        uid,
+        expires_at: read_job_expiry(&traded),
+        ..Default::default()
+    }))
+}
+
 async fn begin_with_password(
     state: &GatewayContext,
     provider_id: &str,
     input: &LoginStartInput,
+    method_id: Option<&str>,
 ) -> Result<Option<Outcome>, ApiError> {
     let provider = state
         .providers
         .get(provider_id)
         .ok_or_else(|| ApiError::new(400, "PLATFORM_UNSUPPORTED"))?;
-    let Some(params) = provider.login_params.as_ref() else {
+    let Some(method) = provider.login_method(method_id) else {
+        return Err(ApiError::new(400, "LOGIN_METHOD_UNSUPPORTED"));
+    };
+    // This helper only implements the password exchange. A manual or device
+    // method must fall through to the generic path (or be refused there), not be
+    // silently turned into a password request.
+    if method.kind != gateway_plugin_registry::providers::LoginKind::Password {
+        return Ok(None);
+    }
+    let params = method.params.as_ref().or(provider.login_params.as_ref());
+    let Some(params) = params else {
         return Ok(None);
     };
     let Some(password) = params.password.as_ref() else {
@@ -1070,6 +1482,7 @@ async fn begin_with_password(
         access_token: access,
         refresh_token: None,
         domain: None,
+        ..Default::default()
     }))
 }
 
@@ -1117,6 +1530,198 @@ fn rsa_encrypt(public_key_b64: &str, plaintext: &str) -> Result<String, ApiError
     Ok(base64::engine::general_purpose::STANDARD.encode(encrypted))
 }
 
+/// The https origin of an operator-entered host, as the reference client's
+/// `dedicatedOrigin`/`enterpriseDomain` read it: a bare host or an https:// address
+/// with no credentials, port, path, query or fragment. Loopback/intranet names and
+/// bare IPs are refused — an enterprise domain is a public name.
+fn enterprise_origin(input: &str) -> Option<String> {
+    let mut text = input.trim().to_ascii_lowercase();
+    if text.is_empty() {
+        return None;
+    }
+    // The integration-test exception the rest of the login code makes: a
+    // `http://127.0.0.1:<port>` origin is how a simulated enterprise host is
+    // reached. A shipped manifest names public https hosts, and the operator's
+    // answer is still held to the public-https rule below for anything else.
+    if text.starts_with("http://127.0.0.1:") {
+        let url = url::Url::parse(&text).ok()?;
+        if !url.username().is_empty()
+            || url.password().is_some()
+            || (!url.path().is_empty() && url.path() != "/")
+            || url.query().is_some()
+            || url.fragment().is_some()
+        {
+            return None;
+        }
+        return Some(url.origin().ascii_serialization());
+    }
+    if !text.contains("://") {
+        text = format!("https://{text}");
+    }
+    let url = url::Url::parse(&text).ok()?;
+    if url.scheme() != "https"
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.port().is_some()
+        || !url.path().is_empty() && url.path() != "/"
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return None;
+    }
+    let host = url.host_str()?.to_owned();
+    if host.parse::<std::net::Ipv4Addr>().is_ok()
+        || host.contains(':')
+        || host == "localhost"
+        || host.ends_with(".localhost")
+        || host.ends_with(".local")
+        || host.ends_with(".internal")
+        || !host.contains('.')
+    {
+        return None;
+    }
+    Some(format!("https://{host}"))
+}
+
+/// A VPC instance name, as the reference client's `vpcInstance` reads it: a bare
+/// name (`acme`) or one of the instance's hosts (`acme.vpc.…`, `acme-openapi.vpc.…`,
+/// `acme-gateway.vpc.…`), here also as an https:// address with no path.
+fn vpc_instance_name(input: &str, domain: &str) -> Option<String> {
+    let mut text = input.trim().to_ascii_lowercase();
+    if text.is_empty() || domain.is_empty() {
+        return None;
+    }
+    if text.contains("://") {
+        let origin = enterprise_origin(&text)?;
+        text = origin.trim_start_matches("https://").to_owned();
+    }
+    if text.parse::<std::net::Ipv4Addr>().is_ok() {
+        return None;
+    }
+    let mut name = text.clone();
+    let suffix = format!(".{domain}");
+    if let Some(stripped) = text.strip_suffix(&suffix) {
+        name = stripped
+            .strip_suffix("-openapi")
+            .or_else(|| stripped.strip_suffix("-gateway"))
+            .unwrap_or(stripped)
+            .to_owned();
+    } else if text.contains('.') {
+        return None;
+    }
+    let valid = !name.is_empty()
+        && name.len() <= 63
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        && name.as_bytes()[0].is_ascii_alphanumeric()
+        && !name.ends_with('-');
+    valid.then_some(name)
+}
+
+/// The first-label host rewrite the IDE's dedicated-domain helper does:
+/// `foo.rdc.aliyuncs.com` + `-openapi` → `foo-openapi.rdc.aliyuncs.com`.
+/// An IP or a host with no dot keeps its origin.
+fn first_label_host(origin: &str, suffix: &str) -> String {
+    let Ok(url) = url::Url::parse(origin) else {
+        return origin.to_owned();
+    };
+    let Some(host) = url.host_str() else {
+        return origin.to_owned();
+    };
+    if host.parse::<std::net::Ipv4Addr>().is_ok() || host.contains(':') || !host.contains('.') {
+        return origin.to_owned();
+    }
+    let Some((first, rest)) = host.split_once('.') else {
+        return origin.to_owned();
+    };
+    if rest.is_empty() {
+        return origin.to_owned();
+    }
+    format!("https://{first}{suffix}.{rest}")
+}
+
+/// Resolve (web, openapi, api) for an enterprise sign-in from the operator's
+/// answer, following the reference client's rules per `host_rule`:
+///
+/// * `vpc` — `{n}.{domain}` / `{n}-openapi.{domain}` / `{n}-gateway.{domain}`;
+/// * `same_host` — the entered domain serves all three (QwenWork flagship);
+/// * `dedicated` — any https domain; probe `{origin}/algo/api/v1/version` first:
+///   404 is a Lingma 1.0 deployment this build cannot sign in to (it needs the
+///   IDE's own cached session), so it is refused with a stable code rather than
+///   sent into a device flow that host does not serve. Otherwise openapi/api are
+///   the `-openapi`/`-gateway` first-label hosts; an unreachable gateway host
+///   falls back to the origin itself, as the IDE's language server does.
+async fn resolve_enterprise_hosts(
+    state: &GatewayContext,
+    rule: &str,
+    params: &gateway_plugin_registry::providers::LoginParams,
+    answer: &str,
+) -> Result<(String, String, String), ApiError> {
+    match rule {
+        "vpc" => {
+            let domain = params
+                .host_rule_domain
+                .as_deref()
+                .ok_or_else(|| ApiError::new(500, "LOGIN_FLOW_UNSUPPORTED"))?;
+            let name = vpc_instance_name(answer, domain)
+                .ok_or_else(|| ApiError::new(400, "LOGIN_HOST_INVALID"))?;
+            Ok((
+                format!("https://{name}.{domain}"),
+                format!("https://{name}-openapi.{domain}"),
+                format!("https://{name}-gateway.{domain}"),
+            ))
+        }
+        "same_host" => {
+            let origin = enterprise_origin(answer)
+                .ok_or_else(|| ApiError::new(400, "LOGIN_HOST_INVALID"))?;
+            Ok((origin.clone(), origin.clone(), origin))
+        }
+        "dedicated" => {
+            let origin = enterprise_origin(answer)
+                .ok_or_else(|| ApiError::new(400, "LOGIN_HOST_INVALID"))?;
+            let probe = format!("{origin}/algo/api/v1/version");
+            let answer_status = state
+                .relay
+                .device_login_poll(
+                    &probe,
+                    reqwest::Method::GET,
+                    &[("user-agent", "Qoder")],
+                    None,
+                )
+                .await
+                .ok()
+                .map(|(status, _)| status);
+            match answer_status {
+                None => return Err(ApiError::new(502, "LOGIN_HOST_UNREACHABLE")),
+                Some(404) => return Err(ApiError::new(400, "LOGIN_LINGMA_UNSUPPORTED")),
+                Some(_) => {}
+            }
+            let gateway = first_label_host(&origin, "-gateway");
+            let api = if gateway != origin {
+                let gateway_probe = format!("{gateway}/algo/api/v1/version");
+                let reachable = state
+                    .relay
+                    .device_login_poll(
+                        &gateway_probe,
+                        reqwest::Method::GET,
+                        &[("user-agent", "Qoder")],
+                        None,
+                    )
+                    .await
+                    .is_ok();
+                if reachable {
+                    gateway
+                } else {
+                    origin.clone()
+                }
+            } else {
+                origin.clone()
+            };
+            Ok((origin.clone(), first_label_host(&origin, "-openapi"), api))
+        }
+        _ => Err(ApiError::new(500, "LOGIN_FLOW_UNSUPPORTED")),
+    }
+}
+
 /// Begin a login for a platform that a catalogue entry describes.
 ///
 /// Both device and QR flows start on the platform's own endpoint; they differ in
@@ -1126,26 +1731,195 @@ fn rsa_encrypt(public_key_b64: &str, plaintext: &str) -> Result<String, ApiError
 async fn begin_from_catalogue(
     state: &GatewayContext,
     provider_id: &str,
+    method_id: Option<&str>,
+    inputs: &std::collections::BTreeMap<String, String>,
 ) -> Result<Begun, ApiError> {
     use gateway_plugin_registry::providers::LoginKind;
     let provider = state
         .providers
         .get(provider_id)
         .ok_or_else(|| ApiError::new(400, "PLATFORM_UNSUPPORTED"))?;
-    if !matches!(provider.login, LoginKind::Device | LoginKind::Qr) {
+    let Some(method) = provider.login_method(method_id) else {
+        return Err(ApiError::new(400, "LOGIN_METHOD_UNSUPPORTED"));
+    };
+    if !method.available {
+        return Err(ApiError::new(400, "LOGIN_METHOD_UNSUPPORTED"));
+    }
+    let kind = method.kind;
+    if !matches!(kind, LoginKind::Device | LoginKind::Qr) {
         // The catalogue said this platform is not a flow this endpoint can start.
         // Starting one anyway would send the operator to a page they cannot finish.
         return Err(ApiError::new(400, "LOGIN_FLOW_UNSUPPORTED"));
     }
-    let params = provider
-        .login_params
+    let base_params = method
+        .params
         .as_ref()
+        .or(provider.login_params.as_ref())
         .ok_or_else(|| ApiError::new(500, "LOGIN_FLOW_UNSUPPORTED"))?;
-    let token_endpoint = params
-        .token_endpoint
-        .as_deref()
-        .ok_or_else(|| ApiError::new(500, "LOGIN_FLOW_UNSUPPORTED"))?;
+    // A method with a host rule takes the operator's enterprise host and rebuilds
+    // the site's endpoints from it, exactly as the reference client's vpcSite /
+    // dedicatedSite / enterprise siteFor do. The public endpoints must never see
+    // an enterprise token, so the rewrite happens before any URL is built.
+    let resolved_params;
+    let mut resolved_chat_host: Option<String> = None;
+    let mut resolved_identity_host: Option<String> = None;
+    let params = if let Some(rule) = base_params.host_rule.as_deref() {
+        let answer = method
+            .prompts
+            .first()
+            .and_then(|prompt| inputs.get(&prompt.key))
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| ApiError::new(400, "LOGIN_INPUT_REQUIRED"))?;
+        let (web, openapi, api) =
+            resolve_enterprise_hosts(state, rule, base_params, &answer).await?;
+        resolved_chat_host = Some(api.clone());
+        resolved_identity_host = Some(openapi.clone());
+        let mut rewritten = base_params.clone();
+        rewritten.authorize_endpoint = Some(format!("{web}/device/selectAccounts"));
+        rewritten.token_endpoint = Some(format!("{openapi}/api/v1/deviceToken/poll"));
+        rewritten.job_token_endpoint = rewritten
+            .job_token_endpoint
+            .as_ref()
+            .map(|_| format!("{openapi}/api/v1/me/jobToken"));
+        rewritten.refresh_endpoint = rewritten
+            .refresh_endpoint
+            .as_ref()
+            .map(|_| format!("{openapi}/api/v1/jobToken/refresh"));
+        rewritten.device_refresh_endpoint = rewritten
+            .device_refresh_endpoint
+            .as_ref()
+            .map(|_| format!("{openapi}/api/v1/deviceToken/refresh"));
+        rewritten.pat_exchange_endpoint = rewritten
+            .pat_exchange_endpoint
+            .as_ref()
+            .map(|_| format!("{openapi}/api/v1/jobToken/exchange"));
+        if let Some(client_id) = &base_params.host_rule_client_id {
+            rewritten.client_id = Some(client_id.clone());
+        }
+        resolved_params = rewritten;
+        &resolved_params
+    } else {
+        base_params
+    };
+    // A direct-callback flow receives the credential with the redirect itself, so it
+    // has no token endpoint to require. Every other flow must name one: without it the
+    // exchange would have nowhere to go.
+    let token_endpoint = match params.token_endpoint.as_deref() {
+        Some(endpoint) => endpoint,
+        None if params.token_direct_callback => "",
+        None => return Err(ApiError::new(500, "LOGIN_FLOW_UNSUPPORTED")),
+    };
     let pending = crate::device_flow::Pending::from_pending(params.pending);
+
+    // A platform that pins the callback to `http://127.0.0.1:<port>/<path>` cannot be
+    // logged into through the gateway's own public origin: it refuses to render the
+    // authorization page at all. Verified live against Trae — `localhost` and any other
+    // path are answered with "登录失败 网络错误" before any login UI appears.
+    //
+    // So the gateway binds a loopback listener itself and hands the platform that
+    // address. This only works when the operator's browser and the gateway are the same
+    // machine; on a server the operator's browser would be redirecting to its own
+    // loopback, not this one. The flow therefore says so rather than failing obscurely.
+    if let Some(path) = params.loopback_path.as_deref() {
+        let Some(authorize) = params.authorize_endpoint.as_deref() else {
+            return Err(ApiError::new(500, "LOGIN_FLOW_UNSUPPORTED"));
+        };
+        let loopback = crate::loopback::listen_on(
+            params.loopback_host.as_deref().unwrap_or("127.0.0.1"),
+            path,
+        )
+        .await
+        .map_err(|_| ApiError::new(400, "LOGIN_LOOPBACK_UNAVAILABLE"))?;
+        let redirect_uri = loopback.redirect_uri.clone();
+        // The listener lives in the process-wide registry, keyed by the flow's own id,
+        // because `Pending` is cloned on every claim and a socket cannot be.
+        let loopback_id = new_id("lb_");
+        state.loopbacks.insert(loopback_id.clone(), loopback).await;
+        let verifier = crate::oauth::random_token(48);
+        let challenge = crate::oauth::pkce_challenge(&verifier);
+        // Named apart from `state`, the gateway context: shadowing it here would make
+        // every later `state.` in this function read a random string instead.
+        let callback_state = crate::oauth::random_token(16);
+        let mut url =
+            url::Url::parse(authorize).map_err(|_| ApiError::new(500, "LOGIN_FLOW_UNSUPPORTED"))?;
+        // Some platforms are hash-routed single-page apps whose login lives at
+        // `/portal#/login`: the parameters belong **after** the `#`, because a fragment
+        // is never sent to the server and the router reads it from the browser. Writing
+        // them into the real query string there lands them where that router does not
+        // look, and the page opens unauthenticated.
+        let hash_routed = url
+            .fragment()
+            .is_some_and(|fragment| fragment.starts_with('/'));
+        let mut pairs: Vec<(&str, String)> = Vec::new();
+        for (key, value) in &params.auth_query {
+            pairs.push((key.as_str(), value.clone()));
+        }
+        // `auth_callback_url` is written verbatim by the platforms that check it
+        // with a regex; `redirect_uri` is the RFC name used by the others. Both
+        // spellings are declared per provider.
+        for name in &params.redirect_param_names {
+            pairs.push((name.as_str(), redirect_uri.clone()));
+        }
+        pairs.push(("code_challenge", challenge.clone()));
+        pairs.push(("code_challenge_method", "S256".to_owned()));
+        pairs.push(("state", callback_state.clone()));
+        if let Some(client_id) = &params.client_id {
+            pairs.push(("client_id", client_id.clone()));
+        }
+        if hash_routed {
+            let fragment = url.fragment().unwrap_or("").to_owned();
+            let separator = if fragment.contains('?') { '&' } else { '?' };
+            let encoded: Vec<String> = pairs
+                .iter()
+                .map(|(key, value)| format!("{key}={}", urlencoding(value)))
+                .collect();
+            url.set_fragment(Some(&format!("{fragment}{separator}{}", encoded.join("&"))));
+        } else {
+            let mut query = url.query_pairs_mut();
+            for (key, value) in &pairs {
+                query.append_pair(key, value);
+            }
+        }
+        return Ok(Begun {
+            // The state is what the callback must echo; a redirect for another attempt
+            // would otherwise be accepted here.
+            poll_value: callback_state,
+            authorize_url: url.to_string(),
+            detail: json!({ "loopback": true, "redirect_uri": redirect_uri }),
+            flow: ProviderFlow {
+                token_endpoint: token_endpoint.to_owned(),
+                pending,
+                poll_headers: params.poll_headers.clone(),
+                qr: false,
+                token_direct: params.token_direct_callback,
+                code_verifier: Some(verifier),
+                client_id: params.client_id.clone(),
+                body_encoding: params.body_encoding,
+                poll_method: params.poll_method,
+                poll_field: params.poll_field.clone(),
+                poll_nonce: None,
+                registered_client: None,
+                signature: params.signature.clone(),
+                preauthorized: None,
+                camel_case_fields: params.camel_case_fields,
+                // Only an id: the socket itself lives in `state.loopbacks`, because a
+                // `Pending` is cloned on every claim and a listener must be bound once.
+                loopback_id: Some(loopback_id),
+                code_exchange: params.code_exchange.clone(),
+                started_at_ms: now_ms(),
+                job_token_endpoint: params.job_token_endpoint.clone(),
+                device_chat_fallback: false,
+                identity_host: None,
+                chat_host: None,
+                userinfo_path: "api/v1/userinfo".to_owned(),
+                userinfo_unwrap: Vec::new(),
+                refresh_extra: Default::default(),
+                uid_required: false,
+                client_headers: Default::default(),
+            },
+        });
+    }
 
     // Some platforms have no "create the device code" call at all: the operator's
     // browser is sent to the platform's own authorization page with a locally
@@ -1180,7 +1954,21 @@ async fn begin_from_catalogue(
             // A machine id the platform uses to tell sessions apart. Random per
             // attempt: it is a correlation value, not a credential.
             query.append_pair("machine_id", &crate::oauth::random_token(32));
+            // A custom-scheme redirect the site's own client sends (QwenWork
+            // `qwenwork-cn://`). Declared in auth_query so the generic builder
+            // carries it verbatim; sites whose CLI sends none declare none.
+            for (key, value) in &params.auth_query {
+                query.append_pair(key, value);
+            }
         }
+        // The identity host: the resolved enterprise openapi host, or the poll
+        // endpoint's own origin (the openapi host serves both poll and userinfo).
+        let identity_host = resolved_identity_host.clone().or_else(|| {
+            url::Url::parse(token_endpoint)
+                .ok()
+                .map(|url| url.origin().ascii_serialization())
+                .filter(|origin| origin != "null")
+        });
         let flow = ProviderFlow {
             token_endpoint: token_endpoint.to_owned(),
             pending,
@@ -1200,6 +1988,26 @@ async fn begin_from_catalogue(
             signature: None,
             preauthorized: None,
             camel_case_fields: false,
+            loopback_id: None,
+            code_exchange: None,
+            started_at_ms: now_ms(),
+            // A device-only site never trades a job token (QwenWork).
+            job_token_endpoint: if params.device_only {
+                None
+            } else {
+                params.job_token_endpoint.clone()
+            },
+            device_chat_fallback: params.device_chat_fallback,
+            identity_host,
+            chat_host: resolved_chat_host.clone(),
+            userinfo_path: params
+                .userinfo_path
+                .clone()
+                .unwrap_or_else(|| "api/v1/userinfo".to_owned()),
+            userinfo_unwrap: params.userinfo_unwrap.clone(),
+            refresh_extra: params.device_refresh_extra.clone(),
+            uid_required: params.device_only || params.host_rule.is_some(),
+            client_headers: params.client_headers.clone(),
         };
         return Ok(Begun {
             // The poll presents the verifier itself; the platform matches it against
@@ -1417,7 +2225,7 @@ async fn begin_from_catalogue(
         token_endpoint: token_endpoint.to_owned(),
         pending,
         poll_headers: params.poll_headers.clone(),
-        qr: provider.login == LoginKind::Qr,
+        qr: kind == LoginKind::Qr,
         token_direct: params.token_direct_callback,
         // The verifier never leaves this process; the poll presents it so the
         // platform can bind the token to the challenge it saw.
@@ -1435,6 +2243,18 @@ async fn begin_from_catalogue(
         signature: params.signature.clone(),
         preauthorized: None,
         camel_case_fields: params.camel_case_fields,
+        loopback_id: None,
+        code_exchange: None,
+        started_at_ms: now_ms(),
+        job_token_endpoint: params.job_token_endpoint.clone(),
+        device_chat_fallback: false,
+        identity_host: None,
+        chat_host: None,
+        userinfo_path: "api/v1/userinfo".to_owned(),
+        userinfo_unwrap: Vec::new(),
+        refresh_extra: Default::default(),
+        uid_required: false,
+        client_headers: params.client_headers.clone(),
     };
 
     // A platform whose authorization answer already carries the credential has
@@ -1449,6 +2269,7 @@ async fn begin_from_catalogue(
             refresh_token: refresh,
             // No domain claim to read: GLM does not bind the credential to one.
             domain: None,
+            ..Default::default()
         };
         return Ok(Begun {
             poll_value: String::new(),
@@ -1463,7 +2284,7 @@ async fn begin_from_catalogue(
         });
     }
 
-    if provider.login == LoginKind::Qr {
+    if kind == LoginKind::Qr {
         let qr = crate::device_flow::read_qr_start(&body)
             .ok_or_else(|| ApiError::new(502, "LOGIN_START_FAILED"))?;
         return Ok(Begun {
@@ -1522,6 +2343,220 @@ fn host_of(url: &str) -> Option<String> {
         .and_then(|parsed| parsed.host_str().map(str::to_owned))
 }
 
+/// Poll a flow whose platform delivers the result to a loopback listener.
+///
+/// Nothing is asked of the platform here until the browser has actually arrived: the
+/// console polls every few seconds, and most of those polls happen while the operator
+/// is still typing a password. Once the redirect lands, the code is exchanged exactly
+/// once — a second exchange would present a code the platform has already spent.
+async fn poll_loopback(
+    state: &GatewayContext,
+    flow: &ProviderFlow,
+    loopback_id: &str,
+    expected_state: &str,
+) -> Result<Option<Outcome>, String> {
+    let Some(loopback) = state.loopbacks.get(loopback_id).await else {
+        // The registry lost the listener: the flow cannot finish and saying "pending"
+        // would leave the console waiting for a redirect nothing is listening for.
+        return Err("loopback listener is gone; start the login again".to_owned());
+    };
+    // A failed exchange is reported as-is from then on: re-sending a code the platform
+    // refused would look like a new, unrelated failure.
+    if let Some(reason) = loopback.failure() {
+        return Err(reason);
+    }
+    let Some(callback) = loopback.wait_for(Duration::from_millis(500)).await else {
+        return Ok(None);
+    };
+    // The platform must echo the state it was given. Without this check a redirect
+    // belonging to another attempt — or one an attacker lured the operator into —
+    // would be exchanged against this flow's verifier.
+    let echoed = callback
+        .get("state")
+        .or_else(|| callback.get("callback_state"))
+        .map(String::as_str);
+    if let Some(echoed) = echoed {
+        if echoed != expected_state {
+            let reason = "callback state did not match the started login".to_owned();
+            loopback.fail(reason.clone());
+            return Err(reason);
+        }
+    }
+    if let Some(error) = callback.get("error").filter(|value| !value.is_empty()) {
+        let reason = format!("the platform refused the login: {}", truncate(error, 120));
+        loopback.fail(reason.clone());
+        return Err(reason);
+    }
+    // Some platforms answer the redirect with the credential itself rather than a
+    // code to exchange (declared per provider). The shape decides what happens next.
+    if flow.token_direct {
+        let token = ["refreshToken", "accessToken", "userJwt", "token", "code"]
+            .iter()
+            .find_map(|key| callback.get(*key).filter(|value| !value.is_empty()))
+            .cloned();
+        let Some(token) = token else {
+            let reason = "callback carried no credential".to_owned();
+            loopback.fail(reason.clone());
+            return Err(reason);
+        };
+        return Ok(Some(Outcome {
+            access_token: token.clone(),
+            refresh_token: callback
+                .get("refreshToken")
+                .filter(|value| !value.is_empty())
+                .cloned(),
+            domain: callback
+                .get("domain")
+                .filter(|value| !value.is_empty())
+                .cloned(),
+            ..Default::default()
+        }));
+    }
+    let Some(code) = callback
+        .get("code")
+        .filter(|value| !value.is_empty())
+        .cloned()
+    else {
+        let reason = "callback carried no authorization code".to_owned();
+        loopback.fail(reason.clone());
+        return Err(reason);
+    };
+    let Some(verifier) = flow.code_verifier.as_deref() else {
+        let reason = "loopback flow has no PKCE verifier".to_owned();
+        loopback.fail(reason.clone());
+        return Err(reason);
+    };
+    let redirect_uri = loopback.redirect_uri.clone();
+    // The exchange follows the platform's declared shape. The RFC form post is the
+    // default because most platforms do exactly that; Accio sends JSON with camelCase
+    // keys and no `grant_type`, and posting a form there reads as a rejected login.
+    use gateway_plugin_registry::providers::LoginBody;
+    let exchange = flow.code_exchange.as_ref();
+    let encoding = exchange.map(|e| e.body_encoding).unwrap_or(LoginBody::Form);
+    let camel = exchange.is_some_and(|e| e.camel_case_fields);
+    let field = |declared: Option<&String>, default: &str| -> String {
+        declared.cloned().unwrap_or_else(|| default.to_owned())
+    };
+    let mut pairs: Vec<(String, String)> = Vec::new();
+    if exchange.map(|e| e.send_grant_type).unwrap_or(true) {
+        pairs.push(("grant_type".to_owned(), "authorization_code".to_owned()));
+    }
+    pairs.push((
+        field(exchange.and_then(|e| e.code_field.as_ref()), "code"),
+        code.clone(),
+    ));
+    pairs.push((
+        field(
+            exchange.and_then(|e| e.redirect_field.as_ref()),
+            "redirect_uri",
+        ),
+        redirect_uri,
+    ));
+    pairs.push((
+        field(
+            exchange.and_then(|e| e.verifier_field.as_ref()),
+            "code_verifier",
+        ),
+        verifier.to_owned(),
+    ));
+    if let Some(client_id) = flow.client_id.as_deref() {
+        pairs.push((
+            field(
+                exchange.and_then(|e| e.client_id_field.as_ref()),
+                "client_id",
+            ),
+            client_id.to_owned(),
+        ));
+    }
+    // Platform-specific fixed fields. Declared per manifest because they are protocol
+    // constants of one platform (a client version, a uuid) that no callback carries.
+    if let Some(exchange) = exchange {
+        for (key, value) in &exchange.extra {
+            pairs.push((key.clone(), value.clone()));
+        }
+        for key in &exchange.extra_timestamp_ms {
+            pairs.push((key.clone(), now_ms().to_string()));
+        }
+        for key in &exchange.extra_started_at_ms {
+            pairs.push((key.clone(), flow.started_at_ms.to_string()));
+        }
+    }
+    // Only computed when the manifest asked for it: a platform that publishes a fixed
+    // set of fields rejects an extra one.
+    let camelise = |key: &str| -> String {
+        if !camel {
+            return key.to_owned();
+        }
+        let mut out = String::with_capacity(key.len());
+        let mut upper = false;
+        for ch in key.chars() {
+            if ch == '_' {
+                upper = true;
+            } else if upper {
+                out.extend(ch.to_uppercase());
+                upper = false;
+            } else {
+                out.push(ch);
+            }
+        }
+        out
+    };
+    let form: Vec<(String, String)> = pairs
+        .into_iter()
+        .map(|(key, value)| (camelise(&key), value))
+        .collect();
+    let form: Vec<(&str, &str)> = form
+        .iter()
+        .map(|(key, value)| (key.as_str(), value.as_str()))
+        .collect();
+    let encoding = match encoding {
+        LoginBody::Json => gateway_relay::TokenEncoding::Json,
+        // A query-encoded exchange is not a shape this build has evidence for; treat it
+        // as a form rather than inventing a GET.
+        LoginBody::Form | LoginBody::Query => gateway_relay::TokenEncoding::Form,
+    };
+    // Every real token endpoint is a public host, so private addresses stay refused.
+    // The one exception is the same one `device_login_poll` already makes: a
+    // `127.0.0.1`/`localhost` endpoint is how the integration test points this code
+    // path at a simulated platform, and a shipped manifest cannot reach it because
+    // every one of them names a public endpoint.
+    let local_endpoint = flow.token_endpoint.starts_with("http://127.0.0.1:")
+        || flow.token_endpoint.starts_with("http://localhost:");
+    let exchanged = match state
+        .relay
+        .token_request_with(&flow.token_endpoint, local_endpoint, &form, encoding)
+        .await
+    {
+        Ok(response) => response,
+        Err(error) => {
+            let reason = format!("token exchange failed: {error:?}");
+            loopback.fail(reason.clone());
+            return Err(reason);
+        }
+    };
+    let outcome = match outcome_from(state, &exchanged, flow).await {
+        Ok(Some(outcome)) => outcome,
+        Ok(None) => {
+            let reason = "token endpoint returned no access token".to_owned();
+            loopback.fail(reason.clone());
+            return Err(reason);
+        }
+        Err(reason) => {
+            loopback.fail(reason.clone());
+            return Err(reason);
+        }
+    };
+    Ok(Some(outcome))
+}
+
+/// Bound an upstream message before it reaches a log line or the console.
+fn truncate(value: &str, limit: usize) -> &str {
+    match value.char_indices().nth(limit) {
+        Some((index, _)) => &value[..index],
+        None => value,
+    }
+}
+
 /// Poll a catalogue-driven flow.
 async fn poll_from_catalogue(
     state: &GatewayContext,
@@ -1534,6 +2569,12 @@ async fn poll_from_catalogue(
     if let Some(outcome) = &flow.preauthorized {
         return Ok(Some(outcome.clone()));
     }
+    // A loopback flow is not polled at the platform at all: the browser delivers the
+    // code to the local listener, and that code is then exchanged once. The console
+    // still polls *this* endpoint, so the shape above stays the same.
+    if let Some(loopback_id) = flow.loopback_id.as_deref() {
+        return poll_loopback(state, flow, loopback_id, poll_value).await;
+    }
     // Owned values: a signature is computed per poll, so borrowing from `flow` would
     // need leaks. The header list is small and short-lived.
     let mut owned_headers: Vec<(String, String)> = flow
@@ -1543,6 +2584,10 @@ async fn poll_from_catalogue(
         // "this client is not authenticated", which is what makes the poll work.
         .map(|name| (name.clone(), "true".to_owned()))
         .collect();
+    // The site's own client identity headers (QwenWork's X-QwenWork-* group).
+    for (name, value) in &flow.client_headers {
+        owned_headers.push((name.clone(), value.clone()));
+    }
     // The poll body follows the same encoding the authorization request used, and
     // carries the PKCE verifier when the platform asked for PKCE. Sending JSON to a
     // form-only token endpoint is what makes a correctly-authorized login look like
@@ -1698,7 +2743,7 @@ async fn poll_from_catalogue(
     // judged with its own rule: a 200 saying "expired" is not waiting, it is over.
     if flow.qr {
         let body: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
-        if let Some(outcome) = outcome_from(&body, flow) {
+        if let Some(outcome) = outcome_from(state, &body, flow).await? {
             return Ok(Some(outcome));
         }
         if crate::device_flow::qr_is_pending(status, &body, flow.pending) {
@@ -1710,7 +2755,7 @@ async fn poll_from_catalogue(
         // Even a "waiting" answer may carry a token on some platforms, so parse
         // first and only report waiting if there is nothing to consume.
         if let Ok(body) = serde_json::from_str::<Value>(&text) {
-            if let Some(outcome) = outcome_from(&body, flow) {
+            if let Some(outcome) = outcome_from(state, &body, flow).await? {
                 return Ok(Some(outcome));
             }
         }
@@ -1721,18 +2766,199 @@ async fn poll_from_catalogue(
     }
     let body: Value =
         serde_json::from_str(&text).map_err(|_| "login poll body invalid".to_owned())?;
-    outcome_from(&body, flow)
-        .map(Some)
-        .ok_or_else(|| "login poll returned no token".to_owned())
+    match outcome_from(state, &body, flow).await? {
+        Some(outcome) => Ok(Some(outcome)),
+        None => Err("login poll returned no token".to_owned()),
+    }
 }
 
-fn outcome_from(body: &Value, flow: &ProviderFlow) -> Option<Outcome> {
-    let _ = flow;
-    crate::device_flow::read_token(body).map(|access_token| Outcome {
-        access_token,
-        refresh_token: crate::device_flow::read_refresh(body),
-        domain: crate::device_flow::read_domain(body),
-    })
+/// Parse a poll body into a credential, trading a device token for the job token
+/// when the platform requires it. `Ok(None)` means the body carried no token yet.
+///
+/// Three shapes, all from the reference client's `deviceSignIn`:
+/// * no job endpoint (device-only, QwenWork): the device token IS the chat token;
+/// * job endpoint answers 200: the job token is the chat credential;
+/// * job endpoint answers 4xx and the site declares `device_chat_fallback`
+///   (Qoder CN's CLI never makes a job token): the device token is the chat token.
+///
+/// After the chat credential is settled, the identity hop reads the account's uid
+/// on the openapi host with the **device** token (the job token does not serve
+/// userinfo). A site that requires a uid (device-only / enterprise) fails the
+/// login when none is named — the COSY signature would cover an empty one.
+async fn outcome_from(
+    state: &GatewayContext,
+    body: &Value,
+    flow: &ProviderFlow,
+) -> Result<Option<Outcome>, String> {
+    let Some(device_token) = crate::device_flow::read_token(body) else {
+        return Ok(None);
+    };
+    let device_refresh = crate::device_flow::read_refresh(body);
+    let domain = crate::device_flow::read_domain(body);
+    // The device token's own expiry: expires_at (a date) or expires_in (seconds),
+    // as the CLI reads it; unknown when neither is said.
+    let device_expires = read_device_expiry(body);
+    let mut outcome = Outcome {
+        access_token: device_token.clone(),
+        refresh_token: device_refresh.clone(),
+        domain,
+        chat_host: flow.chat_host.clone(),
+        identity_host: flow.identity_host.clone(),
+        refresh_extra: flow.refresh_extra.clone(),
+        client_headers: flow.client_headers.clone(),
+        expires_at: device_expires,
+        // Until a job token is traded, the chat credential is the device token.
+        device_chat: true,
+        ..Default::default()
+    };
+    // The site's own client headers (QwenWork refuses a call that names no client).
+    let with_client = |extra: Vec<(&str, String)>| -> Vec<(String, String)> {
+        let mut headers: Vec<(String, String)> = flow
+            .client_headers
+            .iter()
+            .map(|(name, value)| (name.clone(), value.clone()))
+            .collect();
+        headers.extend(
+            extra
+                .into_iter()
+                .map(|(name, value)| (name.to_owned(), value)),
+        );
+        headers
+    };
+    if let Some(endpoint) = flow.job_token_endpoint.as_deref() {
+        // The device token is not the chat credential: trade it for the job token
+        // exactly as the reference client does (Bearer device token + client id).
+        let client_id = flow.client_id.as_deref().unwrap_or("");
+        let body_json = json!({ "clientId": client_id }).to_string();
+        let headers = with_client(vec![
+            ("authorization", format!("Bearer {device_token}")),
+            ("content-type", "application/json".to_owned()),
+        ]);
+        let header_refs: Vec<(&str, &str)> = headers
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_str()))
+            .collect();
+        let (status, text) = state
+            .relay
+            .device_login_poll(
+                endpoint,
+                reqwest::Method::POST,
+                &header_refs,
+                Some(&body_json),
+            )
+            .await
+            .map_err(|error| error.code.clone())?;
+        if (200..300).contains(&status) {
+            let traded: Value =
+                serde_json::from_str(&text).map_err(|_| "job token body invalid".to_owned())?;
+            let job = crate::device_flow::read_token(&traded)
+                .ok_or_else(|| "job token exchange returned no token".to_owned())?;
+            outcome.access_token = job;
+            outcome.refresh_token = crate::device_flow::read_refresh(&traded).or(device_refresh);
+            outcome.device_token = Some(device_token.clone());
+            outcome.expires_at = read_job_expiry(&traded).or(device_expires);
+            outcome.device_chat = false;
+            // A job token is renewed at the job endpoint, not the device one:
+            // the device body's extra fields do not apply to it.
+            outcome.refresh_extra = Default::default();
+        } else if flow.device_chat_fallback && (400..500).contains(&status) {
+            // Qoder CN's CLI never makes a job token: a refused trade is the
+            // normal branch, and the device token signs the chat itself.
+        } else {
+            return Err(format!("job token exchange rejected with {status}"));
+        }
+    }
+    // Identity hop: read the uid on the openapi host with the device token. The
+    // poll body's own user_id is the fallback (a VPC poll may give the token alone).
+    let mut uid = body
+        .get("user_id")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned);
+    if let Some(host) = flow.identity_host.as_deref() {
+        let url = format!("{}/{}", host.trim_end_matches('/'), flow.userinfo_path);
+        let headers = with_client(vec![("authorization", format!("Bearer {device_token}"))]);
+        let header_refs: Vec<(&str, &str)> = headers
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_str()))
+            .collect();
+        if let Ok((status, text)) = state
+            .relay
+            .device_login_poll(&url, reqwest::Method::GET, &header_refs, None)
+            .await
+        {
+            if (200..300).contains(&status) {
+                if let Ok(info) = serde_json::from_str::<Value>(&text) {
+                    let user = unwrap_user(&info, &flow.userinfo_unwrap);
+                    let named = ["uid", "id", "user_id"]
+                        .iter()
+                        .find_map(|key| user.get(*key))
+                        .and_then(|value| match value {
+                            Value::String(text) if !text.is_empty() => Some(text.clone()),
+                            Value::Number(number) => Some(number.to_string()),
+                            _ => None,
+                        });
+                    if named.is_some() {
+                        uid = named;
+                    }
+                }
+            }
+        }
+    }
+    if flow.uid_required && uid.as_deref().unwrap_or("").is_empty() {
+        return Err("the sign-in named no user (uid required)".to_owned());
+    }
+    outcome.uid = uid;
+    Ok(Some(outcome))
+}
+
+/// The user object inside an identity reply, unwrapped through the declared keys
+/// (`data.user` → try `data`, then `user` on it). Empty keys: the reply is the user.
+fn unwrap_user<'a>(info: &'a Value, keys: &[String]) -> &'a Value {
+    let mut current = info;
+    for key in keys {
+        match current.get(key) {
+            Some(next) if next.is_object() => current = next,
+            _ => break,
+        }
+    }
+    current
+}
+
+/// A device token's expiry in ms: `expires_at` (a date or epoch) then
+/// `expires_in` (seconds). `None` when the platform said neither.
+fn read_device_expiry(body: &Value) -> Option<u64> {
+    if let Some(at) = body.get("expires_at") {
+        if let Some(number) = at.as_u64() {
+            return Some(if number < 1_000_000_000_000 {
+                number * 1000
+            } else {
+                number
+            });
+        }
+    }
+    body.get("expires_in")
+        .and_then(Value::as_u64)
+        .filter(|seconds| *seconds > 0)
+        .map(|seconds| now_ms().saturating_add(seconds.saturating_mul(1000)))
+}
+
+/// A job token's expiry in ms: `expire_time`/`expires_at` (epoch ms) then
+/// `expires_in` (**milliseconds**, as the reference client reads it).
+fn read_job_expiry(body: &Value) -> Option<u64> {
+    for key in ["expire_time", "expires_at"] {
+        if let Some(number) = body.get(key).and_then(Value::as_u64).filter(|n| *n > 0) {
+            return Some(if number < 1_000_000_000_000 {
+                number * 1000
+            } else {
+                number
+            });
+        }
+    }
+    body.get("expires_in")
+        .and_then(Value::as_u64)
+        .filter(|ms| *ms > 0)
+        .map(|ms| now_ms().saturating_add(ms))
 }
 
 async fn begin_workbuddy(state: &GatewayContext) -> Result<(String, String), ApiError> {
@@ -1831,6 +3057,7 @@ async fn fetch_workbuddy_token(
         // again, which the console can drive.
         refresh_token: None,
         domain,
+        ..Default::default()
     }))
 }
 
@@ -1844,7 +3071,14 @@ async fn create_account(
     entry: &Pending,
     outcome: &Outcome,
 ) -> Result<Value, ApiError> {
-    create_account_at(state, &entry.platform, &entry.name, outcome).await
+    create_account_at(
+        state,
+        &entry.platform,
+        &entry.name,
+        outcome,
+        entry.target.as_ref(),
+    )
+    .await
 }
 
 /// Store a credential as an account.
@@ -1857,26 +3091,73 @@ async fn create_account_at(
     platform: &str,
     name: &str,
     outcome: &Outcome,
+    target: Option<&LoginTarget>,
 ) -> Result<Value, ApiError> {
     let account_id = new_id("sub_");
+    // A platform that issues a renewable job token (Qoder) stores the renewal
+    // endpoint beside the credential, so the generic refresh path can spend the
+    // refresh token exactly as the reference client does. Platforms without one
+    // keep the historical behaviour: no expiry claimed, re-login when refused.
+    //
+    // A device-token credential (device-only site, or a refused job trade on a
+    // deviceChat site) renews at the *device* endpoint instead, and its renewal
+    // body may carry extra fields (QwenWork `target:"c"`).
+    let provider = state.providers.get(platform);
+    let params = provider
+        .as_ref()
+        .and_then(|provider| provider.login_params.as_ref());
+    // Only a flow that actually ran the device machinery (a job endpoint or a
+    // declared device renewal endpoint) produces a device credential; a WorkBuddy
+    // or GLM outcome defaults to device_chat=true but is not one.
+    let device_credential = outcome.device_chat
+        && params.is_some_and(|params| {
+            params.device_refresh_endpoint.is_some()
+                || params.job_token_endpoint.is_some()
+                || params.device_only
+        });
+    let refresh_endpoint = if device_credential {
+        params.and_then(|params| params.device_refresh_endpoint.clone())
+    } else {
+        params.and_then(|params| params.refresh_endpoint.clone())
+    };
+    // An enterprise sign-in resolved its own openapi host: renewal must go there,
+    // never to the public site's endpoint.
+    let refresh_endpoint = match (&outcome.identity_host, &refresh_endpoint) {
+        (Some(host), Some(endpoint)) => url::Url::parse(endpoint)
+            .ok()
+            .map(|url| format!("{}{}", host.trim_end_matches('/'), url.path()))
+            .or_else(|| refresh_endpoint.clone()),
+        _ => refresh_endpoint.clone(),
+    };
+    let client_id = params.and_then(|params| params.client_id.clone());
     let credential = gateway_domain::StoredSubscriptionCredential {
         platform: platform.to_owned(),
         access_token: outcome.access_token.clone(),
         refresh_token: outcome.refresh_token.clone(),
-        // The platform does not report a lifetime; the main project observed
-        // about 27 days. Recording no expiry would hide that the token does
-        // die, so nothing is claimed here and the operator re-logs in when the
-        // upstream starts refusing.
-        expires_at: None,
-        token_endpoint: None,
-        client_id: None,
+        expires_at: outcome.expires_at,
+        token_endpoint: refresh_endpoint.clone(),
+        client_id,
         client_secret: None,
         // The account's domain travels in `scope`: it is not a secret, it must
         // reach the request as `X-Domain`, and reusing the existing slot avoids
         // one more field whose only user is one platform.
         scope: outcome.domain.clone(),
         allow_private: false,
-        token_json: false,
+        // A job-token renewal endpoint speaks JSON (`{refresh_token}`), not the
+        // RFC form; the flag makes the refresh reproduce that exact shape.
+        token_json: refresh_endpoint.is_some(),
+        chat_host: outcome.chat_host.clone(),
+        identity_host: outcome.identity_host.clone(),
+        uid: outcome.uid.clone(),
+        device_token: outcome.device_token.clone(),
+        refresh_extra: if device_credential {
+            outcome.refresh_extra.clone()
+        } else {
+            Default::default()
+        },
+        client_headers: outcome.client_headers.clone(),
+        package_auth: None,
+        package_ref: None,
     };
     let encrypted = state
         .vault
@@ -1891,7 +3172,7 @@ async fn create_account_at(
         platform: platform.to_owned(),
         name: name.to_owned(),
         status: "active".into(),
-        expires_at: None,
+        expires_at: outcome.expires_at,
         last_refresh_at: Some(now_ms()),
         last_refresh_error: None,
         linked_sources: 0,
@@ -1903,12 +3184,322 @@ async fn create_account_at(
         .store
         .create_subscription(&account, encrypted)
         .map_err(ApiError::storage)?;
-    Ok(serde_json::to_value(&account).unwrap_or(Value::Null))
+    // A successful authorization can save an account without binding it. Only
+    // the connection selected at start may be bound and synced here.
+    let connection_sync = bind_login_account(state, target, &account.id);
+    let connection_sync = crate::package_auth::sync_bound_models(state, connection_sync).await;
+    let model_sync = summarize_connection_sync(&connection_sync);
+    let mut value = serde_json::to_value(&account).unwrap_or(Value::Null);
+    if let Some(object) = value.as_object_mut() {
+        if let Some(sync) = connection_sync {
+            object.insert("connection_sync".into(), sync);
+        }
+    }
+    if let Some(object) = value.as_object_mut() {
+        object.insert(
+            "model_sync".into(),
+            serde_json::to_value(&model_sync).unwrap_or(Value::Null),
+        );
+    }
+    Ok(value)
+}
+
+/// Collapse the per-connection sync outcomes into the one sentence the login
+/// drawer shows. The wire shape predates connections; keeping it means the
+/// operator still gets "signed in, models synced/failed" without a legacy source
+/// in the middle.
+fn summarize_connection_sync(sync: &Option<Value>) -> ModelSyncOutcome {
+    let entries: Vec<&Value> = sync
+        .as_ref()
+        .and_then(|value| value.get("connections"))
+        .and_then(Value::as_array)
+        .map(|values| values.iter().collect())
+        .unwrap_or_default();
+    if entries.is_empty() {
+        return ModelSyncOutcome {
+            status: "unavailable",
+            source_id: String::new(),
+            model_count: 0,
+            error_code: Some("NO_PROVIDER_CONNECTION".to_owned()),
+        };
+    }
+    let mut status = "kept";
+    let mut model_count = 0;
+    let mut error_code = None;
+    let mut first_id = String::new();
+    for entry in entries {
+        if first_id.is_empty() {
+            if let Some(id) = entry.get("connection_id").and_then(Value::as_str) {
+                first_id = id.to_owned();
+            }
+        }
+        let Some(outcome) = entry.get("model_sync") else {
+            continue;
+        };
+        model_count += outcome
+            .get("model_count")
+            .and_then(Value::as_u64)
+            .unwrap_or(0) as usize;
+        match outcome.get("status").and_then(Value::as_str) {
+            Some("failed") => {
+                status = "sync_failed";
+                error_code = outcome
+                    .get("error_code")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+            }
+            Some("synced") if status != "sync_failed" => status = "synced",
+            _ => {}
+        }
+    }
+    ModelSyncOutcome {
+        status,
+        source_id: first_id,
+        model_count,
+        error_code,
+    }
+}
+
+/// Outcome of the post-login model pull, returned alongside the new account.
+///
+/// Deliberately not an `ApiError`: the credential was stored, and a failed refresh
+/// is a separate, retryable fact. Calling it an error would make the operator repeat
+/// a login that already succeeded.
+#[derive(Clone, Debug, serde::Serialize)]
+struct ModelSyncOutcome {
+    /// `synced` — at least one bound connection refreshed; `kept` — nothing to
+    /// sync (no models capability / static catalogue); `unavailable` — no
+    /// Provider connection exists for this platform yet; `sync_failed` — bound,
+    /// but every catalogue request failed.
+    ///
+    /// A plain `null` is never returned: "we did not try" and "we tried and it
+    /// failed" are different facts, and the console must not show either as a
+    /// successful sync.
+    status: &'static str,
+    /// First bound connection id. Wire-compatible name; no legacy source exists.
+    source_id: String,
+    model_count: usize,
+    /// Stable error code, so the console can explain the failure in its own words
+    /// rather than echoing an upstream sentence.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error_code: Option<String>,
+}
+
+/// A connection explicitly selected when the operator started signing in.
+#[derive(Debug, Clone)]
+pub(crate) struct LoginTarget {
+    id: String,
+    revision: i64,
+}
+
+impl LoginTarget {
+    pub(crate) fn resolve(
+        state: &GatewayContext,
+        id: Option<&str>,
+        provider: &str,
+        package: Option<(&str, &str, &str)>,
+    ) -> Result<Option<Self>, ApiError> {
+        let Some(id) = id else {
+            return Ok(None);
+        };
+        let connection = state
+            .store
+            .provider_connection(id)
+            .map_err(ApiError::storage)?
+            .ok_or_else(|| ApiError::new(404, "CONNECTION_NOT_FOUND"))?;
+        let matches = match package {
+            Some((name, version, digest)) => {
+                connection.implementation_kind == "package"
+                    && connection.package_name.as_deref() == Some(name)
+                    && connection.package_version.as_deref() == Some(version)
+                    && connection.package_sha256.as_deref() == Some(digest)
+            }
+            None => connection.implementation_kind == "first_party",
+        };
+        if !matches || connection.provider_id != provider {
+            return Err(ApiError::new(409, "LOGIN_CONNECTION_MISMATCH"));
+        }
+        Ok(Some(Self {
+            id: connection.id,
+            revision: connection.revision,
+        }))
+    }
+}
+
+/// Save an account independently of its binding. A stale target stays unbound;
+/// a login started without a target never modifies existing connections.
+pub(crate) fn bind_login_account(
+    state: &GatewayContext,
+    target: Option<&LoginTarget>,
+    account_id: &str,
+) -> Option<Value> {
+    let target = target?;
+    let bound = state
+        .store
+        .bind_provider_connection_login(&target.id, target.revision, account_id, now_ms())
+        .unwrap_or(false);
+    Some(json!({ "connections": [{ "connection_id": target.id,
+        "status": if bound { "bound" } else { "bind_failed" },
+    }] }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The enterprise host rules are the reference client's, byte for byte: a
+    /// wrong rewrite sends an enterprise token to the public site, which is the
+    /// one failure this whole mechanism exists to prevent.
+    #[test]
+    fn vpc_instance_names_resolve_as_the_cli_reads_them() {
+        let domain = "vpc.qoder.com.cn";
+        assert_eq!(vpc_instance_name("acme", domain).as_deref(), Some("acme"));
+        assert_eq!(
+            vpc_instance_name("acme.vpc.qoder.com.cn", domain).as_deref(),
+            Some("acme")
+        );
+        assert_eq!(
+            vpc_instance_name("https://acme-openapi.vpc.qoder.com.cn", domain).as_deref(),
+            Some("acme")
+        );
+        assert_eq!(
+            vpc_instance_name("acme-gateway.vpc.qoder.com.cn", domain).as_deref(),
+            Some("acme")
+        );
+        // Another domain, an IP, a path or a bad name names none.
+        assert_eq!(vpc_instance_name("acme.vpc.other.com", domain), None);
+        assert_eq!(vpc_instance_name("1.2.3.4", domain), None);
+        assert_eq!(
+            vpc_instance_name("https://acme.vpc.qoder.com.cn/x", domain),
+            None
+        );
+        assert_eq!(vpc_instance_name("-acme", domain), None);
+        assert_eq!(vpc_instance_name("", domain), None);
+    }
+
+    #[test]
+    fn enterprise_origins_refuse_anything_but_a_public_https_host() {
+        assert_eq!(
+            enterprise_origin("corp.example.com").as_deref(),
+            Some("https://corp.example.com")
+        );
+        assert_eq!(
+            enterprise_origin("https://corp.example.com/").as_deref(),
+            Some("https://corp.example.com")
+        );
+        assert_eq!(enterprise_origin("http://corp.example.com"), None);
+        assert_eq!(
+            enterprise_origin("https://user:pass@corp.example.com"),
+            None
+        );
+        assert_eq!(enterprise_origin("https://corp.example.com:8443"), None);
+        assert_eq!(enterprise_origin("https://corp.example.com/path"), None);
+        assert_eq!(enterprise_origin("https://1.2.3.4"), None);
+        assert_eq!(enterprise_origin("localhost"), None);
+        assert_eq!(enterprise_origin("box.internal"), None);
+        assert_eq!(enterprise_origin("nodots"), None);
+    }
+
+    #[test]
+    fn dedicated_hosts_take_the_first_label_suffix() {
+        assert_eq!(
+            first_label_host("https://foo.rdc.aliyuncs.com", "-openapi"),
+            "https://foo-openapi.rdc.aliyuncs.com"
+        );
+        assert_eq!(
+            first_label_host("https://foo.rdc.aliyuncs.com", "-gateway"),
+            "https://foo-gateway.rdc.aliyuncs.com"
+        );
+        // An IP keeps its origin, as the IDE's helper does.
+        assert_eq!(
+            first_label_host("https://1.2.3.4", "-openapi"),
+            "https://1.2.3.4"
+        );
+    }
+
+    /// The two expiry shapes differ in unit: a device token's expires_in is
+    /// seconds, a job token's is milliseconds. Reading one as the other claims an
+    /// expiry a thousand times off, which either refreshes constantly or never.
+    #[test]
+    fn device_and_job_expiries_use_their_own_units() {
+        let device = json!({ "expires_in": 3600 });
+        let device_ms = read_device_expiry(&device).unwrap();
+        let now = now_ms();
+        assert!(device_ms > now + 3_500_000 && device_ms < now + 3_700_000);
+        let job = json!({ "expires_in": 3_600_000 });
+        let job_ms = read_job_expiry(&job).unwrap();
+        assert!(job_ms > now + 3_500_000 && job_ms < now + 3_700_000);
+        // An epoch-ms expire_time is taken as-is; an epoch-second one scaled.
+        assert_eq!(
+            read_job_expiry(&json!({ "expire_time": 1_800_000_000_000u64 })),
+            Some(1_800_000_000_000)
+        );
+        assert_eq!(
+            read_job_expiry(&json!({ "expire_time": 1_800_000_000u64 })),
+            Some(1_800_000_000_000)
+        );
+        assert_eq!(read_device_expiry(&json!({})), None);
+    }
+
+    #[test]
+    fn identity_unwrap_walks_the_declared_keys() {
+        let info = json!({ "data": { "user": { "id": "u1", "email": "a@b.c" } } });
+        let keys = vec!["data".to_owned(), "user".to_owned()];
+        assert_eq!(unwrap_user(&info, &keys)["id"], json!("u1"));
+        // A missing key stops the walk rather than panicking.
+        assert_eq!(
+            unwrap_user(&info, &["data".to_owned(), "nope".to_owned()])["user"]["id"],
+            json!("u1")
+        );
+        // No keys: the reply is the user.
+        assert_eq!(
+            unwrap_user(&json!({ "uid": "u2" }), &[])["uid"],
+            json!("u2")
+        );
+    }
+
+    /// A login can succeed while the model refresh does not. Both facts must reach
+    /// the console: the account is usable, but an empty model list is not a silent
+    /// outcome. The response carries a distinct, machine-readable reason.
+    #[test]
+    fn a_post_login_model_failure_is_reported_without_failing_the_login() {
+        // A failed catalogue read is its own state, not "kept" with an error
+        // attached: the two used to be indistinguishable in the response.
+        let failed = ModelSyncOutcome {
+            status: "sync_failed",
+            source_id: "src_1".into(),
+            model_count: 5,
+            error_code: Some("UPSTREAM_TIMEOUT".into()),
+        };
+        let mut account = serde_json::json!({"id": "sub_1", "platform": "apk-wps"});
+        account["model_sync"] = serde_json::to_value(&failed).unwrap();
+        assert_eq!(account["id"], "sub_1", "the account still comes back");
+        assert_eq!(account["model_sync"]["status"], "sync_failed");
+        assert_eq!(account["model_sync"]["model_count"], 5);
+        assert_eq!(account["model_sync"]["error_code"], "UPSTREAM_TIMEOUT");
+
+        // A static catalogue is a normal outcome, not a failure.
+        let kept = ModelSyncOutcome {
+            status: "kept",
+            source_id: "src_2".into(),
+            model_count: 6,
+            error_code: None,
+        };
+        let value = serde_json::to_value(&kept).unwrap();
+        assert!(value.get("error_code").is_none());
+        assert_eq!(value["status"], "kept");
+
+        // No error code on a clean sync either.
+        let clean = ModelSyncOutcome {
+            status: "synced",
+            source_id: "src_3".into(),
+            model_count: 45,
+            error_code: None,
+        };
+        let value = serde_json::to_value(&clean).unwrap();
+        assert!(value.get("error_code").is_none());
+        assert_eq!(value["model_count"], 45);
+    }
 
     #[test]
     fn pending_entries_expire_and_cannot_be_replayed() {
@@ -1929,6 +3520,7 @@ mod tests {
                     name: "acct".into(),
                     outcome: None,
                     provider: None,
+                    target: None,
                 })
                 .await
                 .unwrap();
@@ -1960,6 +3552,7 @@ mod tests {
                         name: "acct".into(),
                         outcome: None,
                         provider: None,
+                        target: None,
                     })
                     .await
                     .unwrap();
@@ -1973,6 +3566,7 @@ mod tests {
                     name: "acct".into(),
                     outcome: None,
                     provider: None,
+                    target: None,
                 })
                 .await;
             assert!(overflow.is_err(), "the pending map must stay bounded");
@@ -1994,6 +3588,7 @@ mod tests {
                 name: "acct".into(),
                 outcome: None,
                 provider: None,
+                target: None,
             })
             .await
             .unwrap();

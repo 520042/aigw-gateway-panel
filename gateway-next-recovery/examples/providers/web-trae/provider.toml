@@ -1,9 +1,14 @@
-# base_url, name and models are copied from ../aigw2/providers/web-trae.toml.
-# `group` and `login` are this repo's classification of that platform.
+# Migrated from ../aigw2/providers/web-trae.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+#
+# Same login shape as apk-trae: one platform, two catalogue entries (the app build
+# and the web build), and the same authorize page pins the same callback. Splitting
+# the manifests keeps the two entries' model lists independent, which is the only
+# thing that actually differs between them.
 id = "web-trae"
-name = { default = "Trae SOLO（粘贴 Token）" }
+name = { default = "Trae SOLO（跳转登录）" }
 group = "client"
-login = "manual"
+login = "device"
 base_url = "https://trae-api-cn.mchost.guru"
 login_url = "https://www.trae.cn"
 plugin_id = "trae"
@@ -23,3 +28,37 @@ models = [
   "Qwen3.8-Flash",
   "Gemini-3.1-Pro-Preview",
 ]
+
+[login_params]
+# Reference: JeffHu0912-trae2api/internal/server/login.go:56-65 and
+# login.sh:59; autumnsentiment-Trae2api-cn/README.md:119 and web_login.py:325;
+# Agent2API .../providers/trae/vectors/trae-login-vectors.json:262.
+#
+# **Verified live 2026-11-22**: the authorize page validates `auth_callback_url`
+# with a regex (`^http://127.0.0.1:<port>/authorize$`) *before* rendering any login
+# UI. `http://localhost:18080/authorize` and any other path answer "登录失败 网络错误".
+# That is why the gateway binds its own loopback port instead of using its public
+# origin — see `crates/gateway-control/src/loopback.rs`.
+#
+# The callback carries the credential itself (`?refreshToken=…&userInfo=…&userJwt=…`),
+# not a code to exchange, so there is no `token_endpoint`: declaring one would send a
+# refresh token to an endpoint that does not exist.
+#
+# `group = "client"` and `login = "device"` are this repo's classification. The value
+# is an authorization page the official client itself uses, with its own public
+# client id, which is what makes this a client reverse proxy rather than an open API.
+loopback_path = "/authorize"
+redirect_param_names = ["auth_callback_url"]
+token_direct_callback = true
+authorize_endpoint = "https://www.trae.cn/authorization"
+client_id = "ono9krqynydwx5"
+# Every parameter the real client sends. The page refuses a request that is missing
+# them, and each value comes from the vector above (`auth_from=solo` for the SOLO
+# build this manifest describes).
+[login_params.auth_query]
+login_version = "1"
+auth_from = "solo"
+login_channel = "native_ide"
+plugin_version = "1.0.0"
+auth_type = "local"
+redirect = "0"

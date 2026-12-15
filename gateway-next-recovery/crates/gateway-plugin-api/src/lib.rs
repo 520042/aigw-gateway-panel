@@ -127,6 +127,29 @@ pub struct PluginCapabilities {
     /// for a single response.
     #[serde(default)]
     pub streaming_only: bool,
+    /// This platform has nothing to enumerate, so the catalogue is the fixed list
+    /// in the provider manifest.
+    ///
+    /// Reserved for a **platform fact**, and the bar for calling something a fact
+    /// is a recorded exclusion, not a failed attempt. Two legitimate cases:
+    ///
+    /// - The upstream has no chat endpoint at all (WPS: `chat_supported = false`).
+    /// - The model names are this adapter's own mode switches rather than entries
+    ///   in an upstream catalogue (Doubao's `CHAT_MODELS` dict, DeepSeek Web's
+    ///   `resolveDeepSeekChatOptions`, SCNet's constant `SCNet-Max`).
+    ///
+    /// What it must **not** be used for: "this build has not found the endpoint".
+    /// Setting it for WorkBuddy, Qoder and Xiaohuanxiong was wrong — all three do
+    /// serve a catalogue, at paths this repo had not learned (`/v3/config`,
+    /// `algo/api/v2/model/list`, `api/web/llm/v2/model_catalog`). See
+    /// `Provider::models_path` for how such a platform is described instead.
+    ///
+    /// Reference implementations put the same distinction in their own words;
+    /// Agent2API's `adapter.rs` records that two providers were wrongly declared
+    /// "no catalogue" twice and that a claim of absence must be able to explain how
+    /// the endpoint was excluded.
+    #[serde(default)]
+    pub static_models: bool,
     #[serde(default)]
     pub tool_calling: bool,
     #[serde(default)]
@@ -157,10 +180,21 @@ impl PluginCapabilities {
                 "tool_calling requires chat".into(),
             ));
         }
-        if self.vision && !self.chat {
-            return Err(PluginError::CapabilityConflict(
-                "vision requires chat".into(),
-            ));
+        // A capability is a promise that the host has a consumer for it. These
+        // three have no endpoint, no validation path and no UI: declaring one
+        // would put a capability in the catalogue that the gateway cannot honour.
+        // They are refused at load until the consumer exists, rather than being
+        // displayed as available.
+        for (name, declared) in [
+            ("embeddings", self.embeddings),
+            ("reranking", self.reranking),
+            ("vision", self.vision),
+        ] {
+            if declared {
+                return Err(PluginError::CapabilityConflict(format!(
+                    "{name} has no host consumer yet"
+                )));
+            }
         }
         if self.logs_sensitive_data {
             return Err(PluginError::SensitiveLoggingForbidden);
@@ -425,6 +459,24 @@ pub struct ProtocolProfile {
     pub chat_path: String,
     /// Path appended to the source base URL for the model list.
     pub models_path: String,
+    /// Where the ids sit in the model-list reply.
+    ///
+    /// The default reads `data[].id`, the OpenAI shape, which covers most
+    /// endpoints but is not universal: WorkBuddy answers `data.models[]` at
+    /// `/v3/config`, and Xiaohuanxiong nests its catalogue under
+    /// `data.categories[].models[]`. Declaring the shape is what lets a
+    /// manifest-only platform sync; declaring a shape the reply does not match
+    /// yields an explicit "no models" error rather than a silent empty list.
+    #[serde(default)]
+    pub models_shape: ModelCatalogShape,
+    /// This catalogue names models by display name or alias instead of `id`.
+    ///
+    /// Set when a platform's own catalogue is known to work that way. Without it,
+    /// an entry with no `id` fails the sync; with it, the entry is skipped and the
+    /// rest of the catalogue is still stored. Defaults to false so a genuinely
+    /// malformed reply keeps being reported rather than silently shrinking the list.
+    #[serde(default)]
+    pub models_tolerant: bool,
     #[serde(default)]
     pub auth_placement: AuthPlacement,
     /// Header name used when `auth_placement = "header"`.
@@ -436,10 +488,12 @@ pub struct ProtocolProfile {
     /// Static value for `api_version_header`.
     #[serde(default)]
     pub api_version: Option<String>,
-    /// Rename or relocate request body fields. Response validation is unchanged:
-    /// this is request preparation only, never response decoding.
+    /// Rename request body fields. This is independent of response decoding.
     #[serde(default)]
     pub request_fields: RequestFieldMap,
+    /// Project a non-streaming upstream JSON object onto known completion slots.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub response_fields: Option<ResponseFieldMap>,
     /// Fixed headers the upstream requires on every request.
     ///
     /// Some platforms gate on client metadata rather than a credential: a
@@ -467,14 +521,39 @@ pub struct ProtocolProfile {
     /// Whether this platform's remote agent may be told to proceed
     /// automatically, without the caller deciding.
     ///
-    /// Default false, and it must stay false unless an operator turns it on. A
-    /// platform whose task stream asks the *user* to approve a tool call is asking
-    /// a question this gateway has no business answering: replying "approve" on
-    /// their behalf is the gateway executing remote agent work, not relaying it.
-    /// Turning it on is therefore an explicit, per-source decision to accept that
-    /// the remote agent will act without confirmation.
+    /// **A manifest cannot set this to true.** It remains in the schema so older
+    /// manifests parse, but `true` is a load-time refusal (`validate`), and the
+    /// host passes a hardcoded `false` downstream. Answering a platform's
+    /// "approve this tool call?" on the caller's behalf is the gateway executing
+    /// remote agent work, not relaying it; that decision is not a plugin's to
+    /// make. A future host-level switch, if one is ever added, belongs in server
+    /// configuration with its own audit point.
     #[serde(default)]
     pub auto_approve_remote_actions: bool,
+}
+
+/// Where the model ids sit in a catalogue reply.
+///
+/// Named after the shape rather than the platform, because the shape is the
+/// portable fact: two platforms can share one and one platform can change its
+/// path without changing how ids are nested. Declaring it in the manifest keeps
+/// a manifest-only platform syncable without a compiled adapter for every
+/// catalogue format.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelCatalogShape {
+    /// `data[].id` — the OpenAI shape.
+    #[default]
+    OpenAiData,
+    /// `data.models[].id`, filtered to chat-capable entries (WorkBuddy `/v3/config`).
+    ModelsArray,
+    /// `data[].id` where `data` is itself the array (WorkBuddy enterprise call).
+    DataArray,
+    /// `data.categories[].models[].name` — the id is `name` (Xiaohuanxiong).
+    Categories,
+    /// `chat[]` entries with `key` + `display_name`; the id is the display name
+    /// with whitespace removed, which is the name the official client sends.
+    ChatDisplayName,
 }
 
 /// How canonical request fields are named in the upstream body.
@@ -505,16 +584,68 @@ pub struct RequestFieldMap {
     pub fixed: BTreeMap<String, String>,
 }
 
+/// Fixed destination slots for a text completion. Paths are bounded JSON
+/// pointers: `choices` and counters start at the root; content and finish
+/// reason start at each choice object. No expressions or arbitrary writes.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResponseFieldMap {
+    pub choices: String,
+    pub content: String,
+    pub finish_reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_tokens: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub completion_tokens: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total_tokens: Option<String>,
+}
+
+impl ResponseFieldMap {
+    fn validate(&self) -> Result<(), PluginError> {
+        for (name, path) in [
+            ("choices", Some(self.choices.as_str())),
+            ("content", Some(self.content.as_str())),
+            ("finish_reason", Some(self.finish_reason.as_str())),
+            ("prompt_tokens", self.prompt_tokens.as_deref()),
+            ("completion_tokens", self.completion_tokens.as_deref()),
+            ("total_tokens", self.total_tokens.as_deref()),
+        ] {
+            let Some(path) = path else { continue };
+            if path.len() > 256
+                || path.strip_prefix('/').is_none_or(|parts| {
+                    parts.split('/').count() > 8
+                        || parts.split('/').any(|part| {
+                            part.is_empty()
+                                || !part
+                                    .bytes()
+                                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+                        })
+                })
+            {
+                return Err(PluginError::InvalidField {
+                    field: format!("protocol_profile.response_fields.{name}"),
+                    reason: "expected 1–8 slash-prefixed JSON pointer segments (ASCII letters, digits, underscore or hyphen; max 256 bytes)".into(),
+                });
+            }
+        }
+        Ok(())
+    }
+}
+
 impl Default for ProtocolProfile {
     fn default() -> Self {
         Self {
             chat_path: "chat/completions".into(),
             models_path: "models".into(),
+            models_shape: ModelCatalogShape::default(),
+            models_tolerant: false,
             auth_placement: AuthPlacement::Bearer,
             auth_header: None,
             api_version_header: None,
             api_version: None,
             request_fields: RequestFieldMap::default(),
+            response_fields: None,
             fixed_headers: std::collections::BTreeMap::new(),
             builtin_id: None,
             signing: None,
@@ -527,6 +658,18 @@ impl ProtocolProfile {
     fn validate(&self) -> Result<(), PluginError> {
         validate_relative_path("protocol_profile.chat_path", &self.chat_path)?;
         validate_relative_path("protocol_profile.models_path", &self.models_path)?;
+        // Approving a remote agent's tool call is the gateway acting, not
+        // relaying. A manifest may describe how to reach a platform; it may not
+        // decide that the platform's agent can proceed without the caller. The
+        // field stays in the schema so an old manifest still parses, but `true`
+        // is a load-time refusal rather than an accepted opt-in.
+        if self.auto_approve_remote_actions {
+            return Err(PluginError::InvalidField {
+                field: "protocol_profile.auto_approve_remote_actions".into(),
+                reason: "remote agent actions require the caller; a manifest cannot approve them"
+                    .into(),
+            });
+        }
         if self.auth_placement == AuthPlacement::Header && self.auth_header.is_none() {
             return Err(PluginError::InvalidField {
                 field: "protocol_profile.auth_header".into(),
@@ -956,6 +1099,19 @@ impl PluginDescriptor {
         }
         self.model_policy.validate()?;
         self.protocol_profile.validate()?;
+        if let Some(fields) = &self.protocol_profile.response_fields {
+            if self.adapter_kind != AdapterKind::OpenAiCompatible
+                || self.protocol_profile.builtin_id.is_some()
+                || !self.capabilities.chat
+                || self.capabilities.streaming_only
+                || self.capabilities.tool_calling
+            {
+                return Err(PluginError::CapabilityConflict(
+                    "response_fields requires an OpenAI-compatible chat descriptor that supports non-streaming and declares no tool calling or built-in adapter".into(),
+                ));
+            }
+            fields.validate()?;
+        }
         for field in &self.log_fields {
             if looks_sensitive(field) {
                 return Err(PluginError::SensitiveLogField {
@@ -1357,6 +1513,36 @@ mod tests {
         ));
     }
 
+    /// A capability without a consumer is a false promise.
+    ///
+    /// The gateway has no embeddings/rerank/vision endpoint, validation or UI, so
+    /// a manifest declaring one must fail at load instead of appearing runnable
+    /// in the catalogue.
+    #[test]
+    fn capabilities_without_a_host_consumer_are_refused() {
+        for (name, set) in [
+            (
+                "embeddings",
+                (|cap: &mut PluginCapabilities| cap.embeddings = true)
+                    as fn(&mut PluginCapabilities),
+            ),
+            ("reranking", |cap: &mut PluginCapabilities| {
+                cap.reranking = true
+            }),
+            ("vision", |cap: &mut PluginCapabilities| cap.vision = true),
+        ] {
+            let mut d = descriptor();
+            set(&mut d.capabilities);
+            match d.validate() {
+                Err(PluginError::CapabilityConflict(reason)) => assert!(
+                    reason.contains(name),
+                    "the refusal must name the capability: {reason}"
+                ),
+                other => panic!("{name} must be refused, got {other:?}"),
+            }
+        }
+    }
+
     #[test]
     fn default_profile_matches_the_stock_openai_paths() {
         let profile = ProtocolProfile::default();
@@ -1366,6 +1552,28 @@ mod tests {
         assert!(profile.auth_header.is_none());
         // Omitting the table must behave exactly as before profiles existed.
         assert_eq!(descriptor().validate(), Ok(()));
+    }
+
+    /// A manifest cannot authorize a remote agent to act on the caller's behalf.
+    ///
+    /// The field is kept so old manifests parse, but `true` must fail at load:
+    /// letting a plugin decide this turns the gateway into the party executing
+    /// remote work, which is explicitly out of scope.
+    #[test]
+    fn a_manifest_cannot_approve_remote_agent_actions() {
+        let mut d = descriptor();
+        d.protocol_profile.auto_approve_remote_actions = true;
+        match d.validate() {
+            Err(PluginError::InvalidField { field, .. }) => assert_eq!(
+                field, "protocol_profile.auto_approve_remote_actions",
+                "the refusal must name the field"
+            ),
+            other => panic!("expected a field refusal, got {other:?}"),
+        }
+        // `false` stays valid, so an existing manifest that spells out the
+        // default is not broken by the tightening.
+        d.protocol_profile.auto_approve_remote_actions = false;
+        assert_eq!(d.validate(), Ok(()));
     }
 
     #[test]
@@ -1430,6 +1638,49 @@ mod tests {
         .unwrap();
         // Renaming a slot to its own canonical name stays a no-op, not a conflict.
         set(&|fields| fields.messages = Some("messages".into())).unwrap();
+    }
+
+    #[test]
+    fn response_fields_accept_only_bounded_pointers_and_compatible_adapters() {
+        let fields = |content: &str| ResponseFieldMap {
+            choices: "/data/choices".into(),
+            content: content.into(),
+            finish_reason: "/finished".into(),
+            prompt_tokens: Some("/usage/in".into()),
+            completion_tokens: None,
+            total_tokens: None,
+        };
+        let mut d = descriptor();
+        d.protocol_profile.response_fields = Some(fields("/blocks/0/text"));
+        d.validate().unwrap();
+        for bad in [
+            "", "/", "//x", "/a/", "$.text", "/a/*", "/a[0]", "/a~1b", "/a\n",
+        ] {
+            d.protocol_profile.response_fields = Some(fields(bad));
+            assert!(
+                matches!(d.validate(), Err(PluginError::InvalidField { .. })),
+                "{bad:?}"
+            );
+        }
+        for bad in ["/a".repeat(9), format!("/{}", "x".repeat(256))] {
+            d.protocol_profile.response_fields = Some(fields(&bad));
+            assert!(d.validate().is_err());
+        }
+        d.protocol_profile.response_fields = Some(fields("/text"));
+        for incompatible in [
+            (|d: &mut PluginDescriptor| d.capabilities.streaming_only = true)
+                as fn(&mut PluginDescriptor),
+            |d| d.capabilities.tool_calling = true,
+            |d| d.adapter_kind = AdapterKind::Builtin,
+            |d| d.protocol_profile.builtin_id = Some("anthropic".into()),
+        ] {
+            let mut candidate = d.clone();
+            incompatible(&mut candidate);
+            assert!(matches!(
+                candidate.validate(),
+                Err(PluginError::CapabilityConflict(_))
+            ));
+        }
     }
 
     #[test]

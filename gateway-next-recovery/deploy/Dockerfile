@@ -23,6 +23,7 @@ FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates sqlite3 \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=rust-build /build/target/release/gatewayd /usr/local/bin/gatewayd
+COPY --from=rust-build /build/target/release/gateway-provider-host /usr/local/bin/gateway-provider-host
 ENV GATEWAY_DATA_DIR=/data \
     GATEWAY_KEY_FILE=/data/secrets/master.key
 VOLUME ["/data"]

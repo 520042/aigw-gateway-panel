@@ -36,6 +36,9 @@ const upstream = createServer((req, res) => {
     machineId: req.headers['x-machine-id'] ?? null,
     conversationId: req.headers['x-conversation-id'] ?? null,
     ideName: req.headers['x-ide-name'] ?? null,
+    // The two WorkBuddy sites share one endpoint and are told apart by this header.
+    xDomain: req.headers['x-domain'] ?? null,
+    origin: req.headers.origin ?? null,
   };
   if (req.url.includes('/models')) {
     res.setHeader('content-type', 'application/json');
@@ -199,6 +202,35 @@ try {
   // Per-request ids still change every call — that is a separate requirement.
   assert.notEqual(seen.conversationId, firstIdentity.convId);
   pass('identity stays stable while per-request ids change');
+
+  // ---- The two WorkBuddy sites are told apart by X-Domain --------------------
+  // Both serve the same endpoint (copilot.tencent.com); only this header selects the
+  // site. The operator's complaint was "I picked the international site and landed
+  // on the domestic one", so the header is asserted rather than assumed from the
+  // manifest text.
+  const intl = await api('/sources', 'POST', {
+    name: 'workbuddy-intl', base_url: `http://127.0.0.1:${upstreamPort}`, auth_kind: 'bearer',
+    plugin_id: 'wb-gateway-intl', enabled: true, allow_private: true, models: ['auto'],
+    secret: `jwt-${randomBytes(8).toString('hex')}`,
+  });
+  assert.equal(intl.status, 201, JSON.stringify(intl.value));
+  const intlChat = await chat(`auto@${intl.value.id}`);
+  assert.equal(intlChat.status, 200, intlChat.body);
+  assert.equal(seen.xDomain, 'www.workbuddy.ai', JSON.stringify(seen));
+  assert.equal(seen.origin, 'https://www.workbuddy.ai', JSON.stringify(seen));
+  pass('the international site is selected by X-Domain and Origin');
+
+  // The domestic lane must NOT send it: a stray X-Domain would claim the wrong site.
+  assert.equal((await chat(`auto@${wb.value.id}`)).status, 200);
+  assert.equal(seen.xDomain, null, `domestic must not claim a site: ${JSON.stringify(seen)}`);
+  pass('the domestic site sends no X-Domain');
+
+  // A static catalogue cannot be synced: the platform has no model-list endpoint,
+  // and calling one was what made every sync report "upstream refused".
+  const synced = await api(`/sources/${intl.value.id}/sync`, 'POST', {});
+  assert.equal(synced.status, 409, JSON.stringify(synced.value));
+  assert.equal(synced.value.error.code, 'STATIC_MODEL_CATALOG');
+  pass('syncing a static-catalogue source is refused with its own reason');
 
   console.log(`RESULT ${checks} auth checks passed`);
 } finally {

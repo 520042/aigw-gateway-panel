@@ -220,11 +220,17 @@ impl CosySession {
     /// removed, matching the reference.
     pub fn headers(&self, body: &str, raw_url: &str, model_key: &str) -> Vec<(String, String)> {
         use md5::Md5;
+        // The signature covers only the URL path, never the query. The reference
+        // uses `urlparse(raw_url).path`; an earlier hand-rolled split kept
+        // `?Encode=1` in the path, which made every signed catalogue call fail with
+        // `Signature invalid` even though the chat path (no query) worked.
         let mut path = raw_url
             .split("://")
             .nth(1)
             .and_then(|rest| rest.split_once('/'))
-            .map(|(_, path)| format!("/{path}"))
+            .map(|(_, rest)| rest.split(['?', '#']).next().unwrap_or(""))
+            .filter(|path| !path.is_empty())
+            .map(|path| format!("/{path}"))
             .unwrap_or_else(|| "/".to_owned());
         if let Some(stripped) = path.strip_prefix("/algo") {
             path = stripped.to_owned();

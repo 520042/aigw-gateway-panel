@@ -84,6 +84,10 @@ pub struct InsightsResponse {
     pub window: WindowEcho,
     pub coverage: Coverage,
     pub models: Vec<ModelLoad>,
+    /// Traffic per caller label, busiest first. Includes an unnamed row when a
+    /// caller did not send `X-Magpie-Agent`, so the breakdown adds up to the
+    /// totals beside it.
+    pub agents: Vec<AgentLoad>,
     /// Most recent calls in the window, newest first. Deliberately small: this
     /// feeds a strip of bars, not a table.
     pub calls: Vec<CallSummary>,
@@ -130,6 +134,38 @@ pub struct ModelLoad {
     /// Highest concurrency this process has seen for this model. Not a capacity:
     /// the gateway imposes no per-model limit, so there is no honest denominator.
     pub peak_in_flight: u64,
+    /// Prompt size with the two reporting conventions reconciled (see `Usage`).
+    pub prompt_tokens: u64,
+    /// Prompt tokens the upstream served from its cache.
+    pub cache_read_tokens: u64,
+    /// Prompt tokens the upstream wrote into its cache (Anthropic families only).
+    pub cache_write_tokens: u64,
+    /// `cache_read / prompt`, or `null` when no source reported a cache count —
+    /// "nobody said" must not be rendered as "0% hit".
+    pub cache_hit_rate: Option<f64>,
+    /// Money summed over the calls that had a price, in US$.
+    pub cost_usd: f64,
+    /// Calls that had a price. Below `calls`, the sum is a floor, and the console
+    /// says so instead of presenting it as the whole bill.
+    pub priced_calls: u64,
+}
+
+/// One caller label's traffic in the window.
+#[derive(Debug, Serialize)]
+pub struct AgentLoad {
+    /// The `X-Magpie-Agent` value, or `null` for calls that named none.
+    pub agent: Option<String>,
+    pub calls: u64,
+    pub succeeded: u64,
+    pub failed: u64,
+    pub cancelled: u64,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cache_read_tokens: u64,
+    /// Money over this caller's priced calls, in US$.
+    pub cost_usd: f64,
+    pub priced_calls: u64,
+    pub last_at: u64,
 }
 
 #[derive(Debug, Serialize)]
@@ -149,6 +185,33 @@ pub struct Totals {
     pub succeeded: u64,
     pub failed: u64,
     pub cancelled: u64,
+    /// Sum of the per-model reconciled prompt sizes.
+    pub prompt_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub cache_write_tokens: u64,
+    /// Whole-window hit rate; `null` when no source reported a cache count.
+    pub cache_hit_rate: Option<f64>,
+    pub cost_usd: f64,
+    pub priced_calls: u64,
+}
+
+/// Rounded to four decimals so the JSON stays readable; a rate is a ratio, not a
+/// measurement with more precision than the token counts carry.
+fn ratio(read: u64, prompt: u64) -> f64 {
+    if prompt == 0 {
+        return 0.0;
+    }
+    ((read as f64 / prompt as f64) * 10_000.0).round() / 10_000.0
+}
+
+fn hit_rate(reported: u64, read: u64, prompt: u64) -> Option<f64> {
+    (reported > 0).then(|| ratio(read, prompt))
+}
+
+/// Six decimals: below a micro-dollar the number is louder than the token counts
+/// it came from.
+fn round_money(value: f64) -> f64 {
+    (value * 1_000_000.0).round() / 1_000_000.0
 }
 
 pub async fn insights(
@@ -173,6 +236,25 @@ pub async fn insights(
         .store
         .request_insights(since, until)
         .map_err(ApiError::storage)?;
+    let agents = state
+        .store
+        .request_agents(since, until)
+        .map_err(ApiError::storage)?
+        .into_iter()
+        .map(|row| AgentLoad {
+            agent: (!row.agent.is_empty()).then_some(row.agent),
+            calls: row.calls,
+            succeeded: row.succeeded,
+            failed: row.failed,
+            cancelled: row.cancelled,
+            input_tokens: row.input_tokens,
+            output_tokens: row.output_tokens,
+            cache_read_tokens: row.cache_read_tokens,
+            cost_usd: round_money(row.cost_usd),
+            priced_calls: row.priced_calls,
+            last_at: row.last_at,
+        })
+        .collect();
     let coverage = state
         .store
         .request_coverage(since, until)
@@ -205,6 +287,16 @@ pub async fn insights(
                 last_at: row.last_at,
                 in_flight,
                 peak_in_flight,
+                prompt_tokens: row.prompt_tokens,
+                cache_read_tokens: row.cache_read_tokens,
+                cache_write_tokens: row.cache_write_tokens,
+                cache_hit_rate: hit_rate(
+                    row.cache_reported,
+                    row.cache_read_tokens,
+                    row.prompt_tokens,
+                ),
+                cost_usd: round_money(row.cost_usd),
+                priced_calls: row.priced_calls,
             }
         })
         .collect();
@@ -227,6 +319,12 @@ pub async fn insights(
             last_at: 0,
             in_flight: *in_flight,
             peak_in_flight: *peak,
+            prompt_tokens: 0,
+            cache_read_tokens: 0,
+            cache_write_tokens: 0,
+            cache_hit_rate: None,
+            cost_usd: 0.0,
+            priced_calls: 0,
         });
     }
     // Running models first, then by traffic. The page is about the present.
@@ -241,11 +339,24 @@ pub async fn insights(
         .store
         .real_successes(since, until)
         .map_err(ApiError::storage)?;
+    let prompt_tokens: u64 = models.iter().map(|model| model.prompt_tokens).sum();
+    let cache_read_tokens: u64 = models.iter().map(|model| model.cache_read_tokens).sum();
+    // A model only contributes to "was it reported" when it had traffic; live-only
+    // entries carry zeros and no report.
+    let cache_was_reported = models
+        .iter()
+        .any(|model| model.calls > 0 && model.cache_hit_rate.is_some());
     let totals = Totals {
         calls: models.iter().map(|model| model.calls).sum(),
         succeeded: models.iter().map(|model| model.succeeded).sum(),
         failed: models.iter().map(|model| model.failed).sum(),
         cancelled: models.iter().map(|model| model.cancelled).sum(),
+        prompt_tokens,
+        cache_read_tokens,
+        cache_write_tokens: models.iter().map(|model| model.cache_write_tokens).sum(),
+        cache_hit_rate: cache_was_reported.then(|| ratio(cache_read_tokens, prompt_tokens)),
+        cost_usd: round_money(models.iter().map(|model| model.cost_usd).sum()),
+        priced_calls: models.iter().map(|model| model.priced_calls).sum(),
     };
     let calls = window_records
         .into_iter()
@@ -290,6 +401,7 @@ pub async fn insights(
             rows: coverage.in_window,
         },
         models,
+        agents,
         calls,
         totals,
         real_successes,

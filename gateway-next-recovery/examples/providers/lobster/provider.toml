@@ -3,7 +3,7 @@
 id = "lobster"
 name = { default = "网易 Lobster AI（有道龙虾）" }
 group = "client"
-login = "manual"
+login = "device"
 base_url = "https://lobsterai-server.youdao.com/api/proxy/v1"
 login_url = "https://lobsterai.youdao.com/portal#/login"
 plugin_id = "openai-compatible"
@@ -15,3 +15,46 @@ models = [
   "kimi-k2.7-code",
   "qwen3.8-max",
 ]
+
+[login_params]
+# Reference: xinxinshuhao-create-lobsterai2api/cmd/login/main.go:9, 35-37, 178-230,
+# 262-294.
+#
+# Protocol: the portal's own login page, opened with
+#   `{portal}#/login?source=electron&redirect_uri=http://127.0.0.1:<port>/auth/callback&state=…`
+# The page validates that `redirect_uri` is exactly `http://127.0.0.1:<port>/auth/callback`
+# (`main.go:223`), so the gateway binds that port itself. The redirect carries
+# `?code=…&state=…`, which is then exchanged at `POST {server}/api/auth/exchange` as
+# **JSON** with four fields beyond the code:
+#   authCode      the code from the redirect
+#   firstKeyfrom  when the portal was entered, in unix milliseconds
+#   latestKeyfrom when the exchange happens, in unix milliseconds
+#   uuid          a per-client identifier
+#   version       the desktop client version
+#
+# None of `uuid`/`version` can be derived from the callback — they are protocol
+# constants of the desktop client, which is why they are declared here rather than
+# hard-coded in the gateway. `firstKeyfrom`/`latestKeyfrom` are the two ends of one
+# login, so the exchange takes one from the flow's start time.
+loopback_path = "/auth/callback"
+redirect_param_names = ["redirect_uri"]
+authorize_endpoint = "https://lobsterai.youdao.com/portal#/login"
+token_endpoint = "https://lobsterai-server.youdao.com/api/auth/exchange"
+
+# The portal is a hash-routed SPA (`/portal#/login`), so the whole login query goes
+# after the `#`: a fragment is never sent to the server, and the router reads it from
+# the browser. The gateway recognises a fragment that starts with `/` and writes the
+# parameters there instead of into the real query string.
+[login_params.auth_query]
+source = "electron"
+
+[login_params.code_exchange]
+body_encoding = "json"
+code_field = "authCode"
+redirect_field = "redirect_uri"
+send_grant_type = false
+camel_case_fields = true
+extra_timestamp_ms = ["latestKeyfrom"]
+extra_started_at_ms = ["firstKeyfrom"]
+[login_params.code_exchange.extra]
+version = "0.1.0"

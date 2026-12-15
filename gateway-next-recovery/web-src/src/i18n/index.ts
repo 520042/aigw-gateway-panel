@@ -22,10 +22,17 @@ export function statusLabel(status: string, t: Translator): string {
     windows_dpapi: 'dpapi', aes_256_gcm: 'aesGcm', aes256gcm_key_file: 'aesGcm', untested: 'statusUnverified',
     auth_error: 'authFailed', running: 'running', text_chat_only: 'textOnly',
     reachable: 'statusReachable', path_error: 'statusPathError', unreachable: 'statusUnreachable',
-    active: 'statusActive', expiring: 'statusExpiring', expired: 'statusExpired', invalid: 'statusInvalid',
+    active: 'statusActive', expiring: 'statusExpiring', expired: 'statusExpired', invalid: 'statusInvalid', stale: 'statusStale',
     unknown: 'statusUnknown',
     subscriptions_no_real_platform: 'subscriptionsGenericOnly', request_history_latest_200: 'recent200',
+    // Retired: hooks now run in an isolated host. Kept mapped so an older
+    // server's payload still renders a sentence instead of a raw code.
     plugins_descriptor_only: 'pluginRuntimeLimit',
+    // Retired together with the page container: a package page does run now.
+    plugin_page_and_agent_not_rendered: 'pluginPageScope',
+    plugin_agent_runtime_not_executed: 'pluginAgentScope',
+    plugin_routing_strategies_not_executed: 'pluginRoutingScope',
+    plugin_strategies_out_of_process: 'pluginStrategyScope',
   };
   return keys[status.toLowerCase()] ? t(keys[status.toLowerCase()]) : status;
 }

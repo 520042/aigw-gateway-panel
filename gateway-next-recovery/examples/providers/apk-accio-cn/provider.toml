@@ -3,7 +3,41 @@
 id = "apk-accio-cn"
 name = { default = "Accio 大陆站（阿里 Phoenix）" }
 group = "client"
-login = "manual"
+login = "device"
 base_url = "https://phoenix-gw.alibaba.com/api/adk/llm"
 login_url = "https://www.accio-ai.com"
 plugin_id = "accio"
+
+[login_params]
+# Reference: Agent2API .../providers/accio/oauth.rs:1-56 (protocol header) and
+# accio/endpoints.rs:44,67,174-186.
+#
+# Protocol: a PKCE authorization-code flow against the platform's own login page.
+#   1. open `{login_base}/login?return_url=<loopback>&state=…&code_challenge=…
+#      &code_challenge_method=S256&client_id=accio-work`
+#   2. the page appends `?code=…&state=…` to `return_url` and navigates back
+#   3. POST `{gateway}/api/oauth/token` as **JSON** with `{code, codeVerifier,
+#      clientId, redirectUri}` → `{accessToken, refreshToken, expiresAt}`
+#
+# Two things make this a loopback flow: the `return_url` must be a loopback address,
+# and the platform's own client falls back to `/auth/callback` on a local server
+# (its first choice is the `accio://` custom scheme, which a server-side gateway
+# cannot receive). Verified against the reference implementation, not by guessing.
+#
+# The exchange is JSON and camelCase, and takes exactly four fields with **no**
+# `grant_type` — a form post there is answered as malformed, which reads like a
+# rejected login.
+loopback_path = "/auth/callback-accio"
+redirect_param_names = ["return_url"]
+authorize_endpoint = "https://www.accio-ai.com/login"
+token_endpoint = "https://phoenix-gw.alibaba.com/api/oauth/token"
+client_id = "accio-work"
+
+[login_params.code_exchange]
+body_encoding = "json"
+code_field = "code"
+verifier_field = "code_verifier"
+redirect_field = "redirect_uri"
+client_id_field = "client_id"
+send_grant_type = false
+camel_case_fields = true

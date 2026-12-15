@@ -1,40 +1,6 @@
-.conversation { margin-block: 16px; max-height: 640px; overflow-y: auto; }
-.conversation-message { min-width: 0; padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-subtle); }
-.conversation-user { border-left: 3px solid var(--accent); }
-.conversation-message > strong { color: var(--accent-text); font-size: 11px; }
-.conversation-message > pre { margin-top: 8px; font-size: 12px; line-height: 1.8; }
-.tool-card { min-width: 0; margin-top: 12px; padding: 12px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--code); }
-.tool-card pre { margin-block: 10px; max-height: 240px; overflow: auto; font-size: 11px; }
-.tool-card textarea { min-height: 80px; }
-.manual-tools { margin-block: 16px; }
-/* Two columns, from one breakpoint up, and never a third.
-   `auto-fit` used to choose the column count, which made the card width
-   non-monotonic: a 1536px window gave two 620px cards, and a *wider* 1680px
-   window gave three 456px cards — the card lost 26% because the window grew.
-   The page itself is capped at 1450px, so a third column can never be
-   comfortable there anyway. One breakpoint keeps width a function of window
-   width in one direction only. */
-.source-grid { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 16px; }
-@media (min-width: 940px) { .source-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-.plugin-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); align-items: start; gap: 16px; }
-.plugin-card { display: flex; flex-direction: column; gap: 14px; background: var(--gradient-surface); }
-.plugin-header { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
-.plugin-card .hint { display: flex; align-items: flex-start; gap: 7px; margin: 0; }
-.plugin-card .hint svg { flex-shrink: 0; margin-top: 2px; }
-/* An unsupported capability reads as absent, not as a failure: a plugin that
-   does not claim vision is behaving correctly. */
-.model-chip-off code { color: var(--muted); }
-.plugin-skipped { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; list-style: none; padding: 0; }
-.plugin-skipped li { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-subtle); }
-.plugin-skipped code { font-size: 11px; word-break: break-word; }
-.source-card { display: flex; flex-direction: column; gap: 14px; background: var(--gradient-surface); }
-.source-card-header { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
-.source-icon { width: 35px; height: 35px; flex-shrink: 0; background: var(--accent-soft); color: var(--accent-text); border: 1px solid var(--border); border-radius: 10px; display: grid; place-items: center; box-shadow: var(--glow-accent); }
-.source-identity { flex: 1; min-width: 0; }
-.source-identity h2 { margin-bottom: 3px; }
-.source-identity code { font-size: 11px; color: var(--muted); word-break: break-word; }
-.source-meta { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 11px; color: var(--muted); }
-/* One model per row, full width, and the card grows to fit.
+.conversation { margin-block: 16px; max-height: 640px; overflow-y: auto; }.plugin-card .hint { display: flex; align-items: flex-start; gap: 7px; margin: 0; }
+.plugin-card .hint svg { flex-shrink: 0; margin-top: 2px; }.source-card { display: flex; flex-direction: column; gap: 14px; background: var(--gradient-surface); }
+.source-card-header { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }/* One model per row, full width, and the card grows to fit.
    A wrapping chip strip could not hold a two-line verification block: the same
    row measured 289px for one model and 61px for the next, and a three-model
    list needed an inner 140px scroller — a scrollbar inside a card that itself
@@ -45,22 +11,26 @@
    own column, so the status sits beside the model name where the eye compares
    rows, and only the detail line takes the full width. A fixed name column left
    a 190px gutter between a 4-character model name and its verdict. */
-.model-list { display: flex; flex-direction: column; gap: 8px; }
+/* A source can expose thirty models. Stacked one per row it stretched the card to
+   several hundred pixels and left the neighbouring card mostly empty, so the list
+   scrolls inside a bounded box and lays out in columns. `overscroll-behavior`
+   stops the page from continuing to scroll once the list reaches its end. */
+.model-list { display: flex; flex-direction: column; gap: 8px; }.model-list-tools .hint { flex: none; white-space: nowrap; }.model-list-bounded { max-height: 260px; overflow-y: auto; overscroll-behavior: contain; padding-right: 4px; }
+.model-page-controls { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px; padding: 4px 8px 8px; }
+.model-list-bounded .model-row { padding: 6px 9px; }
 .model-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 5px 10px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-subtle); }
 .model-row > code { flex: none; padding: 2px 7px; background: var(--code); color: var(--accent-text); border: 1px solid var(--border); border-radius: 5px; font-size: 11px; max-width: 100%; word-break: break-word; }
 .model-row > .stack { display: contents; }
 .model-row .badges { flex: none; align-items: baseline; }
+/* The price sits at the row's far edge: it is reference data, not a status. */
+.model-row .model-price { flex: none; margin-left: auto; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .model-row .hint { flex: 1 1 100%; display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 2px 16px; }
 .model-row .hint > span { min-width: 0; word-break: break-word; }
 /* A request id is ~32 characters of fixed-width text. Sharing a column with
    the "请求 ID:" label pushed it onto its own line at every card width, so the
    line exists only to say "Request ID:" on one row and show it on the next.
    The .block marker is the component's own signal for a full-width line. */
-.model-row .hint > .block { grid-column: 1 / -1; }
-.source-actions { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; border-top: 1px solid var(--border); padding-top: 13px; }
-.source-test { display: flex; gap: 7px; align-items: center; min-width: 0; max-width: 100%; }
-.source-test select { width: 165px; font-size: 11px; padding: 6px; }
-.source-test .button { flex-shrink: 0; }
+.model-row .hint > .block { grid-column: 1 / -1; }.source-test .button { flex-shrink: 0; }
 .key-create { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); align-items: center; gap: 22px; }
 .key-create > .notice { grid-column: 1 / -1; }
 .key-create h2 { margin-bottom: 7px; }
@@ -73,16 +43,8 @@
 .key-main > svg { color: var(--accent-text); }
 .key-main > .badge { align-self: flex-start; }
 .key-identity { min-width: 0; flex: 1; }
-.key-identity p { display: flex; flex-wrap: wrap; gap: 5px 12px; margin-top: 4px; font-size: 10px; color: var(--muted); }
-/* Usage summary: two separate groups, so they never run together. */
-.key-usage { display: flex; flex-wrap: wrap; gap: 6px 20px; margin-top: 10px; font-size: 11px; color: var(--muted); }
-.key-usage strong { color: var(--text); font-weight: 600; }
-.key-limit-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); align-items: start; gap: 10px 14px; margin-top: 12px; }
-.key-limit-form > .button { justify-self: start; min-height: 34px; }
-.key-limit-form > .notice { grid-column: 1 / -1; margin: 0; }
-.endpoint-panel { max-width: 800px; }
-.endpoint-panel h2 { margin-bottom: 12px; }
-.endpoint-panel .hint { margin-top: 10px; }
+.key-identity p { display: flex; flex-wrap: wrap; gap: 5px 12px; margin-top: 4px; font-size: 10px; color: var(--muted); }.key-limit-form > .button { justify-self: start; min-height: 34px; }
+.key-limit-form > .notice { grid-column: 1 / -1; margin: 0; }.endpoint-panel .hint { margin-top: 10px; }
 .table-scroll { position: relative; overflow-x: auto; max-width: 100%; border-radius: 7px; }
 table { border-collapse: collapse; width: 100%; text-align: left; font-size: 11px; }
 th { font-weight: 500; color: var(--accent-text); background: var(--accent-soft); border-top: 1px solid var(--border); padding: 9px 10px; white-space: nowrap; }
@@ -100,46 +62,76 @@ tbody tr:last-child td { border-bottom: 0; }
 .search-field input { padding-left: 34px; font-size: 12px; }
 .filter-bar > select { width: 150px; font-size: 12px; }
 .table-footer { padding-top: 14px; border-top: 1px solid var(--border); margin-top: 8px; }
+/* The history table has eight columns. With auto layout the status badge and
+   the details button shrank below their own text at narrow desktop widths, so
+   "已取消" wrapped one character per line. Fixed percentages give every column
+   a floor, and the two text-shaped columns never wrap.
+   The compact layout (TTFB and usage move to the details dialog) keeps six
+   columns and starts below 1100px, which is also where browser zoom lands:
+   1280px at 125% is a 1024px CSS viewport. */
+.activity-table table { table-layout: fixed; }
+.activity-table[data-layout="full"] table { min-width: 780px; }
+.activity-table[data-layout="full"] th:nth-child(1) { width: 16%; }
+.activity-table[data-layout="full"] th:nth-child(2) { width: 26%; }
+.activity-table[data-layout="full"] th:nth-child(3) { width: 10%; }
+.activity-table[data-layout="full"] th:nth-child(4) { width: 10%; }
+.activity-table[data-layout="full"] th:nth-child(5) { width: 10%; }
+.activity-table[data-layout="full"] th:nth-child(6) { width: 10%; }
+.activity-table[data-layout="full"] th:nth-child(7) { width: 11%; }
+.activity-table[data-layout="full"] th:nth-child(8) { width: 7%; }
+.activity-table[data-layout="compact"] table { min-width: 600px; }
+.activity-table[data-layout="compact"] th:nth-child(1) { width: 20%; }
+.activity-table[data-layout="compact"] th:nth-child(2) { width: 30%; }
+.activity-table[data-layout="compact"] th:nth-child(3) { width: 12%; }
+.activity-table[data-layout="compact"] th:nth-child(4) { width: 12%; }
+.activity-table[data-layout="compact"] th:nth-child(5) { width: 16%; }
+.activity-table[data-layout="compact"] th:nth-child(6) { width: 10%; }
+.activity-table td[data-column="status"], .activity-table td[data-column="actions"] { white-space: nowrap; }
+.activity-table .badge { white-space: nowrap; }
+.activity-table .request-id { max-width: 100%; }
+.activity-table td[data-column="actions"] .button { padding-inline: 8px; }
 .detail-list { display: flex; flex-direction: column; gap: 0; }
 .detail-list > div { display: grid; grid-template-columns: minmax(100px, .8fr) minmax(0, 1.2fr); gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--border); }
 .detail-list dt { font-size: 12px; color: var(--muted); }
 .detail-list dd { margin: 0; font-size: 12px; word-break: break-word; }
+/* One row per outbound attempt. Compact on purpose: a retry chain is read by
+   scanning position/status/source, not by reading sentences. */
+.attempt-list { display: flex; flex-direction: column; gap: 5px; margin: 0; padding: 0; list-style: none; }
+.attempt-list li { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); font-size: 11px; }
+.attempt-list li .mono { margin-left: auto; }
 @media (max-width: 1150px) { .key-create { grid-template-columns: minmax(0, 1fr); gap: 14px; } .key-main { flex-wrap: wrap; } .key-main > .actions { margin-left: auto; } }
 @media (max-width: 1000px) { .response-panel .empty-state { padding-block: 32px; } }
+/* Below this width even the six-column compact table would scroll: the sidebar
+   still takes 208px until 760px. The history becomes one card per request with
+   three fields per row; the id and model keep the full width because they are
+   the two values an operator scans. */
+@media (max-width: 900px) {
+  .activity-table { overflow: visible; min-width: 0; }
+  /* `[data-layout]` matches the compact table rule's specificity; without it
+     the 600px table floor survived into the card layout and overflowed a phone. */
+  .activity-table[data-layout] table, .activity-table tbody { display: block; min-width: 0; }
+  .activity-table thead { display: none; }
+  .activity-table tbody > tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 14px; padding: 12px 0; border-bottom: 1px solid var(--border); }
+  .activity-table td { display: grid; align-content: start; justify-items: start; gap: 3px; padding: 0; border: 0; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+  .activity-table td::before { content: attr(data-label); font-size: 10px; font-weight: 500; color: var(--muted); }
+  .activity-table td[data-column="request-id"],
+  .activity-table td[data-column="model"] { grid-column: 1 / -1; }
+  .activity-table .request-id { max-width: 100%; white-space: normal; overflow: visible; }
+  .activity-table .table-model, .activity-table .table-sub { min-width: 0; max-width: 100%; margin-top: 0; }
+  .activity-table .badge, .activity-table .button { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+  .activity-table .button { min-height: 36px; }
+}
 @media (max-width: 520px) {
   .source-card-header { display: grid; grid-template-columns: 35px minmax(0, 1fr); align-items: start; }
-  .source-card-header .badges { grid-column: 2; margin-left: 0; justify-content: flex-start; }
-  .source-test { width: 100%; }
-  .source-test select { width: auto; flex: 1; }
-  .key-main > .actions { width: 100%; margin-left: 30px; }
+  .source-card-header .badges { grid-column: 2; margin-left: 0; justify-content: flex-start; }  .key-main > .actions { width: 100%; margin-left: 30px; }
   .key-create-form { flex-direction: column; align-items: stretch; }
   .filter-bar { flex-wrap: wrap; }
   .filter-bar .search-field { flex-basis: 100%; }
   .filter-bar > select { width: 100%; }
-  .activity-table { overflow: visible; min-width: 0; }
-  .activity-table table, .activity-table tbody { display: block; min-width: 0; }
-  .activity-table thead { display: none; }
-  .activity-table tbody > tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 14px 0; border-bottom: 1px solid var(--border); }
-  .activity-table td { display: grid; align-content: start; justify-items: start; gap: 4px; padding: 0; border: 0; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
-  .activity-table td::before { content: attr(data-label); font-size: 10px; font-weight: 500; color: var(--muted); }
-  .activity-table td[data-column="request-id"],
-  .activity-table td[data-column="model"],
+  .activity-table tbody > tr { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .activity-table td[data-column="created"],
   .activity-table td[data-column="actions"] { grid-column: 1 / -1; }
-  .activity-table .request-id { max-width: 100%; white-space: normal; overflow: visible; }
-  .activity-table .table-model, .activity-table .table-sub { min-width: 0; max-width: 100%; margin-top: 0; }
-  .activity-table .badge, .activity-table .button { min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
-  .activity-table .button { min-height: 36px; }
-}
-
-/* Category disclosures on the plugins page. The inventory is grouped by lane so
-   the page states what it contains instead of printing one flat grid; only the
-   lane being worked on expands. */
-.category-panel { display: flex; flex-direction: column; gap: 14px; }
-.category-toggle { display: flex; align-items: center; gap: 10px; width: 100%; padding: 0; border: 0; background: none; color: var(--text); text-align: left; cursor: pointer; }
-.category-toggle:hover h2 { color: var(--accent-text); }
-.category-toggle .category-hint { margin-left: auto; font-size: 11px; text-align: right; max-width: 46ch; }
-/* A folded-heading hint must keep a readable width: as an `auto` grid column it
+}/* A folded-heading hint must keep a readable width: as an `auto` grid column it
    collapsed to one character per line. */
 .section-heading > .hint { flex-shrink: 0; white-space: nowrap; }
 @media (max-width: 760px) {
@@ -148,23 +140,15 @@ tbody tr:last-child td { border-bottom: 0; }
   .section-heading > .hint { white-space: normal; flex-shrink: 1; }
 }
 .category-chevron { color: var(--muted); transition: transform 140ms ease; }
-.category-chevron.open { transform: rotate(90deg); }
-@media (max-width: 760px) { .category-toggle { flex-wrap: wrap; } .category-toggle .category-hint { margin-left: 26px; max-width: 100%; text-align: left; } }
-
-/* Platform catalogue: the KPI row and the per-group card grid. */
-.provider-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
-.provider-kpis > div { display: flex; flex-direction: column; gap: 2px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--gradient-surface); }
-.provider-kpis strong { font-size: 22px; font-weight: 650; font-variant-numeric: tabular-nums; }
-.provider-kpis span { font-size: 11px; color: var(--muted); }
-/* Cards, not rows: a platform is chosen by scanning names, and a two-column grid
+.category-chevron.open { transform: rotate(90deg); }/* Cards, not rows: a platform is chosen by scanning names, and a two-column grid
    reads faster than a list when the names carry the decision. */
 /* Fixed column counts, not `auto-fit`. With auto-fit the number of columns
    changes at an arbitrary container width, so two cards can become three when the
    window grows by ten pixels — the "jumping" the operator called untidy. One
    breakpoint makes the change happen once, at a width that was chosen. */
-.provider-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.provider-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: stretch; }
 @media (max-width: 900px) { .provider-grid { grid-template-columns: minmax(0, 1fr); } }
-.provider-card { display: flex; flex-direction: column; gap: 8px; padding: 14px; }
+.provider-card { display: flex; flex-direction: column; gap: 8px; padding: 14px; height: 100%; }
 .provider-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; min-width: 0; }
 .provider-identity { min-width: 0; }
 .provider-identity h3 { margin-bottom: 2px; }
@@ -175,10 +159,7 @@ tbody tr:last-child td { border-bottom: 0; }
 /* Login drawer: a panel, not a modal. The flow runs while the operator switches
    to the platform's authorization page, so it must not trap focus or cover the
    console behind an unscrollable backdrop. */
-.login-drawer { display: flex; flex-direction: column; gap: 14px; border-color: var(--border-strong); }
-.login-drawer-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
-.login-drawer-head h2 { margin-bottom: 3px; }
-.login-code { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 1px dashed var(--border-strong); border-radius: var(--radius); background: var(--surface-subtle); }
+.login-drawer { display: flex; flex-direction: column; gap: 14px; border-color: var(--border-strong); }.login-code { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 1px dashed var(--border-strong); border-radius: var(--radius); background: var(--surface-subtle); }
 .login-code code { font-size: 18px; letter-spacing: 2px; color: var(--accent-text); }
 /* A platform that shows no code still gets this slot, so every login window has the
    same vertical rhythm. Measured before this: the two code-less platforms were 54px
@@ -197,25 +178,33 @@ tbody tr:last-child td { border-bottom: 0; }
 .login-step-body a.button { align-self: flex-start; text-decoration: none; }
 .login-status { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 12px; color: var(--muted); }
 .login-status-failed { color: var(--danger, #d9534f); }
+/* A loopback login depends on something the operator may not realise: the gateway has
+   to be on the same machine as the browser. The hint is tinted because it states a
+   precondition, not a decoration — a silent failure here reads as a broken login. */
+.hint-warn { color: var(--warning); display: flex; flex-direction: column; gap: 4px; }
+/* The paste field for a login whose redirect cannot reach this machine. Same visual
+   weight as the rest of the step body: it is an alternative route to the same login,
+   not an advanced option hidden at the bottom. */
+.login-paste { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.login-paste-row { display: flex; gap: 8px; align-items: center; min-width: 0; }
+.login-paste-row input { flex: 1 1 auto; min-width: 0; font-size: 11px; font-family: var(--mono, ui-monospace), monospace; }
+.login-paste-row button { flex: 0 0 auto; }
+.login-paste .hint { margin: 0; }
+/* A refused paste is reported where it happened, small enough not to push the field
+   off screen on a phone but still tinted, because "the button did nothing" was the
+   exact defect this replaced. */
+.login-paste-error { display: flex; align-items: flex-start; gap: 5px; color: var(--bad); }
+.login-paste-error svg { flex: 0 0 auto; margin-top: 1px; }
+.login-status-warn { color: var(--warning); border-left: 1px solid var(--warning); padding-left: 8px; }
+
+.login-loopback-uri { font-size: 11px; padding: 2px 6px; border-radius: 4px; background: var(--code); color: var(--text-secondary); word-break: break-all; align-self: flex-start; }
 .login-drawer a.button { align-self: flex-start; text-decoration: none; }
 /* A QR login shows one image and nothing else to act on; centre it so the scan
    target is obvious. */
 .login-qr { display: flex; flex-direction: column; align-items: center; gap: 8px; }
-.login-qr img { border-radius: 10px; background: #fff; padding: 8px; image-rendering: pixelated; }
-
-/* Adjustment rules: a one-line builder plus the resulting list. The builder is a
-   row because the three modes share the same first field, and a form that changes
-   shape per mode is harder to read than one that grows a column. */
-.adjustment-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.adjustment-form input { flex: 1 1 180px; min-width: 0; }
-.adjustment-form select { flex: 0 0 auto; width: auto; }
-.adjustment-form .button { flex: 0 0 auto; }
+.login-qr img { border-radius: 10px; background: #fff; padding: 8px; image-rendering: pixelated; }.adjustment-form .button { flex: 0 0 auto; }
 .advanced .adjustment-form input,
-.advanced .adjustment-form select { font-size: 12px; }
-.adjustment-list { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
-.adjustment-list li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-subtle); }
-.adjustment-list code { font-size: 11px; word-break: break-all; }
-/* Route chains: the alias keeps its own column so the ordered target list can
+.advanced .adjustment-form select { font-size: 12px; }/* Route chains: the alias keeps its own column so the ordered target list can
    grow without pushing the actions off the row. */
 .route-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 14px; }
 .route-body { min-width: 0; }
@@ -224,13 +213,64 @@ tbody tr:last-child td { border-bottom: 0; }
 .route-target-label { display: flex; align-items: center; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
 /* Fixed width, so the labels line up and the numbers do not shift the text. */
 .route-target-index { flex-shrink: 0; min-width: 52px; color: var(--muted); font-size: 10px; text-transform: uppercase; letter-spacing: .04em; }
-.route-target:first-child { border-color: var(--border-strong); }
-.route-chain-editor { margin-top: 10px; padding: 10px; border: 1px dashed var(--border-strong); border-radius: 8px; }
-.route-chain-add { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 8px; }
+.route-target:first-child { border-color: var(--border-strong); }.route-chain-add { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 8px; }
 .route-chain-add select { flex: 1 1 150px; min-width: 0; font-size: 11px; }
 /* The two selects share the top row; the save/cancel pair belongs on its own row
    below them, right-aligned so it does not read as a third select. */
 .route-chain-editor > .actions { display: flex; justify-content: flex-end; gap: 7px; margin-top: 9px; }
+
+/* Group ordering: the strategy control and the per-member weight. The strategy
+   row wraps because its one-line explanation is longer than the select, and on a
+   narrow screen the explanation belongs under it, not squeezed beside it. */
+.group-strategy { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
+.group-strategy .field-inline { display: flex; align-items: center; gap: 6px; font-size: 11px; }
+.group-strategy .field-inline > span { color: var(--muted); }
+.group-strategy select { font-size: 11px; max-width: 220px; }
+.group-strategy .hint { flex: 1 1 260px; min-width: 0; margin: 0; font-size: 11px; }
+/* The weight input stays narrow: it is a small integer, and a full-width box
+   would push the move buttons off the row. */
+.group-weight input { width: 56px; font-size: 11px; padding: 2px 5px; }
+/* The actual order. Each line carries a state, so a member that is resting or
+   unknown is visible as such instead of looking like any other row. */
+.group-plan { margin-top: 10px; padding: 9px 10px; border: 1px dashed var(--border-strong); border-radius: 8px; }
+.group-plan-list { display: flex; flex-direction: column; gap: 4px; margin: 6px 0 0; padding: 0; list-style: none; }
+.group-plan-list li { display: flex; align-items: center; gap: 7px; min-width: 0; padding: 4px 7px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); font-size: 11px; }
+/* The model name keeps a readable minimum; it ellipsises rather than being
+   squeezed to a few characters, which on a phone made "shared-model" look like
+   it was wrapped mid-word. */
+.group-plan-list li .mono { flex: 1 1 auto; min-width: 6ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.group-plan-list li .hint { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.group-plan-state { display: flex; align-items: center; gap: 7px; margin-left: auto; flex-shrink: 0; flex-wrap: wrap; }
+/* Below this width the badges cannot share the row with the name without
+   squeezing it, so the row becomes two lines: identity, then state. */
+@media (max-width: 560px) {
+  .group-plan-list li { flex-wrap: wrap; row-gap: 3px; }
+  .group-plan-list li .mono { flex: 1 1 auto; min-width: 0; }
+  .group-plan-list li .hint { flex: 0 1 auto; }
+  .group-plan-state { width: 100%; margin-left: 0; }
+}
+/* ── Allowance outlook ───────────────────────────────────────────────────────
+   A row is identity, trend, state. The sparkline sits in the middle so the
+   numbers on the right can be read against the shape on the left. */
+.allowance-list { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.allowance-row { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.allowance-identity { display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1 1 auto; }
+.allowance-identity strong { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.allowance-spark { width: 72px; height: 20px; flex: none; color: var(--accent); }
+.allowance-state { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; justify-content: flex-end; flex: 0 1 auto; }
+.allowance-state .hint { font-size: 10px; }
+/* On a phone the three parts cannot share one line without squeezing the name
+   into an unreadable column, so the row becomes two lines. */
+@media (max-width: 640px) {
+  .allowance-row { flex-wrap: wrap; row-gap: 4px; }
+  .allowance-identity { flex: 1 1 auto; }
+  .allowance-state { width: 100%; justify-content: flex-start; }
+}
+
+/* A cooling or spent member is de-emphasised, not hidden: it is still a member
+   and the operator may want to see why it is not first. */
+.group-plan-list li[data-state="cooling"],
+.group-plan-list li[data-state="spent"] { opacity: .78; }
 
 /* ── Overview: window switch, pipeline strip, occupancy ──────────────────────
    Hand-drawn bars rather than a chart library. The dashboard needs three shapes
@@ -302,6 +342,16 @@ tbody tr:last-child td { border-bottom: 0; }
 
 /* Occupancy: one row per model, a meter scaled to the busiest observed peak. */
 .occupancy-list { display: flex; flex-direction: column; gap: 2px; }
+/* The one place prices can be imported: a sentence, a button, and its result. */
+.price-import { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin-top: 6px; }
+.price-import .hint { margin: 0; }
+
+/* By-caller list: one row per label, label first so a scan finds names. */
+.agent-list { list-style: none; margin: 0; padding: 0; }
+.agent-row { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 14px; padding: 8px 0; }
+.agent-row + .agent-row { border-top: 1px solid var(--border); }
+.agent-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.agent-name.muted { font-style: italic; }
 .occupancy-row { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(70px, 1fr); align-items: center; gap: 6px 14px; padding: 10px 0; }
 .occupancy-row + .occupancy-row { border-top: 1px solid var(--border); }
 .occupancy-identity { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
@@ -343,32 +393,14 @@ tbody tr:last-child td { border-bottom: 0; }
    so it lives in a narrow rail; the platforms it contains get the rest of the
    width. This is also why the five groups no longer unfold on top of each other:
    only one group's cards exist at a time. */
-.catalogue { display: grid; grid-template-columns: minmax(200px, 250px) minmax(0, 1fr); align-items: start; gap: 16px; }
-.catalogue-groups { display: flex; flex-direction: column; gap: 4px; position: sticky; top: 12px; }
-.catalogue-group { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; padding: 10px 11px; border: 1px solid transparent; border-radius: 10px; background: none; color: var(--text); text-align: left; cursor: pointer; min-width: 0; }
-.catalogue-group:hover { background: var(--surface-hover); }
-.catalogue-group.active { border-color: var(--border-strong); background: var(--accent-soft); }
-.catalogue-group:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.catalogue-group-label { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.catalogue-group-label strong { font-size: 12px; font-weight: 600; }
-.catalogue-group-label .hint { font-size: 10px; line-height: 1.35; }
-.catalogue-group.active .catalogue-group-label strong { color: var(--accent-text); }
-.catalogue-group-count { display: flex; align-items: center; gap: 5px; flex-shrink: 0; }
-.catalogue-group-arrow { color: var(--muted); flex-shrink: 0; }
-.catalogue-group.active .catalogue-group-arrow { color: var(--accent-text); }
-.catalogue-items { min-width: 0; }
-.catalogue-items .section-heading h3 { margin: 0; font-size: 13px; }
+.catalogue { display: grid; grid-template-columns: minmax(200px, 250px) minmax(0, 1fr); align-items: start; gap: 16px; }.catalogue-group.active { border-color: var(--border-strong); background: var(--accent-soft); }.catalogue-group-label .hint { font-size: 10px; line-height: 1.35; }
+.catalogue-group.active .catalogue-group-label strong { color: var(--accent-text); }.catalogue-group.active .catalogue-group-arrow { color: var(--accent-text); }.catalogue-items .section-heading h3 { margin: 0; font-size: 13px; }
 
 @media (max-width: 900px) {
   /* A rail beside a grid needs width; below this the categories become a
      horizontal strip above the list, which still reads as "pick one, then
      choose from what it contains". */
-  .catalogue { grid-template-columns: minmax(0, 1fr); }
-  .catalogue-groups { position: static; flex-direction: row; overflow-x: auto; padding-bottom: 4px; }
-  .catalogue-group { flex: 0 0 auto; width: auto; }
-  .catalogue-group-label .hint { display: none; }
-  .catalogue-group-arrow { display: none; }
-}
+  .catalogue { grid-template-columns: minmax(0, 1fr); }  .catalogue-group-label .hint { display: none; }}
 .catalogue-more { display: flex; justify-content: center; margin-top: 12px; }
 .occupancy-more { display: flex; justify-content: center; margin-top: 10px; }
 
@@ -388,35 +420,8 @@ tbody tr:last-child td { border-bottom: 0; }
   --drawer-rail-gap: 14px;
 }
 .drawer-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.drawer-head h2 { margin: 0; }
-.drawer-body { display: grid; grid-template-columns: minmax(180px, var(--drawer-rail)) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); align-items: stretch; gap: var(--drawer-rail-gap); min-height: 0; }
-.drawer-groups { display: flex; flex-direction: column; align-self: start; gap: 3px; }
-.drawer-group { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 9px 10px; border: 1px solid transparent; border-radius: 9px; background: none; color: var(--text); text-align: left; cursor: pointer; min-width: 0; }
-.drawer-group:hover { background: var(--surface-hover); }
-.drawer-group.active { border-color: var(--border-strong); background: var(--accent-soft); }
-.drawer-group:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.drawer-group-label { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.drawer-group-label strong { font-size: 12px; font-weight: 600; }
-.drawer-group-label .hint { font-size: 10px; line-height: 1.3; }
-.drawer-group.active .drawer-group-label strong { color: var(--accent-text); }
-.drawer-group-count { display: flex; align-items: center; gap: 4px; flex-shrink: 0; color: var(--muted); }
-/* The custom-endpoint path, below the platform list.
-   Full width and visibly separate: it is an alternative to picking a platform, not
-   a filter over them, so it must not look like another chip in the strip. */
-/* A separator above it, so it cannot be mistaken for the last platform row, plus a
-   little breathing room so the list's own footer button does not sit on it. */
-/* Wide enough to hold its label at 220px (the category column's max), so the row
-   lines up with the platform list instead of striking across the whole drawer.
-   On desktop the drawer body is a two-column grid and this row is a sibling of it,
-   so it needs the same column offset explicitly. */
-.drawer-custom-row { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 10px; width: 100%; margin-top: 8px; padding: 10px 12px; border: 1px dashed var(--border-strong); border-radius: 9px; background: var(--surface-subtle); color: var(--text); text-align: left; cursor: pointer; min-width: 0; }
-@media (min-width: 761px) {
-  /* The row is a sibling of the grid, not one of its cells, so it has to be told
-     to start where the platform list starts. */
-  .drawer-custom-row { width: calc(100% - var(--drawer-rail) - var(--drawer-rail-gap)); margin-left: auto; }
-}
-.drawer-custom-row:hover { background: var(--surface-hover); border-color: var(--accent); }
-/* ── Custom endpoint: a three-field form ────────────────────────────────────
+.drawer-head h2 { margin: 0; }.drawer-group.active { border-color: var(--border-strong); background: var(--accent-soft); }.drawer-group-label .hint { font-size: 10px; line-height: 1.3; }
+.drawer-group.active .drawer-group-label strong { color: var(--accent-text); }/* ── Custom endpoint: a three-field form ────────────────────────────────────
    The protocol is a pair of cards rather than a <select>: the two options differ
    in path, credential header and body shape, and a one-line dropdown cannot say
    that. The hint under each name is the only place the operator can see what
@@ -432,59 +437,10 @@ tbody tr:last-child td { border-bottom: 0; }
 /* A dead-end failure offers a different action, not a retry. Separated from the
    error notice so the two are not read as one block of bad news. */
 .login-alternative { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 12px; border: 1px solid var(--border-strong); border-radius: 9px; background: var(--surface-subtle); }
-.login-alternative .hint { margin: 0; }
-
-/* The model fetch is an action with a result, not a field: it sits on its own row
-   so the status text can wrap under the button on a narrow screen. */
-.custom-endpoint-models { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.custom-endpoint-models .hint { margin: 0; }
-
-.drawer-custom-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.drawer-custom-row > svg { flex-shrink: 0; color: var(--muted); }
-/* The list is the scroll region, not the drawer.
-   With `overflow: visible` the platform list overflowed its own 652px box by 75px
-   and painted over the custom row below it: the row was half covered, and clicks
-   landing on "show more" were intercepted by the row instead. A clipping, bounded
-   box makes the list scroll and leaves the row beneath it alone. */
-.drawer-items { min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-bottom: 2px; }
-.drawer-list { display: flex; flex-direction: column; gap: 2px; }
-.drawer-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; padding: 9px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-subtle); color: var(--text); text-align: left; cursor: pointer; min-width: 0; }
-.drawer-item:hover { border-color: var(--border-strong); background: var(--surface-hover); }
-.drawer-item:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.drawer-item-name { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
-.drawer-item-name strong { font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.drawer-item-name code { font-size: 10px; color: var(--muted); }
-.drawer-item-meta { display: flex; align-items: center; gap: 5px; flex-shrink: 0; }
-/* A narrowed form shows the platform and adapter as text, not as two more
-   questions: the platform was already chosen one step earlier. */
-.source-fixed { display: flex; flex-direction: column; gap: 3px; padding: 9px 11px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-subtle); }
-.source-fixed .hint { margin: 0; }
+.login-alternative .hint { margin: 0; }.custom-endpoint-models .hint { margin: 0; }.source-fixed .hint { margin: 0; }
 
 @media (max-width: 760px) {
-  .drawer { width: 100%; padding: 14px; }
-  /* One column, and the two halves get their own rows. As a `grid` with
-     `align-items: start` the category strip's horizontal scroller had no row height
-     of its own, so the platform list painted over it — visible as the strip cut in
-     half behind the first card. A flex column with `flex: none` on the strip and
-     `flex: 1` on the list makes the split explicit. */
-  /* `align-items: stretch` (the default) is required: in a column flex container
-     `align-items` controls the *horizontal* sizing, so `align-items: start` — which
-     the desktop grid needs — made each row shrink to its content. The platform list
-     came out 230px wide inside a 388px drawer because of that one word. */
-  .drawer-body { display: flex; flex-direction: column; align-items: stretch; gap: 10px; min-height: 0; }
-  /* The strip is a row of categories that scrolls sideways. It must not claim the
-     width of its content: `min-width: 0` lets it shrink below that, and
-     `align-self: stretch` (from the parent's `align-items`) gives it the full row.
-     An earlier attempt used `width: 0` for this, which in a column flex container
-     is a flex-basis of zero — it pushed the strip to the bottom of the drawer and
-     left a screen of blank space above it. */
-  .drawer-groups { flex: none; min-width: 0; max-width: 100%; flex-direction: row; overflow-x: auto; overflow-y: hidden; padding-bottom: 4px; -webkit-overflow-scrolling: touch; }
-  .drawer-group { flex: 0 0 auto; width: auto; }
-  .drawer-group-label .hint { display: none; }
-  .drawer-items { flex: 1 1 auto; min-height: 0; }
-  /* A phone has no room for the dashed separator plus the drawer's own gap. */
-  .drawer-custom-row { margin-top: 0; }
-}
+  .drawer { width: 100%; padding: 14px; }  .drawer-group-label .hint { display: none; }}
 
 /* ── Animated disclosure ───────────────────────────────────────────────────
    `grid-template-rows: 0fr -> 1fr` is the only CSS-only way to animate to a
@@ -497,25 +453,14 @@ tbody tr:last-child td { border-bottom: 0; }
 .collapse-inner { min-height: 0; overflow: hidden; }
 @media (prefers-reduced-motion: reduce) {
   .collapse { transition: none; }
-}
-/* The fetch control sits under the model box with its result beside it, so the
-   outcome is readable without hovering anything. */
-.model-fetch { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 7px; }
-.model-fetch .hint { margin: 0; }
-
-/* ── Models & groups ────────────────────────────────────────────────────────
-   The model row already wraps; grouping the membership badge and the assign
-   button pushes them to the right without breaking that wrap. */
-.model-row-actions { display: flex; align-items: center; gap: 7px; margin-left: auto; flex-wrap: wrap; }
-
-/* Adapter facts: a definition list, because each row is a name/value pair and a
-   table would imply rows that relate to each other. */
-.models-adapter { margin-bottom: 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface-subtle); }
-.models-adapter dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 6px 16px; margin: 0; }
-.models-adapter dl > div { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
-.models-adapter dt { font-size: 10px; color: var(--muted); }
-.models-adapter dd { margin: 0; font-size: 11px; overflow-wrap: anywhere; }
-.models-adapter code { font-size: 10px; }
+}.model-fetch .hint { margin: 0; }/* Module ownership/version facts in the source-level drawer. Same two-column
+   shape as the adapter facts, because it answers the same "what is this bound
+   to" question at a larger size. */
+.module-facts dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px 16px; margin: 0; }
+.module-facts dl > div { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.module-facts dt { font-size: 10px; color: var(--muted); }
+.module-facts dd { margin: 0; font-size: 11px; overflow-wrap: anywhere; }
+.module-facts code { font-size: 10px; }.model-meta-list .hint { margin: 2px 0 0; }
 
 /* A group is a block: name, count, ordered members, then the add row.
  *
@@ -525,20 +470,151 @@ tbody tr:last-child td { border-bottom: 0; }
 .group-row { display: flex; flex-direction: column; gap: 7px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-subtle); }
 .group-row + .group-row { margin-top: 8px; }
 .group-head { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
+.group-head-row { display: flex; align-items: center; gap: 6px; }
+.group-head-row > .group-head { flex: 1 1 auto; min-width: 0; }
+.group-order { display: inline-flex; flex-direction: column; gap: 0; flex: none; }
+.group-order .icon-button { padding: 0; height: 14px; }
+.group-row.off { opacity: .72; }
+button.group-head { width: 100%; border: 0; background: none; padding: 0; color: inherit; font: inherit; cursor: pointer; text-align: left; }
 .group-head strong { font-size: 13px; }
-.group-members { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; list-style: none; }
-.group-members li { display: flex; align-items: center; gap: 8px; padding: 5px 7px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); font-size: 11px; min-width: 0; }
-.group-members li .mono { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.group-members li .icon-button { margin-left: auto; }
+.group-ref { font-size: 10px; color: var(--muted); }
+.group-avatars { display: flex; align-items: center; margin-left: auto; }
+.group-avatar { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center;
+  margin-left: -4px; border: 2px solid var(--surface-subtle); background: var(--accent-soft);
+  color: var(--accent-text); font-size: 9px; font-weight: 700; }
+.group-avatar:first-child { margin-left: 0; }
+.group-avatar.more { background: var(--surface); color: var(--muted); font-size: 8px; }
+.group-section { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.group-section-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.group-section-head h3 { margin: 0; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.found-groups-head { display: flex; align-items: center; gap: 8px; margin: 2px 0; }
+.found-off { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 4px 0; }
+.found-off-undo { border: 0; background: none; color: inherit; font: inherit; cursor: pointer; padding: 0 0 0 4px; }
+.found-skip { margin: 4px 0; }
+.found-skip summary { font-size: 11px; color: var(--muted); cursor: pointer; }
+.found-skip-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr));
+  gap: 2px 10px; margin-top: 6px; max-height: 220px; overflow: auto; }
+.found-skip-item { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); }
+.group-row.found { background: var(--surface); }
+.group-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+.group-toolbar .search-field { flex: 1 1 260px; min-width: 200px; }
+.group-patterns { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; padding: 8px 9px;
+  border: 1px dashed var(--border); border-radius: 8px; }
+.group-patterns-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; font-size: 11px; color: var(--muted); }
+.group-patterns-head > span:first-child { color: var(--text); font-weight: 600; }
+.group-pattern-list { display: flex; flex-direction: column; gap: 3px; margin: 0; padding: 0; list-style: none; }
+.group-pattern-list li { display: flex; align-items: center; gap: 6px; font-size: 11px; }
+.group-pattern-list code { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Account scope and key binding are disclosures: 35 connection checkboxes open
+   would turn the editor into a page of its own. */
+.group-scope { border: 1px dashed var(--border); border-radius: 8px; padding: 7px 9px;
+  display: flex; flex-direction: column; gap: 5px; font-size: 11px; }
+.group-scope > summary { cursor: pointer; color: var(--text); font-weight: 600; }
+.group-scope-filter { width: min(100%, 280px); font-size: 11px; }
+.group-scope-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
+  gap: 2px; max-height: 220px; overflow: auto; }
+.group-scope-item { display: flex; align-items: center; gap: 6px; padding: 2px 4px;
+  border-radius: 6px; min-width: 0; }
+.group-scope-item input { flex: none; accent-color: var(--accent); }
+.group-scope-item span:first-of-type { flex: 1 1 auto; min-width: 0; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; }
+/* One rule card: its conditions on one row where there is room, its targets
+   below as chips (the same chips the palette uses). */
+.group-rules { display: flex; flex-direction: column; gap: 7px; margin-top: 4px; padding: 8px 9px;
+  border: 1px dashed var(--border); border-radius: 8px; }
+.group-rule { display: flex; flex-direction: column; gap: 6px; padding: 7px 9px;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.group-rule-head { display: flex; align-items: center; gap: 7px; }
+.group-rule-head strong { font-size: 11px; white-space: nowrap; }
+.group-rule-conditions { display: grid; gap: 6px; align-items: end;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); }
+.group-rule-conditions .field { margin: 0; }
+.group-rule-conditions input[type="number"] { width: 100%; }
+.group-rule-check { display: flex; align-items: center; gap: 5px; font-size: 11px; }
+.group-rule-targets { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.group-rule-targets select { flex: 1 1 180px; max-width: 280px; font-size: 11px; min-width: 0; }
+.group-import { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; padding: 9px 10px;
+  border: 1px dashed var(--border-strong); border-radius: 8px; }
+.group-import .actions { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.group-templates { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 8px; margin-bottom: 10px; }
+.group-template { display: flex; flex-direction: column; gap: 6px; padding: 9px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.group-template.off { opacity: .72; }
+.group-template strong { font-size: 12px; }
+.group-template .hint { margin: 0; }
+.group-template-members { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.group-template .button { align-self: flex-start; margin-top: auto; }
+.group-editor { display: flex; flex-direction: column; gap: 8px; padding-top: 8px; border-top: 1px dashed var(--border); }
+.group-editor .field { margin: 0; }
+.group-add .model-picker { flex: 1 1 320px; min-width: 0; }
+.model-picker { position: relative; min-width: 0; }
+.model-picker-input { display: flex; align-items: center; gap: 7px; }
+.model-picker-list { position: absolute; z-index: 30; top: calc(100% + 4px); left: 0; right: 0;
+  max-height: 320px; overflow: auto; padding: 4px; border: 1px solid var(--border-strong);
+  border-radius: 8px; background: var(--surface); box-shadow: var(--shadow, 0 8px 24px rgba(0,0,0,.18)); }
+.model-picker-count { margin: 2px 6px 4px; }
+.model-picker-option { display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 7px;
+  border: 0; border-radius: 6px; background: none; color: var(--text); text-align: left;
+  font: inherit; font-size: 11px; cursor: pointer; }
+.model-picker-option:hover:not(:disabled) { background: var(--accent-soft); }
+.model-picker-option:disabled { opacity: .55; cursor: default; }
+.model-picker-model { display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1 1 auto; }
+.model-picker-model code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.model-picker-source { flex: 0 1 auto; max-width: 34%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.model-picker-free { color: var(--good); font-size: 10px; }
+.model-picker-add { flex: none; color: var(--muted); }
+.catalogue-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+.catalogue-bar .search-field { flex: 1 1 280px; min-width: 200px; }
+.catalogue-filter { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); }
+.catalogue-sources { display: flex; flex-direction: column; gap: 4px; }
+.catalogue-source { border: 1px solid var(--border); border-radius: 8px; background: var(--surface-subtle); }
+.catalogue-source-head { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 9px;
+  border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.catalogue-source-head strong { font-size: 12px; }
+.catalogue-models { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr)); gap: 2px; padding: 0 8px 8px; }
+.catalogue-model { display: flex; align-items: center; gap: 7px; min-width: 0; padding: 4px 6px;
+  border: 1px solid var(--border); border-radius: 6px; background: var(--surface); font-size: 11px; }
+.catalogue-model-id { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.catalogue-groups { display: inline-flex; gap: 4px; flex-wrap: wrap; }
+.catalogue-chip { font-size: 9px; color: var(--accent-text); background: var(--accent-soft);
+  border-radius: 999px; padding: 1px 6px; white-space: nowrap; }
+/* Two columns on a wide panel, one on a narrow one. A collected group can hold
+   dozens of models; a single full-width column of them pushed everything below out
+   of sight and forced a lot of scrolling for no information gain. */
+/* Two columns, not three: at three the model name truncated to `kilo-auto/ba…`,
+   which is the one thing the row exists to show. 480px keeps typical ids readable
+   and still halves the height of a long collected group. */
+.group-members { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 480px), 1fr)); gap: 2px; margin: 0; padding: 0; list-style: none; }
+.group-members li { display: flex; align-items: center; gap: 6px; padding: 4px 6px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); font-size: 11px; min-width: 0; }
+.group-members li.paused { opacity: .62; }
+.group-members li input[type="checkbox"] { flex: none; accent-color: var(--accent); }
+/* The model name is the one thing that must stay readable; the source label
+   collapses first, and the model truncates only when even that is not enough. */
+.group-members li .mono { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.group-members li .hint { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.group-members li .icon-button { flex: 0 0 auto; }
+/* Only the first control absorbs the slack, so the three buttons sit together at
+   the right edge. `margin-left:auto` on every one of them pushed each button to its
+   own position and left two wide gaps in the middle of every row. */
+.group-members li .icon-button { margin-left: 0; }
+.group-members li .icon-button:first-of-type { margin-left: auto; }
 /* The position is the routing order, so it is a labelled column rather than
    decoration. */
 .group-position { flex-shrink: 0; min-width: 18px; height: 18px; display: grid; place-items: center; border-radius: 5px; background: var(--accent-soft); color: var(--accent-text); font-size: 10px; font-weight: 650; }
 /* Bounded, not full-width. Stretched across a 1100px panel the two selects read as
    empty fields with a button floating at the far right; the add row is a compact
    control, so it keeps a compact width and sits at the start. */
-.group-add { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; max-width: 720px; }
-.group-add select { flex: 1 1 180px; min-width: 0; max-width: 300px; font-size: 11px; }
+.group-add { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; max-width: 720px; }.group-add select { flex: 1 1 180px; min-width: 0; max-width: 300px; font-size: 11px; }
 .group-add .button { flex-shrink: 0; }
+/* Creating a group and deleting a custom one are ordinary group actions, so they
+   use the same compact row shape as adding a member rather than a second panel. */
+.group-create { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin-bottom: 10px; max-width: 860px; }
+.group-create input { flex: 1 1 200px; min-width: 0; font-size: 11px; }
+.group-create .button { flex-shrink: 0; }
+.group-actions { display: flex; justify-content: flex-end; padding-top: 4px; }
+/* The assign target is a page-level choice: every row's button is disabled until
+   it is made, so the label has to sit beside the selector, not above the list. */
+.section-heading .field-inline { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.section-heading .field-inline select { font-size: 11px; max-width: 240px; }
 /* A badge that belongs to a heading sits inline with it, not against the far edge
    of the panel. `align-items: center` keeps the row from growing to the badge's
    line height. */
@@ -587,3 +663,295 @@ tbody tr:last-child td { border-bottom: 0; }
   .drawer .form-grid { grid-template-columns: minmax(0, 1fr); }
   .drawer .form-actions { margin-top: 4px; padding-top: 10px; border-top: 1px solid var(--border); }
 }
+.plugin-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }.plugin-row-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.plugin-row-title strong { font-size: 13px; word-break: break-all; }
+.plugin-row-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-left: auto; }
+.plugin-readme { white-space: pre-wrap; word-break: break-word; font-size: 12px; line-height: 1.6; background: var(--surface-subtle); border: 1px solid var(--border); border-radius: 8px; padding: 12px; max-height: 320px; overflow-y: auto; }
+.plugin-methods { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.plugin-methods li { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }.market-card-head .badges { margin-left: auto; }.installed-version > .hint { flex: 1 1 100%; margin: 0; }.installed-version .notice { margin: 0; flex: 1 1 100%; }.market-install .field { max-width: 280px; }.market-source-form .field { max-width: 360px; }@media (max-width: 600px) {
+  .market-card-head .badges { margin-left: 0; }}
+
+/* Plugins › Installed and Discover (magpie-like market). */
+.plugins-tabs { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.plugins-tabs em, .discover-kinds em { font-style: normal; margin-left: 6px; opacity: .72; font-size: 10px; }
+.plugins-tabs .mirror-switch { margin-left: auto; }
+.plugins-updates { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border: 1px solid var(--accent); border-radius: 10px; background: var(--accent-soft); color: var(--accent-text); }
+.plugins-update-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: var(--glow-accent); flex: 0 0 auto; }
+.installed-rich { align-items: flex-start; }.installed-copy { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1 1 auto; }
+.installed-summary { font-size: 12px; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }/* Runtime counters: one muted line, so it reads as a fact about the package and
+   not as another badge to click. */
+.installed-activity { font-size: 11px; color: var(--muted); }
+.installed-last-error { color: var(--danger-text, #f87171); }.plugins-tabs .button em { opacity: .65; }
+
+.discover { gap: 14px; }
+.discover-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.discover-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.discover-search { flex: 1 1 260px; min-width: 200px; }
+.discover-bar select { min-height: 34px; }
+.discover-kinds { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.discover-recs { display: flex; flex-direction: column; gap: 10px; }
+.discover-rec-head { display: flex; align-items: baseline; gap: 10px; }
+.discover-rec-head h2 { margin: 0; font-size: 15px; }
+.discover-rec-head span { color: var(--muted); font-size: 11px; }
+.discover-rec-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) minmax(0, 1fr); gap: 12px; align-items: stretch; }
+.discover-hero { display: flex; flex-direction: column; gap: 10px; padding: 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow-1, 0 1px 2px rgba(0,0,0,.04)); cursor: pointer; min-width: 0; }
+.discover-hero:hover { border-color: var(--accent); }
+.discover-hero-top { display: flex; align-items: flex-start; gap: 10px; }
+.discover-hero .discover-card-who { flex: 1; }
+.discover-hero-stats { display: flex; gap: 18px; flex-wrap: wrap; margin-top: auto; }
+.discover-hero-stats div { display: flex; flex-direction: column; gap: 1px; }
+.discover-hero-stats b { font-size: 13px; }
+.discover-hero-stats span { font-size: 10px; color: var(--muted); }
+.discover-rank { display: flex; flex-direction: column; gap: 2px; padding: 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); min-width: 0; }
+.discover-rank-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 0 4px 6px; }
+.discover-rank-head b { font-size: 12px; }
+.discover-rank-head span { font-size: 10px; color: var(--muted); }
+.discover-rank-row { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 6px; border: 0; border-radius: 8px; background: none; color: inherit; text-align: left; cursor: pointer; min-width: 0; }
+.discover-rank-row:hover { background: var(--surface-subtle); }
+.discover-rank-no { width: 14px; color: var(--muted); font-size: 10px; flex: 0 0 auto; }
+.discover-rank-who { display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1 1 auto; }
+.discover-rank-who b { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.discover-rank-who small { color: var(--muted); font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.discover-rank-row .button, .discover-rank-row .discover-done { flex: 0 0 auto; }
+.discover-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 10px; }
+.discover-card { display: flex; flex-direction: column; gap: 7px; padding: 13px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); cursor: pointer; min-width: 0; height: 100%; }
+.discover-card:hover { border-color: var(--accent); }
+.discover-card-head { display: flex; align-items: flex-start; gap: 9px; }
+.discover-card-who { display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1 1 auto; }
+.discover-card-who strong { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.discover-card-head .button, .discover-hero-top .button { flex: 0 0 auto; }
+.discover-logo { border-radius: 9px; object-fit: contain; background: var(--surface-subtle); border: 1px solid var(--border); flex: 0 0 auto; }
+.discover-logo.fallback { display: grid; place-items: center; color: var(--accent-text); background: var(--accent-soft); }
+.brand-initials { color: #fff; font-weight: 700; letter-spacing: 0; border-color: transparent; text-shadow: 0 1px 1px rgba(0,0,0,.25); }
+.discover-byline { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-size: 10px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.discover-summary { margin: 0; font-size: 12px; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: 30px; }
+.discover-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.discover-chip { display: inline-flex; align-items: center; gap: 4px; font-size: 10px; color: var(--muted); background: var(--surface-subtle); border: 1px solid var(--border); border-radius: 999px; padding: 2px 7px; }
+.discover-chip.accent { color: var(--accent-text); border-color: var(--accent); background: var(--accent-soft); }
+.discover-chip.good { color: var(--good); }
+.discover-chip.mono { font-family: var(--mono, ui-monospace, monospace); }
+.discover-done { display: inline-flex; align-items: center; gap: 4px; color: var(--good); font-size: 11px; padding: 4px 6px; }
+.discover-shelf { display: flex; flex-direction: column; gap: 8px; }
+.discover-shelf-head { display: flex; align-items: center; gap: 8px; }
+.discover-shelf-head h3 { margin: 0; font-size: 13px; display: flex; align-items: baseline; gap: 6px; }
+/* The count belongs to the title, not floating beside it: "Provider 66" with
+   six cards below reads as a contradiction unless the number is visibly the
+   total and the button says how many more there are. */
+.discover-shelf-head h3 em { color: var(--muted); font-size: 11px; font-style: normal; font-weight: 500; }
+.discover-shelf-head span { color: var(--muted); font-size: 11px; }
+.discover-shelf-head .button { margin-left: auto; }
+.discover-shelf-head .text-link { margin-left: auto; background: none; border: 0; cursor: pointer; }
+.discover-detail-head { display: flex; align-items: center; gap: 10px; }
+.discover-detail-head > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+@media (max-width: 1100px) { .discover-rec-grid { grid-template-columns: 1fr 1fr; } .discover-hero { grid-column: 1 / -1; } }
+@media (max-width: 760px) { .discover-rec-grid { grid-template-columns: 1fr; } .discover-grid { grid-template-columns: 1fr; } }
+.discover-bar .search-field { width: auto; flex: 1 1 320px; }
+.discover-bar select { width: auto; flex: 0 0 auto; min-width: 150px; }
+.mirror-switch { display: inline-flex; align-items: center; gap: 8px; min-height: 34px; padding: 4px 10px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); color: var(--muted); font-size: 11px; cursor: pointer; }
+.mirror-switch.on { color: var(--accent-text); border-color: var(--accent); background: var(--accent-soft); }
+.mirror-switch:disabled { opacity: .6; cursor: default; }
+.mirror-track { width: 26px; height: 15px; border-radius: 999px; background: var(--border); display: inline-flex; align-items: center; padding: 2px; transition: background .15s ease; }
+.mirror-track i { width: 11px; height: 11px; border-radius: 50%; background: var(--surface); transition: transform .15s ease; }
+.mirror-switch.on .mirror-track { background: var(--accent); }
+.mirror-switch.on .mirror-track i { transform: translateX(11px); }
+.discover-manual { display: flex; flex-direction: column; gap: 8px; padding: 14px; border: 1px dashed var(--border); border-radius: 12px; background: var(--surface-subtle); }
+.discover-manual .actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.discover-manual input { flex: 1 1 320px; min-height: 34px; }
+
+/* A community page plugin runs in its own frame. It fills the drawer so the page
+   is usable at its own layout; the frame is sandboxed without same-origin, so it
+   cannot reach this console's storage. */
+.plugin-page-frame { display: flex; flex-direction: column; gap: 8px; }
+.plugin-page-iframe {
+  width: 100%;
+  height: min(70vh, 620px);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+/* ── Plugin panels ───────────────────────────────────────────────────────────
+   A panel is a page of its own placed in a console page. It draws its own
+   height (the bridge reports it, capped at 2400px); the card around it is the
+   console's, so a panel that fails has somewhere to say so. */
+.plugin-panels { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.plugin-panel { display: flex; flex-direction: column; gap: 8px; }
+.plugin-panel-title { font-size: 14px; font-weight: 600; color: var(--text-muted); }
+.plugin-panel-iframe {
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.plugin-panel-failed {
+  display: flex; flex-direction: column; gap: 8px; align-items: flex-start;
+  padding: 12px 14px; border: 1px dashed var(--border-strong); border-radius: 10px;
+  background: var(--surface-subtle);
+}
+
+/* A row's plugin items, shown where it was right-clicked. Positioned fixed so a
+   long page does not push it away from the pointer. */
+.context-menu {
+  position: fixed; z-index: 30; min-width: 180px; max-width: 280px;
+  display: flex; flex-direction: column; padding: 4px;
+  border: 1px solid var(--border-strong); border-radius: 10px;
+  background: var(--surface); box-shadow: var(--modal-shadow);
+}
+.context-menu-item {
+  display: block; width: 100%; text-align: start; padding: 8px 10px;
+  border: 0; border-radius: 7px; background: none; color: var(--text);
+  font: inherit; font-size: 13px; cursor: pointer;
+}
+.context-menu-item:hover, .context-menu-item:focus-visible { background: var(--accent-soft); }
+
+/* ── Agent configuration ────────────────────────────────────────────────────
+   The preview is the contract: the operator sees every file and key before a
+   button can write anything. Values are shown as code so a string that looks
+   like markup is never mistaken for one. */
+.agent-config { display: flex; flex-direction: column; gap: 12px; }
+.agent-gateway { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px 16px; margin: 0; }
+.agent-gateway dt { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.agent-gateway dd { margin: 2px 0 0; font-size: 12px; }
+.agent-gateway code { word-break: break-all; }
+.agent-file { padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+.agent-file header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.agent-file header > div { min-width: 0; }
+.agent-file header code { font-size: 11px; word-break: break-all; }
+.agent-file-badges { display: inline-flex; gap: 6px; flex-shrink: 0; }
+.agent-changes { width: 100%; table-layout: fixed; }
+.agent-changes th, .agent-changes td { text-align: left; vertical-align: top; }
+.agent-changes td:first-child { width: 32%; }
+.agent-value { display: block; max-height: 96px; overflow: auto; white-space: pre-wrap; word-break: break-all; font-size: 11px; }
+.agent-not-applied { padding: 12px; }
+.agent-not-applied h3 { font-size: 12px; margin-bottom: 6px; }
+.agent-not-applied ul { margin: 0; padding-left: 18px; color: var(--muted); font-size: 12px; }
+.agent-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.agent-backup { display: block; margin-top: 4px; font-size: 11px; word-break: break-all; }
+@media (max-width: 760px) {
+  .agent-file header { flex-direction: column; }
+  .agent-changes { table-layout: auto; }
+}
+
+/* ── Package options ────────────────────────────────────────────────────────
+   A JSON editor in a drawer, like magpie's Options row. The textarea keeps the
+   operator's text as typed, so invalid JSON never round-trips through the
+   gateway. */
+.package-options { display: flex; flex-direction: column; gap: 12px; }
+.code-input {
+  width: 100%;
+  min-height: 180px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-subtle);
+  color: var(--text);
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 12px;
+  line-height: 1.5;
+  resize: vertical;
+}
+.code-input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.options-defaults pre {
+  margin: 6px 0;
+  max-height: 220px;
+  overflow: auto;
+  font-size: 11px;
+  color: var(--muted);
+  white-space: pre-wrap;
+}
+
+/* Providers: one row per connection, the reference project's provider page.
+   The package's name/version and every action used to live on the card, which
+   made this page a second Plugins page. The row now carries the facts an
+   operator scans for; the account, models, usage and package live in the
+   drawer. */
+.provider-toolbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.provider-search { flex: 1 1 240px; display: flex; align-items: center; gap: 7px; min-width: 0;
+  padding: 7px 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-subtle); color: var(--muted); }
+.provider-search input { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--text); outline: none; font: inherit; }
+.provider-toolbar .filter-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.provider-toolbar .filter-chips button { border: 1px solid var(--border); background: var(--surface); color: var(--muted);
+  border-radius: 999px; padding: 5px 10px; font: inherit; font-size: 11px; cursor: pointer; }
+.provider-toolbar .filter-chips button.active { color: var(--accent-text); border-color: var(--accent-border, var(--border)); background: var(--accent-soft); }.provider-row.off { opacity: .62; }.provider-off-fold { border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+.provider-off-fold > summary { cursor: pointer; padding: 9px 13px; font-size: 12px; color: var(--muted); background: var(--surface-subtle); }
+.provider-off-fold .provider-list { border: 0; border-radius: 0; }
+/* Providers › one connection's drawer. */
+.provider-detail { display: flex; flex-direction: column; gap: 14px; }
+.provider-detail-status { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.provider-detail-status code { font-size: 11px; color: var(--muted); }
+.provider-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+.provider-tab { border: 0; background: none; color: var(--muted); padding: 8px 10px; font: inherit; font-size: 12px;
+  cursor: pointer; border-bottom: 2px solid transparent; }
+.provider-tab.active { color: var(--accent-text); border-bottom-color: var(--accent); }
+.provider-account-card { display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-subtle); }
+.provider-account-card p { margin: 2px 0 0; }
+.provider-key-form { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--border);
+  border-radius: var(--radius); background: var(--surface-subtle); }
+.provider-key-form .field { margin: 0; }
+.provider-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 14px; margin: 0; font-size: 12px; }
+.provider-facts dt { color: var(--muted); }
+.provider-facts dd { margin: 0; min-width: 0; word-break: break-word; }
+.provider-detail-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+@media (max-width: 520px) {
+  .provider-account-card { flex-direction: column; align-items: flex-start; }
+  .provider-facts { grid-template-columns: minmax(0, 1fr); }
+  .provider-facts dt { margin-top: 4px; }
+}
+
+/* One sign-in sheet for every package: every method gets the same width, so
+   the installed rows keep one action column instead of growing a button per
+   method. */
+.login-methods { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+.login-method-choice { display: flex; align-items: center; justify-content: flex-start; gap: 10px;
+  width: 100%; text-align: left; padding: 11px 12px; }
+.login-method-choice .hint { margin-left: auto; }
+
+/* Shared card for Plugins and Providers: icon, then a name row with the
+   enable/delete controls, a full summary, and a collapsed login/account row.
+   Cards in one row share the row's height; the account/action footer is pinned
+   to the bottom so a card with an extra issue line does not leave the next
+   card's controls floating at a different height. */
+.entity-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 21.25rem), 1fr)); gap: 12px; align-items: stretch; }
+.entity-card { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 12px; padding: 14px; min-width: 0; height: 100%; }
+.entity-icon { width: 40px; height: 40px; flex: none; display: grid; place-items: center; }
+.entity-avatar { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center;
+  background: var(--accent-soft); color: var(--accent-text); border: 1px solid var(--border);
+  font-size: 13px; font-weight: 700; letter-spacing: .02em; }
+.entity-content { display: flex; flex-direction: column; gap: 8px; min-width: 0; height: 100%; }
+.entity-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.entity-title { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; }
+.entity-name { border: 0; background: none; padding: 0; font: inherit; font-weight: 650; color: var(--text);
+  text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.entity-name:hover { color: var(--accent-text); }
+.entity-controls { display: flex; align-items: center; gap: 6px; flex: none; }
+.entity-switch input { accent-color: var(--accent); }
+.entity-summary { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.5; overflow-wrap: anywhere; flex: 0 0 auto; }
+.entity-summary.clamped { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; }
+.entity-summary.expanded { display: block; }
+.expandable-text { display: flex; align-items: flex-start; gap: 6px; min-width: 0; }
+.expandable-text > .entity-summary { flex: 1 1 auto; min-width: 0; }
+.expandable-text-toggle { flex: none; display: grid; place-items: center; width: 22px; height: 22px;
+  border: 1px solid var(--border); background: var(--surface-subtle);
+  color: var(--muted); padding: 0; border-radius: 6px; cursor: pointer; }
+.expandable-text-toggle:hover { color: var(--accent-text); border-color: var(--accent); }
+.entity-summary code { font-size: 10px; padding: 1px 5px; border: 1px solid var(--border); border-radius: 4px; background: var(--code); }
+.entity-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  border-top: 1px solid var(--border); padding-top: 8px; margin-top: 2px; }
+.entity-disclosure { display: flex; align-items: center; gap: 7px; border: 0; background: none; padding: 0;
+  color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; text-align: left; min-width: 0; flex: 1 1 auto; }
+.entity-disclosure > span:not(.hint) { overflow-wrap: anywhere; }
+.entity-disclosure .hint { color: var(--muted); }
+.entity-chevron { flex: none; transition: transform .15s ease; }
+.entity-chevron.open { transform: rotate(180deg); }
+.entity-extra { display: flex; align-items: center; gap: 4px; flex: none; }
+.entity-login-body { display: flex; flex-direction: column; gap: 8px; border-top: 1px dashed var(--border); padding-top: 10px; }
+.entity-issue { margin: 6px 0 0; font-size: 11px; line-height: 1.5; color: var(--warning-text, var(--warning)); overflow-wrap: anywhere; flex: 0 0 auto; }
+.entity-foot { margin-top: auto; }
+.entity-primary { white-space: nowrap; }
+.context-menu-item.button-danger { color: var(--danger, #ff8b8b); }
+@media (max-width: 720px) {
+  .entity-card { padding: 12px; }
+}
+.entity-disclosure:disabled { opacity: .55; cursor: not-allowed; }
+.entity-disclosure-static { cursor: default; opacity: .8; }

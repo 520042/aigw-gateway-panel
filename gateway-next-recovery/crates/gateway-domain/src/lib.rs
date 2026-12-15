@@ -57,6 +57,9 @@ pub struct Source {
 }
 
 // Never serialize the storage record: only Source is a control-plane DTO.
+// Clone is for request-scoped snapshots (the journal keeps the exact row it
+// routed against); it does not make the record a DTO or expose it on the wire.
+#[derive(Clone)]
 pub struct SourceRecord {
     pub source: Source,
     pub encrypted_secret: Option<String>,
@@ -76,6 +79,34 @@ pub struct Usage {
     pub input_tokens: Option<u64>,
     pub output_tokens: Option<u64>,
     pub total_tokens: Option<u64>,
+    /// Prompt tokens the upstream served from its own cache, when it reports
+    /// that. `None` is "did not say", never zero.
+    #[serde(default)]
+    pub cache_read_tokens: Option<u64>,
+    /// Prompt tokens the upstream wrote into its cache (Anthropic's
+    /// `cache_creation_input_tokens`). OpenAI-compatible upstreams do not report
+    /// this, so it stays `None` there.
+    #[serde(default)]
+    pub cache_write_tokens: Option<u64>,
+    /// True when `input_tokens` already counts the cached prompt tokens
+    /// (OpenAI-compatible families: `prompt_tokens` includes them); false when it
+    /// counts only uncached input (Anthropic's `input_tokens` excludes them).
+    /// Without this, a cache hit rate over two families would add apples to
+    /// oranges.
+    #[serde(default)]
+    pub prompt_includes_cache: bool,
+}
+
+/// US$ per million tokens, as the price source states it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct ModelCost {
+    pub input: f64,
+    #[serde(default)]
+    pub output: Option<f64>,
+    #[serde(default)]
+    pub cache_read: Option<f64>,
+    #[serde(default)]
+    pub cache_write: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -93,6 +124,74 @@ pub struct RequestRecord {
     pub ttfb_ms: Option<u64>,
     pub duration_ms: u64,
     pub usage: Usage,
+    /// The caller's `X-Magpie-Agent`, when it named one. A label, never a prompt.
+    #[serde(default)]
+    pub agent: Option<String>,
+    /// The caller's `X-Magpie-Purpose` (a cache keep-alive, a probe, …).
+    #[serde(default)]
+    pub purpose: Option<String>,
+    /// What this request cost in US$, from the price known when it finished.
+    /// `None` means no price was known, never zero.
+    #[serde(default)]
+    pub cost_usd: Option<f64>,
+    pub created_at: u64,
+}
+
+/// One outbound attempt that belongs to a client request.
+///
+/// A request may try several accounts or fallback targets; each is a separate
+/// row so "why did this take three attempts" is answerable from the console. The
+/// fields are the same allowlisted metadata as [`RequestRecord`]: no messages,
+/// response text, URLs, credentials or account emails.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RequestAttempt {
+    pub request_id: String,
+    /// 0-based order within the request. Position 0 is the first attempt.
+    pub position: u32,
+    pub source_id: String,
+    pub account_id: Option<String>,
+    /// Model actually sent upstream on this attempt.
+    pub model: String,
+    /// `success` or `error`.
+    pub status: String,
+    pub status_code: u16,
+    pub error_code: Option<String>,
+    pub duration_ms: u64,
+    pub created_at: u64,
+}
+
+/// One account in a source's ordered pool, with its current usability.
+///
+/// This is a control-plane view: no credential bytes, no email. `position` is the
+/// operator's attempt order; `cooldown_*` says why the router is currently
+/// skipping it (if it is).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourceAccountView {
+    pub account_id: String,
+    pub name: String,
+    pub platform: String,
+    pub status: String,
+    pub expires_at: Option<u64>,
+    pub cooldown_until: Option<u64>,
+    pub cooldown_reason: Option<String>,
+    /// Models this account listed in its last successful all-account sync;
+    /// `None` means no account-level catalogue has been collected yet.
+    pub model_count: Option<u64>,
+}
+
+/// A candidate the router skipped before choosing an outbound account.
+///
+/// Separate from [`RequestAttempt`] on purpose: a skipped account produced no
+/// upstream response, and counting it as an attempt would make "two attempts"
+/// mean two calls when only one happened.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RequestSkip {
+    pub request_id: String,
+    pub position: u32,
+    pub source_id: String,
+    pub account_id: String,
+    /// Stable reason, e.g. `account_cooling`.
+    pub reason: String,
     pub created_at: u64,
 }
 
@@ -102,6 +201,119 @@ pub enum MessageContent {
     Absent,
     Null,
     Text(String),
+    /// A multi-part turn: text and referenced images, in the caller's order.
+    ///
+    /// The gateway transmits these; it never decodes, stores or writes an image.
+    /// Only the two kinds the three entry protocols share are represented, so a
+    /// part this build does not understand is a parse error rather than
+    /// something silently dropped.
+    Parts(Vec<ContentPart>),
+}
+
+/// One piece of a multi-part message content.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ContentPart {
+    Text(String),
+    Image {
+        /// `https://…`, `http://…` or an inline `data:image/…;base64,…` URL.
+        /// A remote URL is passed through, never fetched by the gateway.
+        url: String,
+        /// OpenAI's `detail` hint (`auto`/`low`/`high`); absent means the
+        /// platform's own default.
+        detail: Option<String>,
+    },
+}
+
+impl ContentPart {
+    /// Split an inline media URL into `(media_type, base64_payload)`.
+    ///
+    /// Shared by validation and the Anthropic adapter so the two cannot disagree
+    /// about what counts as an inline image.
+    pub fn split_data_url(url: &str) -> Option<(&str, &str)> {
+        let rest = url.strip_prefix("data:")?;
+        let (meta, data) = rest.split_once(',')?;
+        let media = meta.strip_suffix(";base64")?;
+        if media.is_empty() || data.is_empty() {
+            return None;
+        }
+        Some((media, data))
+    }
+
+    /// Whether this URL is a well-formed inline base64 image.
+    pub fn is_data_image(url: &str) -> bool {
+        let Some((media, data)) = Self::split_data_url(url) else {
+            return false;
+        };
+        media.starts_with("image/")
+            && data
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
+    }
+}
+
+/// The parts a canonical message carried, in the caller's order.
+///
+/// Used by validation and by adapters that rebuild a platform's own shape.
+#[derive(Serialize)]
+struct RawPartRef<'a> {
+    r#type: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    text: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    image_url: Option<serde_json::Value>,
+}
+
+impl Serialize for ContentPart {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Text(text) => RawPartRef {
+                r#type: "text",
+                text: Some(text),
+                image_url: None,
+            }
+            .serialize(serializer),
+            Self::Image { url, detail } => {
+                let mut image = serde_json::Map::new();
+                image.insert("url".into(), serde_json::Value::String(url.clone()));
+                if let Some(detail) = detail {
+                    image.insert("detail".into(), serde_json::Value::String(detail.clone()));
+                }
+                RawPartRef {
+                    r#type: "image_url",
+                    text: None,
+                    image_url: Some(serde_json::Value::Object(image)),
+                }
+                .serialize(serializer)
+            }
+        }
+    }
+}
+
+/// The wire shape accepted for one part.
+///
+/// `deny_unknown_fields` on every level is deliberate: an extra field in a block
+/// means this build does not understand the caller's intent, and forwarding it
+/// after dropping the unknown part would change what was asked for.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum RawContent {
+    Text(String),
+    Parts(Vec<RawPart>),
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+enum RawPart {
+    Text { text: String },
+    ImageUrl { image_url: RawImageUrl },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawImageUrl {
+    url: String,
+    #[serde(default)]
+    detail: Option<String>,
 }
 
 impl MessageContent {
@@ -112,6 +324,37 @@ impl MessageContent {
         match self {
             Self::Text(text) => Some(text),
             _ => None,
+        }
+    }
+    /// Whether this turn references at least one image.
+    pub fn has_image(&self) -> bool {
+        matches!(self, Self::Parts(parts) if parts.iter().any(|part| matches!(part, ContentPart::Image { .. })))
+    }
+    /// The image parts, in order.
+    pub fn images(&self) -> impl Iterator<Item = (&str, Option<&str>)> {
+        let parts: &[ContentPart] = match self {
+            Self::Parts(parts) => parts,
+            _ => &[],
+        };
+        parts.iter().filter_map(|part| match part {
+            ContentPart::Image { url, detail } => Some((url.as_str(), detail.as_deref())),
+            ContentPart::Text(_) => None,
+        })
+    }
+    /// All text in the turn, joined in order. A plain text turn is itself.
+    pub fn joined_text(&self) -> String {
+        match self {
+            Self::Text(text) => text.clone(),
+            Self::Parts(parts) => {
+                let mut out = String::new();
+                for part in parts {
+                    if let ContentPart::Text(text) = part {
+                        out.push_str(text);
+                    }
+                }
+                out
+            }
+            Self::Absent | Self::Null => String::new(),
         }
     }
 }
@@ -129,13 +372,32 @@ impl Serialize for MessageContent {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self {
             Self::Text(text) => serializer.serialize_str(text),
+            // A part list is sent as an array, which is what every entry
+            // protocol writes when a turn carries more than text.
+            Self::Parts(parts) => serializer.serialize_some(parts),
             Self::Absent | Self::Null => serializer.serialize_none(),
         }
     }
 }
 impl<'de> Deserialize<'de> for MessageContent {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Ok(Option::<String>::deserialize(deserializer)?.map_or(Self::Null, Self::Text))
+        Ok(
+            Option::<RawContent>::deserialize(deserializer)?.map_or(Self::Null, |raw| match raw {
+                RawContent::Text(text) => Self::Text(text),
+                RawContent::Parts(parts) => Self::Parts(
+                    parts
+                        .into_iter()
+                        .map(|part| match part {
+                            RawPart::Text { text } => ContentPart::Text(text),
+                            RawPart::ImageUrl { image_url } => ContentPart::Image {
+                                url: image_url.url,
+                                detail: image_url.detail,
+                            },
+                        })
+                        .collect(),
+                ),
+            }),
+        )
     }
 }
 
@@ -293,6 +555,77 @@ pub struct CanonicalRequest {
     pub tool_choice: Option<ToolChoice>,
 }
 
+/// One configured Provider connection: the unit that owns an implementation,
+/// a site, an optional account reference and the approved capability set.
+///
+/// The implementation identity is explicit and version-pinned. A package
+/// connection names the exact installed package version, its content digest and
+/// the execution fingerprint the host was built against; a first-party
+/// connection names the implementation id. Routing must treat
+/// `(connection_id, upstream_model)` as the target, never a provider name alone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProviderConnection {
+    pub id: String,
+    pub provider_id: String,
+    pub display_name: String,
+    /// Site/variant within one Provider (e.g. `qoder.com` vs `qoder.cn`).
+    pub site: Option<String>,
+    /// `first_party` or `package`.
+    pub implementation_kind: String,
+    pub implementation_id: Option<String>,
+    pub package_name: Option<String>,
+    pub package_version: Option<String>,
+    pub package_sha256: Option<String>,
+    pub execution_fingerprint: Option<String>,
+    pub base_url: Option<String>,
+    /// Explicit opt-in for a loopback/private base URL; never inferred.
+    pub allow_private: bool,
+    /// Metadata only: none / api_key / oauth / device / cookie / static_token.
+    pub auth_kind: String,
+    /// Opaque Vault account reference. Never credential bytes.
+    pub credential_ref: Option<String>,
+    /// Capabilities explicitly approved by the operator. Empty means none.
+    pub capabilities: Vec<String>,
+    pub enabled: bool,
+    /// unconfigured / ready / disabled. Routing errors are set by later stages.
+    pub status: String,
+    pub last_error: Option<String>,
+    pub revision: i64,
+    pub created_at: u64,
+    pub updated_at: u64,
+    /// Whether the daily automatic check-in may run for this connection. Manual
+    /// `POST /checkin` is still allowed when false; the switch only controls the
+    /// background loop.
+    pub checkin_enabled: bool,
+}
+
+/// One model row owned by a connection. The connection id is the routing
+/// scope: the same upstream model id on two sites is two distinct targets.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProviderConnectionModel {
+    pub model: String,
+    pub display_name: Option<String>,
+    pub owned_by: Option<String>,
+    pub context_window: Option<u64>,
+    pub max_output_tokens: Option<u64>,
+    pub modalities: Vec<String>,
+    pub reasoning: bool,
+    pub free: bool,
+    /// The vendor's credit multiplier (magpie rate); 0 = none given.
+    #[serde(default)]
+    pub rate: f64,
+    /// The catalogue's own price: US$ per million tokens. `input` is the only
+    /// required bucket; the others stay `None` when the source did not price
+    /// them. `None` here means "not declared", never "free".
+    #[serde(default)]
+    pub cost: Option<ModelCost>,
+    /// available / deprecated.
+    pub status: String,
+    pub fetched_at: Option<u64>,
+    pub first_seen_at: u64,
+    pub last_seen_at: u64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum CanonicalEvent {
@@ -365,12 +698,44 @@ mod tool_transport_tests {
             );
         }
         for message in [
-            json!({"role":"user","content":[{"type":"text","text":"hi"}]}),
             json!({"role":"assistant","tool_calls":null}),
             json!({"role":"tool","content":"ok","tool_call_id":null}),
             json!({"role":"user","content":"hi","extra":true}),
         ] {
             assert!(serde_json::from_value::<ChatMessage>(message).is_err());
         }
+        // A part this build does not understand is an error, not something to
+        // drop: forwarding the rest would change what the caller asked for.
+        for content in [
+            json!([{"type":"audio","audio":{"data":"AAAA"}}]),
+            json!([{"type":"text","text":"hi","extra":1}]),
+            json!([{"type":"image_url","image_url":{"url":"https://x/y.png","detail":"low","extra":1}}]),
+        ] {
+            assert!(serde_json::from_value::<ChatMessage>(
+                json!({"role":"user","content":content})
+            )
+            .is_err());
+        }
+    }
+
+    #[test]
+    fn multipart_content_round_trips_and_keeps_part_order() {
+        let message = json!({"role":"user","content":[
+            {"type":"text","text":"what is this?"},
+            {"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA","detail":"low"}},
+            {"type":"text","text":"answer briefly"}
+        ]});
+        let parsed: ChatMessage = serde_json::from_value(message.clone()).unwrap();
+        assert!(parsed.content.has_image());
+        assert_eq!(parsed.content.joined_text(), "what is this?answer briefly");
+        assert_eq!(
+            parsed.content.images().collect::<Vec<_>>(),
+            vec![("data:image/png;base64,AAAA", Some("low"))]
+        );
+        // Byte-for-byte: a passthrough must not reorder or reshape the parts.
+        assert_eq!(serde_json::to_value(&parsed).unwrap(), message);
+        assert!(ContentPart::is_data_image("data:image/png;base64,AAAA"));
+        assert!(!ContentPart::is_data_image("data:image/png,AAAA"));
+        assert!(!ContentPart::is_data_image("data:text/plain;base64,AAAA"));
     }
 }

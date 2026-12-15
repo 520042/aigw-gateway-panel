@@ -375,6 +375,7 @@ mod tests {
                     input_tokens: Some(9),
                     output_tokens: Some(0),
                     total_tokens: None,
+                    ..Default::default()
                 }),
                 ..Default::default()
             })
@@ -385,6 +386,7 @@ mod tests {
                     input_tokens: None,
                     output_tokens: Some(6),
                     total_tokens: None,
+                    ..Default::default()
                 }),
                 ..Default::default()
             })

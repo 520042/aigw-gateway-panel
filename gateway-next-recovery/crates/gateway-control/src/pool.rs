@@ -89,18 +89,28 @@ pub enum CooldownCause {
     Quota,
     /// The credential itself was refused (401/403). Long, and it needs a human.
     Credential,
+    /// The plan does not serve this model (a 401 about the model, not the token).
+    /// The sign-in is fine; rest the account briefly and try the next one.
+    ModelRefused,
     /// Transport or upstream fault. Very short: it is probably not the account.
     Transient,
 }
 
 impl CooldownCause {
     /// Classify from a stable gateway error code, never from upstream text.
-    pub fn from_code(code: &str) -> Self {
+    ///
+    /// `None` means the code is not demonstrably about the account: a rejected
+    /// body, a blocked redirect, a shape this build got wrong. Resting on one of
+    /// those would take a working member out of rotation and hide the real
+    /// problem behind a timer.
+    pub fn from_code(code: &str) -> Option<Self> {
         match code {
-            "upstream_rate_limited" => Self::RateLimited,
-            "upstream_quota_exhausted" => Self::Quota,
-            "upstream_authentication_failed" | "upstream_forbidden" => Self::Credential,
-            _ => Self::Transient,
+            "upstream_rate_limited" => Some(Self::RateLimited),
+            "upstream_quota_exhausted" => Some(Self::Quota),
+            "upstream_authentication_failed" | "upstream_forbidden" => Some(Self::Credential),
+            "upstream_model_unserved" => Some(Self::ModelRefused),
+            "upstream_unavailable" | "upstream_response_timeout" => Some(Self::Transient),
+            _ => None,
         }
     }
 
@@ -114,11 +124,13 @@ impl CooldownCause {
             Self::RateLimited => 30_000,
             Self::Quota => 1_800_000,
             Self::Credential => 1_800_000,
+            Self::ModelRefused => 60_000,
             Self::Transient => 5_000,
         };
         let cap: u64 = match self {
             Self::RateLimited => 900_000,
             Self::Quota | Self::Credential => 3_600_000,
+            Self::ModelRefused => 600_000,
             Self::Transient => 60_000,
         };
         let factor = 1u64 << attempt.min(6);
@@ -131,6 +143,7 @@ impl CooldownCause {
             Self::RateLimited => "rate_limited",
             Self::Quota => "quota",
             Self::Credential => "credential",
+            Self::ModelRefused => "model_refused",
             Self::Transient => "transient",
         }
     }
@@ -221,18 +234,30 @@ mod tests {
     fn causes_are_classified_from_stable_codes() {
         assert_eq!(
             CooldownCause::from_code("upstream_rate_limited"),
-            CooldownCause::RateLimited
+            Some(CooldownCause::RateLimited)
         );
         assert_eq!(
             CooldownCause::from_code("upstream_authentication_failed"),
-            CooldownCause::Credential
+            Some(CooldownCause::Credential)
         );
-        // Anything unrecognised is transient: the conservative choice, because a
-        // short cooldown retries quickly while a long one would hide a fixable
-        // problem behind a timer.
+        // A 401 about the model is not a credential failure.
         assert_eq!(
-            CooldownCause::from_code("something_new"),
-            CooldownCause::Transient
+            CooldownCause::from_code("upstream_model_unserved"),
+            Some(CooldownCause::ModelRefused)
+        );
+        // An unrecognised code rests nothing. It might describe the request
+        // (a shape this build got wrong) rather than the account, and cooling on
+        // one of those hides our own bug behind a timer.
+        assert_eq!(CooldownCause::from_code("something_new"), None);
+        assert_eq!(CooldownCause::from_code("upstream_request_rejected"), None);
+        assert_eq!(CooldownCause::from_code("upstream_redirect_blocked"), None);
+    }
+
+    #[test]
+    fn model_refusal_rests_briefly_not_like_a_dead_credential() {
+        assert!(
+            CooldownCause::ModelRefused.duration_ms(0) < CooldownCause::Credential.duration_ms(0),
+            "a model the plan doesn't serve must recover far sooner than a refused credential"
         );
     }
 }

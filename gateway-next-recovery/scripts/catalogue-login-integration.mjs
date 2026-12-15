@@ -49,7 +49,13 @@ function platform(pending) {
       if (req.url.endsWith('/device/poll')) {
         state.polls++;
         // Count how many times the grant reached us: a second poll exchanging the
-        // same one-shot value would show up here.
+        // same one-shot value would show up here. The default poll encoding is a
+        // form body (RFC 8628), so read both shapes — a JSON-only parse never saw
+        // the grant and this assertion could not pass.
+        try {
+          const params = new URLSearchParams(raw);
+          if (params.get('device_code')) state.sawGrant = true;
+        } catch { /* ignore */ }
         try { const body = JSON.parse(raw); if (body.device_code) state.sawGrant = true; } catch { /* ignore */ }
         if (polls++ === 0) {
           // The platform's own way of saying "keep waiting".

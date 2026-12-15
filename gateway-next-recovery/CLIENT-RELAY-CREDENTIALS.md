@@ -50,26 +50,43 @@
 
 ## 2. 为什么 25 个仍要手动：三类原因
 
-### 2.1 平台要求 loopback 回调，服务端网关做不到（9 个）
+### 2.1 平台要求 loopback 回调（9 个）——已实现 7 个
 
 这些平台的授权页会校验回调地址必须是**用户自己机器上的 `127.0.0.1:<port>`**。网关部署在服务器上时，用户的浏览器回调不到服务器的 127.0.0.1。
 
-| 源 | 平台的硬约束 | 证据 |
-|---|---|---|
-| `apk-trae` / `web-trae` | 正则硬校验 `^http://127.0.0.1:<port>/authorize$` | **实测**：换成 `localhost` 或别的 host → 「登录失败 网络错误」；参考实现注释亦同（`Agent2API/.../trae/oauth.rs:4-7`） |
-| `apk-accio` / `apk-accio-cn` | OAuth 授权码 + loopback 回调 | `Agent2API/.../accio/oauth.rs:80-89` |
-| `apk-antigravity` / `sub-antigravity` | Google OAuth + `http://localhost:8086` | `AIClient2API/src/auth/gemini-oauth.js:25-33` |
-| `lobster` | `http://127.0.0.1:<port>/auth/callback` | `lobsterai2api/cmd/login/main.go:222-228` |
-| `apk-raccoon` | `office-raccoon://` **自定义协议**（需注册系统 scheme） | `Agent2API/.../raccoon/oauth.rs:7-12` |
+**2026-11-23 更新：已经开始实现，不是「做不到」。** 网关现在会为这类登录**临时绑定一个本地端口**（`crates/gateway-control/src/loopback.rs`），把 `http://127.0.0.1:<port><path>` 交给平台，浏览器授权后网关自己收回调。自托管在自己电脑上时这条路径真实可用；部署在服务器上时控制台会明确写出「必须与浏览器同机」，而不是给一个静默失败的按钮。
 
-**这是真实的平台约束，不是网关偷懒。** 自托管在**自己电脑**上时可行（浏览器和网关同机）；部署到云服务器时不可行。要实现，得让网关临时绑一个本地端口并保持它——这对单机部署有意义，对服务器部署是假承诺。
+| 源 | 平台的硬约束 | 证据 | 状态 |
+|---|---|---|---|
+| `apk-trae` / `web-trae` | 正则硬校验 `^http://127.0.0.1:<port>/authorize$`，参数名 `auth_callback_url` | **实测**换 `localhost` → 「登录失败 网络错误」；参考实现 `JeffHu0912-trae2api/internal/server/login.go:56-65`、`Agent2API/.../trae/vectors/trae-login-vectors.json:262` | ✅ 已实现（回调直接带凭据） |
+| `apk-accio` / `apk-accio-cn` | `/auth/callback-accio`，换码是 **JSON + camelCase + 无 grant_type** | `Agent2API/.../accio/oauth.rs:1-56`（协议头）、`accio/endpoints.rs:67,174-186` | ✅ 已实现 |
+| `apk-antigravity` / `sub-antigravity` | Google desktop client，**逐字用 `localhost`** | `justlovemaki-AIClient2API/src/auth/gemini-oauth.js:25-33,335-345`；`Agent2API/.../antigravity/oauth.rs:100-137` | ✅ 已实现（`loopback_host = "localhost"`） |
+| `lobster` | `/auth/callback`，换码要 4 个额外字段（含两个时间戳） | `xinxinshuhao-create-lobsterai2api/cmd/login/main.go:9,35-37,178-230,262-294` | ✅ 已实现（含 hash 路由 `/portal#/login`） |
+| `apk-raccoon` | `office-raccoon://` **自定义协议**，需在系统注册 scheme | `Agent2API/.../raccoon/oauth.rs:64,138` | ❌ 无法用 loopback 解决：自定义 scheme 由操作系统分派给已注册的客户端，浏览器里的网关收不到。保持 manual。 |
+
+**「必须同机」这个限制是可以绕过的——我上一版把它写成了死路，这是错的。**
+
+参考项目早就解决了这件事，而且用的是同一个思路：**让操作员把回调地址整条粘回来**。
+
+| 参考实现 | 做法 | 出处 |
+|---|---|---|
+| Agent2API | `POST /api/session/login/callback`，body `{state, callbackUrl}`；Trae 那支把**原始 query 注入同一个 listener**，避免复制第二套登录逻辑 | `web_shim.rs:250-283`、`core/login.rs:740-800`、`api/session.rs:467-503` |
+| trae2api-cn | 生成一个本机小助手（`127.0.0.1:8765`）接住回调再转给服务器，脚本按部署实时生成 | `start_auth.sh:5`、`src/auth_helper.py:363,438` |
+| CPA-Manager | 「粘贴回调 URL」模式，并明确要求**不要**手动截取 code/state | `CPA-Manager-Plus-docs.md:895-899` |
+| trae2api | 双端口 18080 兼顾；端口被占用时降级 | 解析文档 §3492 |
+
+本仓库已按同一思路实现：`POST /api/v1/subscriptions/login/{id}/callback`，body `{callback_url}`，接受浏览器地址栏里**整条** URL。它只取其中的 query，然后投递到**真实回调写的同一个槽位**，因此 state 校验、一次性换码、落账号全部走同一份代码——这是投递通道，不是绕过校验。
+
+它在控制台的登录窗口里就是一个输入框（仅 loopback 流程显示），三视口实测可读可用（手机 390px 下输入框仍有 264px）。
+
+**验证到什么程度**：7 条都通过了端到端模拟测试（`crates/gateway-control/tests/loopback_login.rs`，4 个用例：启动 → 真实 TCP 回调 → 换码 → 落账号；state 不匹配会被拒绝；平台拒绝会带原因上报；取消会释放端口）。**但这不等于真实平台验收**——按 `REQUIREMENTS.md` §4，这 7 条仍是「未完成真实验收」，因为我没有对应平台的账号。
 
 ### 2.2 参考项目里根本没有实现（11 个）
 
 | 源 | 结论 | 证据 |
 |---|---|---|
 | `apk-yuanbao` | `yuanbao.tencent.com` 在 35 个参考目录里**零命中** | `hy_user`/`hy_token` 只存在于本仓库自己的代码里 |
-| `apk-coze` | 只有图标和小程序跳转预设 | 本就是开放平台 PAT，**不属于客户端反代**（应移出本组） |
+| `apk-coze` | 参考目录里只有图标和小程序跳转预设 | **它确实是客户端反代**（见下方更正） |
 | `apk-nano` / `apk-wps` | 只有 Cherry 的小程序跳转条目 | `aigw2` 自述 `chat_supported = false` |
 | `joycode` | `joycode`/`api-ai.jd.com`/`ptKey` 零命中 | 签名常量只在本仓库 `aigw2` 里 |
 | `apk-qwenwork` | 零命中 | 只能粘贴 JWT |
@@ -79,7 +96,22 @@
 | `apk-orcaterm` | 读桌面端 `data.bin`，无登录接口 | `Agent2API/.../orcaterm/credentials.rs:203-208` |
 | `apk-autoclaw-intl` | 前置**阿里云验证码票据**必须浏览器端生成 | `Agent2API/.../autoclaw/oauth.rs:25-31` |
 
-这 11 个里，有些（yuanbao、coze、nano、wps、joycode、qwenwork）**连参考项目都没有**，我没有依据去实现登录——写出来就是编造。
+这 10 个里，有些（yuanbao、nano、wps、joycode、qwenwork）**连参考项目都没有**，我没有依据去实现登录——写出来就是编造。
+
+### 2.2.1 关于 coze 的更正（我错过一次）
+
+我一度把 `apk-coze` 移到 `official` 组，理由是它的 `login_url` 指向 `/open/oauth/pats`（PAT 申请页），于是断定「PAT = API Key，不是客户端反代」。**这是臆想，没有查证。**
+
+查证后的事实（官方文档 + 实测，2026-11-22）：Coze 有**两条并行的对话链路，各一套凭据**。
+
+| 链路 | 端点 | 凭据 | 实测 |
+|---|---|---|---|
+| 网页 / 桌面 / 移动端 App 自己 | `POST /api/conversation/chat` | 登录 Cookie | 无 Cookie → `{"code":700012006,"msg":"Login verification is invalid"}` |
+| 开放平台 API | `POST api.coze.cn/v3/chat` | `Bearer` + PAT(`pat_`)/SAT/OAuth | 无令牌 → `4101 The token you entered is incorrect` |
+
+Coze 客户端自己的对话就是第一条链路，**所以 `client` 组正确，已改回**。判据仍是 `REQUIREMENTS.md` §1.1：网关复刻的是谁的协议——某个通道要求平台自己客户端的登录态，它就是客户端反代，哪怕同一平台还开放了 API。
+
+至于登录方式：Coze 官方文档确实列了设备码（Device Code Flow），但它签发的是**开放平台令牌**，与这条客户端会话链路用的 Cookie 不是一套凭据。所以这里保持 `manual` 是对的——放一个设备码按钮会签出一个聊天端点不认的令牌。
 
 ### 2.3 平台已停止或改变了登录方式（2 个）
 
@@ -108,12 +140,13 @@
 | 方式 | 数量 | 说明 |
 |---|---|---|
 | 自动（device / oauth / password / none） | **9** | 已实现并可验证的：cline、minimax、wb-gateway、wb-gateway-intl、apk-qoder、web-qoder、sub-kiro、apk-loomy、apk-metaso |
-| 需 loopback 回调（平台约束，服务器部署不可行） | **9** | trae×2、accio×2、antigravity×2、lobster、raccoon |
+| loopback 回调（已实现，需网关与浏览器同机） | **7** | trae×2、accio×2、antigravity×2、lobster |
+| 自定义协议 scheme（loopback 解决不了） | **1** | raccoon（`office-raccoon://`） |
 | 需扫码（真人操作） | **2** | doubao、kuku |
 | 平台无自动登录方式 / 参考项目也没有 | **11** | 见 §2.2 |
-| 不属于本组 | **1** | coze（开放平台 PAT，应移到「官方 Key」） |
+| 不属于本组 | **0** | —（coze 经查证属于本组，见 §2.2.1） |
 | 平台端点已失效 | **1** | web-qwen |
 
-**「一大半要手动」的真实原因不是我偷懒，而是：9 个平台的回调地址被平台限定为 127.0.0.1（服务端做不到），11 个平台参考项目里也没有实现。** 剩下真正该做而我还没做的，是让那 9 个在**自托管单机**场景下可用——需要网关临时绑本地端口。
+**「一大半要手动」的真实原因**：9 个平台的回调地址被平台限定为 127.0.0.1，11 个平台参考项目里也没有实现。前者中的 7 个已于 2026-11-23 实现（网关临时绑本地端口，`loopback.rs`），剩余 1 个（raccoon）是自定义协议、loopback 无法解决，另 1 个不属于回调约束。
 
 这份文件同时纠正了我此前的一个错误说法：我说过「7 个平台已验证」，实际是「7 个平台能开始登录」，其中只有 web-glm 一条走到过真实对话。

@@ -1,8 +1,38 @@
-# Migrated from ../aigw2/providers/apk-orcaterm.toml. base_url, name and models are
-# copied from it; `group` and `login` are this repo classification.
+# OrcaTerm（腾讯遨驰 / lightai.cloud）—— 两步会话 + SSE
+#
+# ── 凭据：OAuth accessToken（JWT）──────────────────────────
+# 三条合法来源，参考实现（Agent2API `providers::orcaterm`）都支持：
+#   1. **官方授权页 + 微信扫码**：授权页直接显示二维码，扫完上游把浏览器带到
+#      自定义协议 `orcaterm://oauth_callback?session_id=…`，网关截下这一跳换令牌；
+#   2. **本机桌面客户端**：`%APPDATA%\com.orcaterm-desktop.app\data.bin`
+#      是明文 JSON，读出来就是 accessToken（无需解密）；
+#   3. **Web 版 Cookie**：`ot_session` 的值。
+# 粘贴时带不带 `Bearer ` 前缀、或整行 `ot_session=…` 都可以，adapter 会剥成裸
+# token。上游有续期接口，有效期约 2 小时，由网关自动续。
+#
+# ── 模型：9 个，与桌面端面板逐项对齐 ────────────────────────
+# 清单来自 Agent2API `providers/orcaterm/models.rs`：它把桌面端 1.6.4 的模型
+# 下拉面板逐项核对过（2026-10-16 截图 + 逐个真实发对话）。上游的模型名要加
+# `TokenHub/` 前缀，清单里已经带上。
+#
+# 其中一个已知特殊：`hy4-preview` 面板里有、上游未挂载——真发对话会回流内
+# `LLM_ERROR: LLM(TokenHub/hy4-preview) is not loaded`。仍然收录，因为「面板里
+# 那个模型在网关里消失」更让人困惑；选中时的明确错误由 adapter 下的流内错误
+# 兜底说明。
+#
+# ── 目录：确实没有可枚举接口（这是唯一有排除记录的平台）──────
+# Agent2API 与 aigw2 都试过并记录了结果：
+#   · `DescribeAIModelList`：鉴权通过，但对普通账号返回 `{"data":{"Response":[]}}`
+#     —— 空数组（两处实现共识）；
+#   · `DescribeAIModels` 等名字：`api-action-not-found`；
+#   · lightai 网关的 `/v1/models`、`/models`、`/assistant/models`：都不给清单。
+# 所以这里存的是**平台事实**，不是实现缺口。对这家「刷新模型」的正确形态是
+# 逐个真发一次最小对话确认哪些现在可用（可用性探测），而不是拉清单。
 id = "apk-orcaterm"
 name = { default = "OrcaTerm（腾讯遨驰）" }
 group = "client"
+# 令牌可由用户从三处任一处取得并粘贴；OAuth 那条需要浏览器的自定义协议回调，
+# 网关侧无法完整驱动（没有壳去接 orcaterm:// 这一跳）。
 login = "manual"
 base_url = "https://lightai.cloud.tencent.com"
 login_url = "https://orcaterm.cloud.tencent.com"
@@ -19,3 +49,5 @@ models = [
   "TokenHub/deepseek-v4-flash",
   "TokenHub/deepseek-v4-pro",
 ]
+
+static_models = true

@@ -1,0 +1,61 @@
+# 千问办公 QwenWork 企业旗舰版。
+#
+# 依据 opencode-qoder-auth 0.2.84 QwenWorkEnterpriseAuthPlugin：企业自己的域名
+# 在登录时输入（QWENWORK_ENT_DOMAIN 可预置），web=openapi=api 全在该域；
+# 设备登录不带 redirect_uri（旗舰版 /device/selectAccounts 拒绝它）。
+# 其余与公有云同：deviceOnly、target:"c" 续期、account-context 身份、客户端头族。
+# 旗舰版没有目录服务（model/list 503），模型清单用公有云同名静态表。
+# **未完成真实验收**（无真实企业域名与账号）。
+id = "qwenwork-enterprise"
+name = { default = "千问办公 QwenWork 企业旗舰版" }
+group = "client"
+login = "device"
+base_url = "https://gateway.qwenwork.cn"
+login_url = "https://gateway.qwenwork.cn/"
+plugin_id = "qoder"
+models_identity_host = "https://gateway.qwenwork.cn"
+static_models = true
+
+models = [
+  "标准",
+  "高级",
+  "Qwen3.8-Max",
+]
+
+[login_params]
+authorize_endpoint = "https://gateway.qwenwork.cn/device/selectAccounts"
+client_id = "e883ade2-e6e3-4d6d-adf7-f92ceff5fdcb"
+token_endpoint = "https://gateway.qwenwork.cn/api/v1/deviceToken/poll"
+body_encoding = "query"
+pending = "status404"
+pkce = true
+poll_method = "get"
+poll_field = ""
+device_only = true
+device_refresh_endpoint = "https://gateway.qwenwork.cn/api/v1/deviceToken/refresh"
+userinfo_path = "api/v1/adapter/user/account-context?include=user,plan,quota,page,data_sharing"
+userinfo_unwrap = ["data", "user"]
+host_rule = "same_host"
+
+[login_params.device_refresh_extra]
+target = "c"
+
+[login_params.client_headers]
+User-Agent = "qoderwork/1.2.1"
+X-QwenWork-Version = "1.2.1"
+X-QwenWork-Release-Version = "1.2.1-26092107"
+X-QwenWork-Build = "26092107"
+X-QwenWork-Platform = "win32"
+X-QwenWork-Arch = "x64"
+X-QwenWork-Channel = "stable"
+
+[[methods]]
+id = "device"
+kind = "device"
+label = { default = "Sign in with QwenWork Enterprise (enter your domain)", translations = { "zh-CN" = "使用千问办公企业版登录（输入企业域名）" } }
+
+[[methods.prompts]]
+key = "domain"
+kind = "text"
+label = { default = "Your enterprise's QwenWork flagship domain", translations = { "zh-CN" = "你企业的千问办公旗舰版域名（企业管理后台地址栏的域名）" } }
+placeholder = "your-company.vpc.qwenwork.cn 或 https://your-company.vpc.qwenwork.cn"

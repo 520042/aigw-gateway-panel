@@ -1,9 +1,17 @@
+pub mod allowances;
 pub mod groups;
 mod keys;
+pub mod market;
 mod migrations;
+pub mod models;
+pub mod packages;
 mod plugin_execution;
+pub mod prices;
+pub mod provider_connections;
 pub mod requests;
+pub mod retirement;
 mod routes;
+pub mod settings;
 mod sources;
 mod subscription;
 mod verification;

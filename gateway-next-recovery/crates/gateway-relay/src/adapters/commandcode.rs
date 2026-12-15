@@ -192,6 +192,7 @@ impl PlatformAdapter for CommandCode {
                             input_tokens: input,
                             output_tokens: output,
                             total_tokens: None,
+                            ..Default::default()
                         });
                     }
                 }

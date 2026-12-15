@@ -235,7 +235,7 @@ const PROBES = {
       if (bottom - top < 4 || right - left < 4) continue;
       const hit = document.elementFromPoint((left + right) / 2, (top + bottom) / 2);
       if (!hit || hit === el || el.contains(hit) || hit.contains(el)) continue;
-      found.push({ tag: el.tagName.toLowerCase(), cls: (el.className||'').toString().slice(0,24), by: hit.tagName.toLowerCase() + '.' + (hit.className||'').toString().slice(0,20) });
+      found.push({ tag: el.tagName.toLowerCase(), cls: (el.className||'').toString().slice(0,24), by: hit.tagName.toLowerCase() + '.' + (hit.className||'').toString().slice(0,20), rect: [r.left, r.top, r.width, r.height].map(Math.round), hit: [Math.round(hit.getBoundingClientRect().left), Math.round(hit.getBoundingClientRect().top), Math.round(hit.getBoundingClientRect().width), Math.round(hit.getBoundingClientRect().height)] });
     }
     return found;
   })()`,
@@ -277,7 +277,11 @@ await send('Runtime.enable');
 await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 760, screenOrientation: { angle: 0, type: 'portraitPrimary' } });
 await send('Page.navigate', { url: `http://127.0.0.1:${port}/app/` });
 await sleep(1500);
-await evaluate(`sessionStorage.setItem('gateway.console.admin', ${JSON.stringify(token)}); localStorage.setItem('gateway.console.theme','dark');`);
+const auditLanguage = process.env.UI_AUDIT_LANG === 'en' ? 'en' : 'zh';
+const auditTheme = process.env.UI_AUDIT_THEME === 'light' ? 'light' : 'dark';
+await evaluate(`sessionStorage.setItem('gateway.console.admin', ${JSON.stringify(token)});
+  localStorage.setItem('gateway.console.theme', ${JSON.stringify(auditTheme)});
+  localStorage.setItem('gateway.console.language', ${JSON.stringify(auditLanguage)});`);
 // sessionStorage survives navigation within the same tab, but the first load after
 // setting it must happen explicitly or every page stays on the login screen while
 // the audit measures an empty document.
@@ -304,6 +308,34 @@ for (const state of STATES) {
   await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 760 });
   await sleep(400);
   await assertLoaded(state);
+  if (process.env.UI_AUDIT_DUMP && state.name === 'sources') {
+    const dump = await evaluate(`(() => {
+      const card = document.querySelector('article.source-card');
+      if (!card) return null;
+      return [...card.children].map(el => {
+        const r = el.getBoundingClientRect();
+        const s = getComputedStyle(el);
+        return { tag: el.tagName, cls: (el.className||'').toString(), rect: [r.left,r.top,r.width,r.height].map(Math.round), position: s.position, display: s.display, overflow: s.overflow, marginTop: s.marginTop, order: s.order };
+      });
+    })()`);
+    const buttons = await evaluate(`(() => [...document.querySelectorAll('button.model-heading-test,button.model-row-test')].map(el => {
+      const r = el.getBoundingClientRect();
+      const card = el.closest('article.source-card');
+      const actions = card?.querySelector('.source-actions');
+      const ar = actions?.getBoundingClientRect();
+      return { test: el.dataset.testid, rect: [r.left,r.top,r.width,r.height].map(Math.round), card: card?.dataset.testid, actions: ar ? [ar.left,ar.top,ar.width,ar.height].map(Math.round) : null };
+    }))()`);
+    const details = await evaluate(`(() => {
+      const d = document.querySelector('article.source-card details.source-models');
+      if (!d) return null;
+      const r = d.getBoundingClientRect();
+      const c = d.querySelector('.model-list');
+      const cr = c?.getBoundingClientRect();
+      const s = getComputedStyle(d);
+      return { open: d.open, rect: [r.left,r.top,r.width,r.height].map(Math.round), scrollHeight: d.scrollHeight, clientHeight: d.clientHeight, display: s.display, height: s.height, overflow: s.overflow, list: cr ? [cr.left,cr.top,cr.width,cr.height].map(Math.round) : null };
+    })()`);
+    console.log('DETAILS ' + JSON.stringify(details));
+  }
   for (const [label, probe] of Object.entries(PROBES)) {
     const found = await evaluate(probe);
     if (Array.isArray(found) && found.length) {
@@ -346,6 +378,14 @@ const DRAWERS = [
   // its own layout (two fields and a submit inside the drawer), so a defect specific
   // to it would not appear in any other scan.
   { name: 'drawer-login-password', open: `document.querySelector('[data-testid="source-add"]')?.click(); setTimeout(() => { const el = document.querySelector('[data-testid="drawer-search"]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,'Loomy'); el.dispatchEvent(new Event('input',{bubbles:true})); }, 350); setTimeout(() => document.querySelector('[data-testid="drawer-provider-apk-loomy"]')?.click(), 800)`, ready: '[data-testid="login-password-form"]', wait: 2600 },
+  // Module facts and the account pool are opened from a source card, not from the
+  // add picker. Both are dense: a definition list plus a wrapping action row, and
+  // an ordered list whose move/remove controls sit at the far end of each row.
+  { name: 'drawer-module-detail', open: `document.querySelector('[data-testid^="source-module-"]')?.click()`, ready: '[data-testid="module-detail-drawer"]', wait: 1400 },
+  { name: 'drawer-account-pool', open: `document.querySelector('[data-testid^="source-pool-"]')?.click()`, ready: '[data-testid="account-pool-drawer"]', wait: 1600 },
+  // The community market is a wide drawer with a long list. It is scanned separately
+  // so its search/category strip cannot hide behind the picker's scan.
+  { name: 'drawer-market', open: `document.querySelector('[data-testid="market-open"]')?.click()`, ready: '[data-testid="market-drawer"]', wait: 2600 },
 ];
 
 await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 760 });
@@ -377,6 +417,9 @@ for (const drawer of DRAWERS) {
     const d = document.querySelector('[data-testid="source-form-drawer"]')
       || document.querySelector('[data-testid="custom-endpoint-drawer"]')
       || document.querySelector('[data-testid="login-drawer"]')
+      || document.querySelector('[data-testid="module-detail-drawer"]')
+      || document.querySelector('[data-testid="account-pool-drawer"]')
+      || document.querySelector('[data-testid="market-drawer"]')
       || document.querySelector('[data-testid="add-source-drawer"]');
     if (!d) return null;
     d.dataset.auditScope = '1';
@@ -390,7 +433,8 @@ for (const drawer of DRAWERS) {
     const found = await evaluate(probe);
     if (Array.isArray(found) && found.length) {
       failures += found.length;
-      console.log(`FAIL ${drawer.name} ${label}: ${JSON.stringify(found).slice(0, 260)}`);
+      const limit = Number(process.env.UI_AUDIT_FULL ?? 0) > 0 ? 100000 : 260;
+      console.log(`FAIL ${drawer.name} ${label}: ${JSON.stringify(found).slice(0, limit)}`);
     }
   }
   const widths = await evaluate(`(() => {

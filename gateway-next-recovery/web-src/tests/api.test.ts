@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { api, apiRequest, sourceInput } from '../src/lib/api';
+import { api, apiRequest } from '../src/lib/api';
 import { adminToken, onAuthRequired, setAdminToken } from '../src/lib/auth';
 import { sanitize } from '../src/lib/format';
 afterEach(() => { setAdminToken(''); vi.unstubAllGlobals(); });
@@ -11,8 +11,8 @@ describe('admin API boundary', () => {
     vi.stubGlobal('window', { sessionStorage, localStorage });
     const fetch = vi.fn().mockImplementation(() => Promise.resolve(new Response('{}', { headers: { 'Content-Type': 'application/json' } })));
     vi.stubGlobal('fetch', fetch); setAdminToken('test-admin');
-    await api.syncSource('source/1'); await api.rotateKey('key/2');
-    expect(fetch.mock.calls[0][0]).toBe('/api/v1/sources/source%2F1/sync');
+    await api.syncProviderConnection('pc/a'); await api.rotateKey('key/2');
+    expect(fetch.mock.calls[0][0]).toBe('/api/v1/provider-connections/pc%2Fa/sync');
     expect(fetch.mock.calls[1][0]).toBe('/api/v1/keys/key%2F2/rotate');
     for (const [, init] of fetch.mock.calls) {
       expect(init.headers.get('X-Gateway-Admin')).toBe('test-admin');
@@ -21,6 +21,20 @@ describe('admin API boundary', () => {
     }
     expect(localStorage.setItem).not.toHaveBeenCalled(); expect([...memory.values()]).toEqual(['test-admin']);
     setAdminToken(''); expect(memory.size).toBe(0); expect(adminToken()).toBe('');
+  });
+  it.each([undefined, 'pc_selected'])('serializes the explicit login target only when supplied (%s)', async connectionId => {
+    const fetch = vi.fn().mockImplementation(() => Promise.resolve(Response.json({})));
+    vi.stubGlobal('fetch', fetch);
+    const target = connectionId ? { connection_id: connectionId } : {};
+    const fixtureKey = `fixture-${crypto.randomUUID()}`;
+    await api.startPlatformLogin({ platform: 'fixture', name: 'Fixture', ...target });
+    await api.startPackageLogin('pkg/one', { provider_id: 'fixture', method_index: 0, ...target });
+    await api.savePackageAccount('pkg/one', { provider_id: 'fixture', method_index: 0, key: fixtureKey, ...target });
+    expect(fetch.mock.calls.map(([path, init]) => [path, JSON.parse(init.body)])).toEqual([
+      ['/api/v1/subscriptions/login', { platform: 'fixture', name: 'Fixture', ...target }],
+      ['/api/v1/market/packages/pkg%2Fone/login', { provider_id: 'fixture', method_index: 0, ...target }],
+      ['/api/v1/market/packages/pkg%2Fone/account', { provider_id: 'fixture', method_index: 0, key: fixtureKey, ...target }],
+    ]);
   });
   it('survives blocked session storage without falling back to local storage', () => {
     const window = Object.defineProperty({}, 'sessionStorage', { get() { throw new Error('blocked'); } });
@@ -57,11 +71,9 @@ describe('admin API boundary', () => {
       expect(listener).not.toHaveBeenCalled();
     } finally { unsubscribe(); }
   });
-  it('handles 204 without JSON and PUT inputs exclude output-only fields', async () => {
+  it('handles 204 without JSON', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 204 })));
-    await expect(api.deleteSource('one')).resolves.toBeUndefined();
-    const source = { id: 'one', name: 'One', base_url: 'https://example.com/v1', auth_kind: 'bearer' as const, plugin_id: 'openai-compatible', enabled: true, allow_private: false, is_demo: false, models: ['m'], has_secret: true, status: 'verified', last_error: null, updated_at: 1 };
-    expect(sourceInput(source, false)).toEqual({ name: 'One', base_url: 'https://example.com/v1', auth_kind: 'bearer', plugin_id: 'openai-compatible', enabled: false, allow_private: false, models: ['m'], clear_secret: false });
+    await expect(api.deleteKey('key/one')).resolves.toBeUndefined();
   });
   it('redacts common secret forms, URL credentials and bidi controls from metadata', () => {
     const clean = sanitize('Bearer abc123 api_key=secret123 https://user:pass@host/path?token=sensitive sk-1234567890 \u202e');

@@ -12,6 +12,7 @@ mod security;
 pub mod signing;
 mod sse;
 
+pub use adapters::CatalogShape;
 pub use sse::{SseDecoder, MAX_SSE_FRAME_BYTES};
 
 use gateway_contracts::SourceInput;
@@ -45,8 +46,33 @@ pub struct RelayError {
     pub retryable: bool,
 }
 
+/// The facts a Qoder-family sign-in resolved for one account: its own hosts (an
+/// enterprise instance is not the public site), the uid the signature covers, and
+/// the device token identity is read with. The control plane fills this from the
+/// stored credential; the relay never reads the vault itself.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct QoderAccount {
+    pub chat_host: Option<String>,
+    pub identity_host: Option<String>,
+    pub uid: Option<String>,
+    pub device_token: Option<String>,
+    /// Identity path on the openapi host, when the site declares one (QwenWork).
+    pub userinfo_path: Option<String>,
+}
+
 /// How to address and authenticate one upstream.
 ///
+/// One catalogue entry: the routing id plus the platform's raw object.
+///
+/// `id` is the only value the relay routes on. `raw` is kept so the control
+/// plane can show owned_by/context/modalities without teaching the relay each
+/// platform's metadata vocabulary.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CatalogModel {
+    pub id: String,
+    pub raw: Value,
+}
+
 /// This is the transport view of a plugin's protocol profile. It intentionally
 /// mirrors only the parts the relay acts on, so the transport crate does not
 /// depend on the plugin crates.
@@ -54,6 +80,20 @@ pub struct RelayError {
 pub struct TransportProfile {
     pub chat_path: String,
     pub models_path: String,
+    /// How model ids are nested in the catalogue reply. Declared by the plugin,
+    /// because the nesting is a platform fact the generic OpenAI reader cannot
+    /// guess — and guessing wrong stores an empty list instead of reporting it.
+    pub models_shape: CatalogShape,
+    /// Host of the signed identity hop, when it differs from `base_url`.
+    pub models_identity_host: Option<String>,
+    /// This platform's catalogue names its models by display name or alias rather
+    /// than by `id`, so a missing `id` is normal and must not fail the sync.
+    ///
+    /// Exists because Agent2API keeps a 14-platform exemption list for exactly this
+    /// (an id-only gate rejects legitimate catalogues there). Expressed as a
+    /// per-provider flag instead of a hardcoded list: the list lives in a manifest,
+    /// where an operator can see it, rather than in this crate's source.
+    pub models_tolerant: bool,
     pub auth: AuthPlacement,
     pub api_version_header: Option<String>,
     pub api_version: Option<String>,
@@ -71,14 +111,19 @@ pub struct TransportProfile {
     /// there rather than a silent passthrough.
     pub adapter: Option<&'static str>,
     /// Whether this platform's remote agent may be told to proceed without the
-    /// caller deciding. False unless a manifest says otherwise.
+    /// caller deciding.
+    ///
+    /// Host policy, not manifest policy: descriptors that set it are refused at
+    /// load, and the control plane passes a hardcoded `false`. The field remains
+    /// so a future server-level switch has a place to land; no plugin can turn it
+    /// on.
     pub auto_approve_remote_actions: bool,
 }
 
 /// Upstream names for canonical request fields, plus constant additions.
 ///
-/// Response decoding is deliberately unchanged: a manifest may describe how a
-/// request is shaped, never how a response is trusted.
+/// The control plane owns non-streaming response decoding, independently of
+/// these outbound names.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RequestFieldMap {
     pub model: Option<String>,
@@ -108,6 +153,9 @@ impl Default for TransportProfile {
         Self {
             chat_path: "chat/completions".into(),
             models_path: "models".into(),
+            models_shape: CatalogShape::OpenAiData,
+            models_identity_host: None,
+            models_tolerant: false,
             auth: AuthPlacement::Bearer,
             api_version_header: None,
             api_version: None,
@@ -249,6 +297,35 @@ impl OpenAiRelay {
         secret: Option<&str>,
         profile: &TransportProfile,
     ) -> Result<Vec<String>, RelayError> {
+        Ok(self
+            .models_detailed_with_profile(source, secret, profile)
+            .await?
+            .into_iter()
+            .map(|model| model.id)
+            .collect())
+    }
+
+    /// Catalogue entries with the platform's own fields preserved.
+    ///
+    /// The id is still the only routing key; `raw` is evidence for display and
+    /// metadata (owned_by, context window, modalities) and is never used to pick
+    /// a destination.
+    pub async fn models_detailed_with_profile(
+        &self,
+        source: &Source,
+        secret: Option<&str>,
+        profile: &TransportProfile,
+    ) -> Result<Vec<CatalogModel>, RelayError> {
+        // An adapter that declares a catalogue owns the whole call: its path, its
+        // signing, and how to read the reply. Everything below is the generic path
+        // for OpenAI-shaped endpoints.
+        if let Some(adapter) = profile.adapter.and_then(adapters::builtin) {
+            if let Some(catalog) = adapter.model_catalog() {
+                return self
+                    .adapter_catalog(source, secret, profile, adapter, &catalog)
+                    .await;
+            }
+        }
         validate_profile(profile)?;
         let url = security::endpoint_with_path(source, &profile.models_path)?;
         let (url, signed) = self.sign_url(source, profile, url, "GET", String::new(), secret)?;
@@ -268,22 +345,149 @@ impl OpenAiRelay {
         let value: Value =
             serde_json::from_slice(&bytes).map_err(|_| RelayError::invalid_response())?;
         inspect_error(&value)?;
-        let data = value
-            .get("data")
-            .and_then(Value::as_array)
-            .ok_or_else(RelayError::invalid_response)?;
-        if data.len() > MAX_MODELS {
+        // The manifest names the shape; `models_tolerant` is its statement that this
+        // platform's ids are display names rather than ids.
+        let models = catalog_models(&value, profile.models_shape, profile.models_tolerant)?;
+        if models.len() > MAX_MODELS {
             return Err(RelayError::new("upstream_response_too_large", 502, false));
         }
-        let mut models = Vec::with_capacity(data.len());
-        for model in data {
-            let id = model
-                .get("id")
-                .and_then(Value::as_str)
-                .filter(|id| !id.trim().is_empty() && id.len() <= 400)
-                .ok_or_else(RelayError::invalid_response)?;
-            // Do not silently discard malformed entries or alter model identifiers.
-            models.push(id.to_owned());
+        Ok(models)
+    }
+
+    /// Run a catalogue call the adapter described.
+    ///
+    /// The adapter supplies the path and the shape; the host still owns the
+    /// destination (derived from the source's own `base_url`), the credential
+    /// placement, and the response bound. That split is deliberate: an adapter
+    /// knows its platform's protocol, but must not be able to send a stored
+    /// credential anywhere the operator did not configure.
+    async fn adapter_catalog(
+        &self,
+        source: &Source,
+        secret: Option<&str>,
+        profile: &TransportProfile,
+        adapter: &'static dyn adapters::PlatformAdapter,
+        catalog: &adapters::ModelCatalogRequest,
+    ) -> Result<Vec<CatalogModel>, RelayError> {
+        // A signed catalogue covers a value only the identity hop returns (Qoder
+        // signs with the account's uid). The hop runs first and its value is used
+        // as the signing input; without it the signature would be rejected as a
+        // credential failure, which is exactly the confusion this ordering avoids.
+        let identity = match &catalog.identity {
+            None => None,
+            Some(identity) => {
+                // A platform can serve identity from a different host (Qoder:
+                // openapi.qoder.sh for userinfo, api1.qoder.sh for chat). Build a
+                // throwaway source with the override host so the SAME SSRF guard
+                // checks it — an override is a protocol constant, but it must not
+                // become a hole around base_url validation.
+                let host = profile.models_identity_host.as_deref().or(identity.host);
+                let hop_source = match host {
+                    Some(host) => {
+                        let mut clone = source.clone();
+                        clone.base_url = host.to_owned();
+                        clone
+                    }
+                    None => source.clone(),
+                };
+                let url = security::endpoint_with_path(&hop_source, identity.path)?;
+                let mut request = authenticate_with(
+                    self.client(source).get(url),
+                    source.auth_kind,
+                    secret,
+                    profile,
+                )?;
+                // A signed identity hop may need a bearer token even when the chat
+                // profile places the credential elsewhere. Qoder's userinfo is
+                // called with `Authorization: Bearer <accessToken>` in every
+                // reference implementation, while its chat endpoint relies on the
+                // COSY header group (hence `auth_placement = "none"`). Adding it
+                // here keeps the two hops distinct without weakening the profile.
+                if host.is_some() {
+                    if let Some(token) = secret.filter(|value| !value.is_empty()) {
+                        request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
+                    }
+                }
+                let request = request
+                    .header(header::ACCEPT, "application/json")
+                    .timeout(MODELS_TIMEOUT);
+                let response =
+                    check_status(request.send().await.map_err(RelayError::from_transport)?).await?;
+                let bytes = read_bounded(response, MAX_MODELS_BYTES).await?;
+                let value: Value =
+                    serde_json::from_slice(&bytes).map_err(|_| RelayError::invalid_response())?;
+                inspect_error(&value)?;
+                Some(
+                    identity
+                        .value_paths
+                        .iter()
+                        .find_map(|path| json_path(&value, path))
+                        .ok_or_else(|| RelayError::new("upstream_invalid_response", 502, false))?,
+                )
+            }
+        };
+
+        let mut url = security::endpoint_with_path(source, catalog.path)?;
+        if !catalog.query.is_empty() {
+            url.query_pairs_mut()
+                .extend_pairs(url::form_urlencoded::parse(catalog.query.as_bytes()).into_owned());
+        }
+        // Qoder signs the exact bytes it sends, including on a GET catalogue.
+        // Building them once here and using them for both the signature and the
+        // request keeps the two in step — the reference rejects a body that differs
+        // from the one the signature covered.
+        let catalog_body: Option<String> = catalog
+            .body
+            .map(|adapters::CatalogBody::QoderEmptyJson| adapters::qoder_cosy::qoder_encode(b"{}"));
+        let mut request = self
+            .client(source)
+            .get(url.clone())
+            .header(header::ACCEPT, "application/json")
+            .timeout(MODELS_TIMEOUT);
+        if let Some(body) = &catalog_body {
+            request = request
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(body.clone());
+        }
+        // The adapter's own headers are protocol constants; a cookie-carrying
+        // platform still needs its credential placed by the profile, so both
+        // sets are applied and the credential one is never overridden.
+        for (name, value) in catalog.headers {
+            request = request.header(*name, *value);
+        }
+        let request = authenticate_with(request, source.auth_kind, secret, profile)?;
+        // Qoder: the signature covers the full URL and the request body, and the
+        // body for a GET catalogue is empty. The signing scheme lives in the
+        // adapter's COSY session, which is why a generic signing block cannot
+        // express it. The host asks the adapter for the header group instead.
+        let request = match (identity.as_deref(), adapter_id_is(adapter, "qoder")) {
+            (Some(uid), true) => {
+                let token = secret
+                    .filter(|value| !value.is_empty())
+                    .ok_or_else(|| RelayError::new("source_secret_missing", 503, false))?;
+                let session = adapters::qoder_cosy::CosySession::new(uid, token)
+                    .map_err(|_| RelayError::new("upstream_protocol_unsupported", 400, false))?;
+                let mut signed = request;
+                let body = catalog_body.as_deref().unwrap_or("");
+                for (name, value) in session.headers(body, url.as_str(), "") {
+                    signed = signed.header(name, value);
+                }
+                signed
+            }
+            _ => request,
+        };
+        let response =
+            check_status(request.send().await.map_err(RelayError::from_transport)?).await?;
+        let bytes = read_bounded(response, MAX_MODELS_BYTES).await?;
+        let value: Value =
+            serde_json::from_slice(&bytes).map_err(|_| RelayError::invalid_response())?;
+        inspect_error(&value)?;
+        // An adapter describes its own catalogue, so it also knows whether the ids
+        // in it are ids or display names. It gets the same escape hatch the manifest
+        // path has, rather than being forced through the strict reader.
+        let models = catalog_models(&value, catalog.shape, catalog.tolerant)?;
+        if models.len() > MAX_MODELS {
+            return Err(RelayError::new("upstream_response_too_large", 502, false));
         }
         Ok(models)
     }
@@ -338,6 +542,23 @@ impl OpenAiRelay {
         // The host performs that request so the network policy and credential
         // handling are identical to the chat call, then hands the reply back.
         let adapter = profile.adapter.and_then(adapters::builtin);
+        // An image part that this platform's protocol cannot carry is refused
+        // here, before any network call. Letting it through means the adapter
+        // rebuilds the body from text, the picture disappears, and the caller
+        // gets an answer to a different question — or a passthrough source gets
+        // an upstream 400 about a field it never received.
+        if adapter.is_some_and(|adapter| !adapter.accepts_images())
+            && request
+                .messages
+                .iter()
+                .any(|message| message.content.has_image())
+        {
+            return Err(RelayError::new(
+                "image_not_supported_by_platform",
+                400,
+                false,
+            ));
+        }
         let prepared = match adapter.and_then(|adapter| adapter.prepare(request)) {
             Some(prepare) => Some(
                 run_prepare(
@@ -402,6 +623,14 @@ impl OpenAiRelay {
         // Adapter-declared headers (a signature group, for instance) go after the
         // credential so they cannot displace it, and before the manifest's fixed
         // headers so an operator can still override a value.
+        // An adapter declares the platform's *exact* Accept header. Qwen requires
+        // `application/json` even for a streaming request (aigw2 qwen.rs:113), while
+        // a generic OpenAI-compatible source needs `text/event-stream` when the
+        // caller asked for a stream. Adding the generic value on top of an adapter's
+        // own made reqwest send `application/json, text/event-stream` and gave Qwen a
+        // header it does not accept. So the fallback is applied only when no adapter
+        // has spoken for this header.
+        let mut adapter_set_accept = false;
         let outbound = match profile.adapter {
             Some(id) => match adapters::builtin(id) {
                 Some(adapter) => {
@@ -409,6 +638,9 @@ impl OpenAiRelay {
                     for (name, value) in adapter.headers(request, secret) {
                         let header_name = header::HeaderName::from_bytes(name.as_bytes())
                             .map_err(|_| RelayError::new("invalid_plugin_profile", 500, false))?;
+                        if header_name == header::ACCEPT {
+                            adapter_set_accept = true;
+                        }
                         let mut header_value = header::HeaderValue::from_str(&value)
                             .map_err(|_| RelayError::new("invalid_plugin_profile", 500, false))?;
                         header_value.set_sensitive(true);
@@ -420,14 +652,19 @@ impl OpenAiRelay {
             },
             None => outbound,
         };
-        let outbound = apply_fixed_headers(outbound, profile, secret, Some(&body))?.header(
-            header::ACCEPT,
-            if request.stream {
-                "text/event-stream"
-            } else {
-                "application/json"
-            },
-        );
+        let outbound = apply_fixed_headers(outbound, profile, secret, Some(&body))?;
+        let outbound = if adapter_set_accept {
+            outbound
+        } else {
+            outbound.header(
+                header::ACCEPT,
+                if request.stream {
+                    "text/event-stream"
+                } else {
+                    "application/json"
+                },
+            )
+        };
         let outbound = apply_signature(outbound, signed)?;
         let outbound = outbound.json(&body);
         check_status(outbound.send().await.map_err(RelayError::from_transport)?).await
@@ -531,17 +768,27 @@ impl OpenAiRelay {
         let body = adapter
             .build(request, secret, None)
             .map_err(|_| RelayError::new("upstream_protocol_unsupported", 400, false))?;
+        // Apply the adapter's own headers first, then fall back to `application/json`
+        // only when the adapter did not declare Accept. Setting the generic value
+        // *before* the adapter made reqwest send `application/json, application/json`
+        // on Devin's session start/poll — a duplicate the platform can reject.
         let mut outbound = authenticate_with(
             self.client(source).post(start_url),
             source.auth_kind,
             secret,
             profile,
         )?
-        .header(header::ACCEPT, "application/json")
         .json(&body)
         .timeout(MODELS_TIMEOUT);
+        let mut start_has_accept = false;
         for (name, value) in adapter.headers(request, secret) {
+            if name.eq_ignore_ascii_case("accept") {
+                start_has_accept = true;
+            }
             outbound = set_sensitive_header(outbound, &name, &value)?;
+        }
+        if !start_has_accept {
+            outbound = outbound.header(header::ACCEPT, "application/json");
         }
         let response =
             check_status(outbound.send().await.map_err(RelayError::from_transport)?).await?;
@@ -573,10 +820,16 @@ impl OpenAiRelay {
                 secret,
                 profile,
             )?
-            .header(header::ACCEPT, "application/json")
             .timeout(MODELS_TIMEOUT);
+            let mut poll_has_accept = false;
             for (name, value) in adapter.headers(request, secret) {
+                if name.eq_ignore_ascii_case("accept") {
+                    poll_has_accept = true;
+                }
                 poll = set_sensitive_header(poll, &name, &value)?;
+            }
+            if !poll_has_accept {
+                poll = poll.header(header::ACCEPT, "application/json");
             }
             let response =
                 check_status(poll.send().await.map_err(RelayError::from_transport)?).await?;
@@ -995,6 +1248,7 @@ impl OpenAiRelay {
                         input_tokens: Some(input),
                         output_tokens: Some(output),
                         total_tokens: Some(input + output),
+                        ..Default::default()
                     };
                 }
                 if let Some(reason) = frame_finish {
@@ -1029,11 +1283,16 @@ impl OpenAiRelay {
     /// The uid needed for the signature comes from an identity endpoint, so the
     /// signature cannot be built before that hop. Both hops use the guarded
     /// client, and the signed path is the compiled-in chat path.
+    ///
+    /// `account` carries the sign-in's resolved hosts and uid: an enterprise
+    /// instance's token must never be sent to the public site, and a stored uid
+    /// skips the identity round-trip. `None` keeps the public international site.
     pub async fn run_qoder(
         &self,
         source: &Source,
         request: &CanonicalRequest,
         secret: Option<&str>,
+        account: Option<&QoderAccount>,
     ) -> Result<Value, RelayError> {
         use crate::adapters::qoder;
         use futures_util::StreamExt;
@@ -1043,32 +1302,64 @@ impl OpenAiRelay {
             .ok_or_else(|| RelayError::new("source_secret_missing", 503, false))?;
         let client = self.client(source);
 
-        let userinfo_url = security::endpoint_with_path(source, "api/v1/userinfo")?;
-        let response = client
-            .get(userinfo_url)
-            .header(header::AUTHORIZATION, format!("Bearer {token}"))
-            .timeout(MODELS_TIMEOUT)
-            .send()
-            .await
-            .map_err(RelayError::from_transport)?;
-        let status = response.status().as_u16();
-        if status == 401 || status == 403 {
-            return Err(RelayError::new(
-                "upstream_authentication_failed",
-                401,
-                false,
-            ));
-        }
-        let bytes = read_bounded(response, MAX_MODELS_BYTES).await?;
-        let value: Value =
-            serde_json::from_slice(&bytes).map_err(|_| RelayError::invalid_response())?;
-        let uid = value
-            .get("uid")
-            .or_else(|| value.get("data").and_then(|data| data.get("uid")))
-            .and_then(Value::as_str)
-            .filter(|uid| !uid.is_empty() && uid.len() <= 128)
-            .ok_or_else(|| RelayError::new("upstream_invalid_response", 502, false))?
-            .to_owned();
+        // The chat host: the account's resolved enterprise host, else the source's.
+        let chat_source = match account.and_then(|account| account.chat_host.as_deref()) {
+            Some(host) => {
+                let mut clone = source.clone();
+                clone.base_url = host.to_owned();
+                clone
+            }
+            None => source.clone(),
+        };
+        // The uid: stored at sign-in when known; otherwise read it now. The
+        // identity hop lives on the openapi host (the account's resolved one, or
+        // the profile's, or the public international site). The identity token is
+        // the device token when one was kept — a job token does not serve userinfo.
+        let uid = match account.and_then(|account| account.uid.as_deref()) {
+            Some(uid) if !uid.is_empty() && uid.len() <= 128 => uid.to_owned(),
+            _ => {
+                let identity_host = account
+                    .and_then(|account| account.identity_host.as_deref())
+                    .unwrap_or("https://openapi.qoder.sh");
+                let hop_source = {
+                    let mut clone = source.clone();
+                    clone.base_url = identity_host.to_owned();
+                    clone
+                };
+                let userinfo_path = account
+                    .and_then(|account| account.userinfo_path.as_deref())
+                    .unwrap_or("api/v1/userinfo");
+                let userinfo_url = security::endpoint_with_path(&hop_source, userinfo_path)?;
+                let identity_token = account
+                    .and_then(|account| account.device_token.as_deref())
+                    .unwrap_or(token);
+                let response = client
+                    .get(userinfo_url)
+                    .header(header::AUTHORIZATION, format!("Bearer {identity_token}"))
+                    .timeout(MODELS_TIMEOUT)
+                    .send()
+                    .await
+                    .map_err(RelayError::from_transport)?;
+                let status = response.status().as_u16();
+                if status == 401 || status == 403 {
+                    return Err(RelayError::new(
+                        "upstream_authentication_failed",
+                        401,
+                        false,
+                    ));
+                }
+                let bytes = read_bounded(response, MAX_MODELS_BYTES).await?;
+                let value: Value =
+                    serde_json::from_slice(&bytes).map_err(|_| RelayError::invalid_response())?;
+                value
+                    .get("uid")
+                    .or_else(|| value.get("data").and_then(|data| data.get("uid")))
+                    .and_then(Value::as_str)
+                    .filter(|uid| !uid.is_empty() && uid.len() <= 128)
+                    .ok_or_else(|| RelayError::new("upstream_invalid_response", 502, false))?
+                    .to_owned()
+            }
+        };
 
         let prepared = qoder::Qoder::prepare(request, &uid, token)
             .map_err(|_| RelayError::new("upstream_protocol_unsupported", 400, false))?;
@@ -1078,7 +1369,7 @@ impl OpenAiRelay {
         let (chat_path, chat_query) = qoder::CHAT_PATH
             .split_once('?')
             .unwrap_or((qoder::CHAT_PATH, ""));
-        let mut chat_url = security::endpoint_with_path(source, chat_path)?;
+        let mut chat_url = security::endpoint_with_path(&chat_source, chat_path)?;
         if !chat_query.is_empty() {
             chat_url
                 .query_pairs_mut()
@@ -1315,6 +1606,42 @@ impl OpenAiRelay {
             mc::UA
                 .parse()
                 .map_err(|_| RelayError::new("invalid_plugin_profile", 500, false))?,
+        );
+        // The browser client sends a small group of ordinary headers alongside the
+        // WebSocket upgrade. The platform's task stream treats the combination as a
+        // client fingerprint: sending only Cookie and User-Agent is what made earlier
+        // attempts look like an automation script rather than the official client.
+        // All of them are constants derived from the *validated* source URL — no
+        // caller-supplied Origin or Host ever reaches this request.
+        //
+        // `Sec-WebSocket-Key`/`Version`/`Upgrade`/`Connection` and the response's
+        // `Sec-WebSocket-Accept` check are tungstenite's job (its `handshake`
+        // feature); reimplementing them here would risk a subtle protocol mistake
+        // for no gain. See `_refs/Agent2API/.../monkeycode/endpoints.rs:138-154`.
+        ws_request.headers_mut().insert(
+            "accept-language",
+            "zh-CN,zh;q=0.9,en;q=0.8"
+                .parse()
+                .map_err(|_| RelayError::new("invalid_plugin_profile", 500, false))?,
+        );
+        ws_request.headers_mut().insert(
+            header::CACHE_CONTROL,
+            "no-cache"
+                .parse()
+                .map_err(|_| RelayError::new("invalid_plugin_profile", 500, false))?,
+        );
+        ws_request.headers_mut().insert(
+            header::PRAGMA,
+            "no-cache"
+                .parse()
+                .map_err(|_| RelayError::new("invalid_plugin_profile", 500, false))?,
+        );
+        ws_request.headers_mut().insert(
+            header::ORIGIN,
+            base.origin()
+                .ascii_serialization()
+                .parse()
+                .map_err(|_| RelayError::new("invalid_source_url", 400, false))?,
         );
 
         // Connect the socket by hand instead of the crate's `connect` feature:
@@ -1801,6 +2128,12 @@ pub enum OAuthFailure {
 /// Only slots the gateway already understands can be renamed, and nothing is
 /// invented: absent optional fields stay absent so an upstream never receives a
 /// `null` it did not ask for.
+/// The standard OpenAI chat body for a canonical request (no field remapping).
+/// Used by the package-chat path, where the plugin's loader owns any reshaping.
+pub fn openai_chat_body(request: &CanonicalRequest) -> Result<serde_json::Value, RelayError> {
+    request_body(request, &RequestFieldMap::default())
+}
+
 fn request_body(
     request: &CanonicalRequest,
     fields: &RequestFieldMap,
@@ -2752,9 +3085,26 @@ pub fn validate_request(request: &CanonicalRequest) -> Result<(), RelayError> {
             return Err(invalid());
         }
         match message.role.as_str() {
-            "system" | "developer" | "user" => {
+            // A system or developer turn is text; some platforms accept an array
+            // of text parts there, but none of the three entry protocols does, so
+            // accepting one here would invent a shape.
+            "system" | "developer" => {
                 if message.content.as_str().is_none() || message.tool_calls.is_some() {
                     return Err(invalid());
+                }
+            }
+            // Only a user turn may carry parts: an assistant turn answers, and a
+            // tool result is text. This is the same rule the three protocols
+            // apply, and validating it here keeps a malformed request from
+            // reaching an adapter that would silently drop the images.
+            "user" => {
+                if message.tool_calls.is_some() {
+                    return Err(invalid());
+                }
+                match &message.content {
+                    gateway_domain::MessageContent::Text(_) => {}
+                    gateway_domain::MessageContent::Parts(parts) => valid_parts(parts)?,
+                    _ => return Err(invalid()),
                 }
             }
             "assistant" => {
@@ -2815,13 +3165,88 @@ fn valid_tool_id(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
+/// One message may carry this many parts, and one request this many images.
+///
+/// The numbers are the protocols' practical envelope: an image part is inline or
+/// a URL, and the body limit already caps the total. A cap exists so a request
+/// cannot turn into thousands of tiny parts that every adapter then has to walk.
+const MAX_CONTENT_PARTS: usize = 32;
+const MAX_IMAGES_PER_REQUEST: usize = 16;
+const MAX_CONTENT_TEXT_BYTES: usize = 1024 * 1024;
+/// A data URL is inline in the request body, so this is close to the body limit
+/// rather than a size the gateway would ever fetch.
+const MAX_IMAGE_URL_BYTES: usize = 6 * 1024 * 1024;
+
+/// Validate the parts of one `user` turn.
+///
+/// The gateway passes an image through — it never fetches a remote URL, decodes
+/// a base64 payload or writes anything to disk. What it does check is that the
+/// value is a shape an upstream will accept, so the caller gets a gateway error
+/// naming the part instead of an upstream 400 about a field it never received.
+fn valid_parts(parts: &[gateway_domain::ContentPart]) -> Result<(), RelayError> {
+    let invalid = || RelayError::new("invalid_request", 400, false);
+    if parts.is_empty() || parts.len() > MAX_CONTENT_PARTS {
+        return Err(invalid());
+    }
+    let mut text_bytes = 0usize;
+    let mut images = 0usize;
+    for part in parts {
+        match part {
+            gateway_domain::ContentPart::Text(text) => {
+                text_bytes += text.len();
+                if text_bytes > MAX_CONTENT_TEXT_BYTES {
+                    return Err(invalid());
+                }
+            }
+            gateway_domain::ContentPart::Image { url, detail } => {
+                images += 1;
+                if detail
+                    .as_deref()
+                    .is_some_and(|detail| !matches!(detail, "auto" | "low" | "high"))
+                {
+                    return Err(invalid());
+                }
+                if url.len() > MAX_IMAGE_URL_BYTES {
+                    return Err(invalid());
+                }
+                // https/http is passed to the vendor to fetch; data: is inline.
+                // Any other scheme (file:, ftp:, a bare path) would ask an
+                // upstream to read something outside the exchange.
+                let acceptable = url.starts_with("https://")
+                    || url.starts_with("http://")
+                    || gateway_domain::ContentPart::is_data_image(url);
+                if !acceptable {
+                    return Err(invalid());
+                }
+            }
+        }
+    }
+    if images > MAX_IMAGES_PER_REQUEST {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
 async fn check_status(response: Response) -> Result<Response, RelayError> {
     let status = response.status();
     if status.is_success() && status.as_u16() != 204 && status.as_u16() != 205 {
         return Ok(response);
     }
+    // Consume only small, promptly arriving error bodies for connection reuse.
+    // They are never logged, parsed as public messages, or returned to callers.
+    let body = tokio::time::timeout(ERROR_BODY_TIMEOUT, read_bounded(response, MAX_ERROR_BYTES))
+        .await
+        .ok()
+        .and_then(Result::ok);
     let error = match status.as_u16() {
         300..=399 => RelayError::new("upstream_redirect_blocked", 502, false),
+        // A 401 whose body says the *model* is not served (and nothing of a
+        // token/credential) is not a sign-in failure: the account is fine, the
+        // plan just doesn't carry this model (magpie modelOnly401). Keep the
+        // sign-in and rest the account briefly instead of marking it invalid.
+        401 if body.as_deref().is_some_and(model_only_401) => {
+            RelayError::new("upstream_model_unserved", 502, false)
+        }
         // 403 is a permission refusal on a working credential: retrying or
         // refreshing would hide a real access problem, so it stays distinct.
         401 => RelayError::new("upstream_authentication_failed", 502, false),
@@ -2834,31 +3259,50 @@ async fn check_status(response: Response) -> Result<Response, RelayError> {
         500..=599 => RelayError::new("upstream_unavailable", 502, true),
         _ => RelayError::invalid_response(),
     };
-    // Consume only small, promptly arriving error bodies for connection reuse.
-    // They are never logged, parsed as public messages, or returned to callers.
-    let body = tokio::time::timeout(ERROR_BODY_TIMEOUT, read_bounded(response, MAX_ERROR_BYTES))
-        .await
-        .ok()
-        .and_then(Result::ok);
-    // Kept in debug builds on purpose. An upstream 4xx is reported to the caller as a
-    // stable code with no body, which is right for production — but it also means a
-    // wrong request shape and a rejected credential look identical. That ambiguity sent
-    // this project down two wrong diagnoses (a 400 from a URL that had a query string;
-    // a 400 from a body whose `content` was a string instead of a block array). The
-    // body is bounded to 400 characters and never leaves the operator's own console.
     #[cfg(debug_assertions)]
-    if let Some(bytes) = &body {
-        eprintln!(
-            "[upstream-reject] {} {}",
-            status.as_u16(),
-            String::from_utf8_lossy(bytes)
-                .chars()
-                .take(400)
-                .collect::<String>()
-        );
-    }
-    let _ = body;
+    eprintln!(
+        "[upstream-reject] status={} code={}",
+        status.as_u16(),
+        error.code
+    );
     Err(error)
+}
+
+/// Whether a 401 body is about the *model* rather than the credential (magpie
+/// modelOnly401): it names the model as unserved and says nothing of a token,
+/// key, credential, session or sign-in. Only the first 64KB is read. Such a 401
+/// keeps the sign-in; the account is rested briefly and the next one is tried.
+fn model_only_401(body: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(&body[..body.len().min(65_536)]).to_lowercase();
+    const UNSERVED: &[&str] = &[
+        "not available to you",
+        "not available for your",
+        "model is not available",
+        "model not available",
+        "does not have access",
+        "doesn't have access",
+        "not entitled",
+        "model_not_found",
+        "model not found",
+        "does not exist",
+        "not supported for your",
+        "not included in your",
+        "upgrade your plan",
+        "not part of your",
+    ];
+    const SIGNIN: &[&str] = &[
+        "token",
+        "key",
+        "credential",
+        "session",
+        "sign-in",
+        "signin",
+        "unauthorized",
+        "api key",
+        "apikey",
+        "auth",
+    ];
+    UNSERVED.iter().any(|w| text.contains(w)) && !SIGNIN.iter().any(|w| text.contains(w))
 }
 
 async fn read_bounded(mut response: Response, limit: usize) -> Result<Vec<u8>, RelayError> {
@@ -2889,7 +3333,8 @@ fn body_read_error(error: reqwest::Error) -> RelayError {
     }
 }
 
-fn inspect_error(value: &Value) -> Result<(), RelayError> {
+/// An upstream error envelope must not become a completion, even with HTTP 200.
+pub fn inspect_error(value: &Value) -> Result<(), RelayError> {
     if !value.is_object() {
         return Err(RelayError::invalid_response());
     }
@@ -2950,6 +3395,218 @@ pub fn inspect_chat_json(value: &Value) -> Result<(), RelayError> {
     Ok(())
 }
 
+/// Read model ids out of a catalogue reply, in the nesting the platform uses.
+///
+/// One reader rather than one per caller: the sync handler, the adapter path and
+/// the manifest path all end here, so a platform's shape is described once. An
+/// empty result is an error, never an empty list — a sync that stores nothing
+/// looks identical to a sync that worked, and the operator has no way to tell.
+fn catalog_models(
+    value: &Value,
+    shape: adapters::CatalogShape,
+    tolerant: bool,
+) -> Result<Vec<CatalogModel>, RelayError> {
+    use adapters::CatalogShape;
+    let entries: Vec<&Value> = match shape {
+        CatalogShape::OpenAiData => value
+            .get("data")
+            .and_then(Value::as_array)
+            .ok_or_else(RelayError::invalid_response)?
+            .iter()
+            .collect(),
+        CatalogShape::EnterpriseArray => match value.get("data") {
+            Some(Value::Array(items)) => items.iter().collect(),
+            _ => return Err(RelayError::invalid_response()),
+        },
+        CatalogShape::WorkBuddyModels => value
+            .pointer("/data/models")
+            .and_then(Value::as_array)
+            .ok_or_else(RelayError::invalid_response)?
+            .iter()
+            .collect(),
+        CatalogShape::RaccoonCatalog => {
+            let categories = value
+                .pointer("/data/categories")
+                .or_else(|| value.get("categories"))
+                .and_then(Value::as_array)
+                .ok_or_else(RelayError::invalid_response)?;
+            categories
+                .iter()
+                .filter_map(|category| category.get("models").and_then(Value::as_array))
+                .flatten()
+                .collect()
+        }
+        CatalogShape::QoderChat => value
+            .pointer("/data/chat")
+            .or_else(|| value.get("chat"))
+            .and_then(Value::as_array)
+            .ok_or_else(RelayError::invalid_response)?
+            .iter()
+            .collect(),
+    };
+    if entries.len() > MAX_MODELS {
+        return Err(RelayError::new("upstream_response_too_large", 502, false));
+    }
+    // The OpenAI shape is a contract: every entry must carry an id, and a malformed
+    // one is reported rather than dropped, because a silently shorter list looks
+    // exactly like a successful sync. The platform catalogues are the opposite
+    // case — they legitimately mix chat models with embedding, image and audio
+    // entries, so a non-chat entry is expected and must be filtered, not refused.
+    // Shape decides the default posture; a platform can relax it.
+    //
+    // The OpenAI shape is a contract: a malformed entry is reported rather than
+    // dropped, because a silently shorter list is indistinguishable from a good
+    // sync. Some platforms nevertheless answer a `data[]` array whose entries
+    // carry the model name under a different key (display_name / name / upstreamKey)
+    // — Agent2API keeps a 14-platform exemption list for exactly that reason, since
+    // an id-only gate there rejects legitimate catalogues.
+    //
+    // `tolerant` is that escape hatch, expressed per call rather than as a hardcoded
+    // platform list: the caller passes `true` for a provider whose manifest says its
+    // ids are display names. A platform that needs it and does not set it fails
+    // loudly (invalid response), which is the right direction — the alternative,
+    // defaulting to lenient, hides genuinely broken replies.
+    let strict = !tolerant
+        && matches!(
+            shape,
+            CatalogShape::OpenAiData | CatalogShape::EnterpriseArray
+        );
+    let mut models: Vec<CatalogModel> = Vec::with_capacity(entries.len());
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for entry in entries {
+        // Qoder stores the protocol key separately from the display name; the
+        // display name is what the official client sends and what the adapter
+        // resolves back to a key, so it is the id here. Computed into an owned
+        // string first so the borrow lives long enough for the dedup check.
+        let qoder_id = matches!(shape, CatalogShape::QoderChat).then(|| {
+            entry
+                .get("display_name")
+                .and_then(Value::as_str)
+                .map(|name| name.split_whitespace().collect::<String>())
+                .filter(|name| !name.is_empty())
+        });
+        let id: Option<&str> = match shape {
+            // `name` is the id in the Xiaohuanxiong catalogue; `id` is absent there.
+            CatalogShape::RaccoonCatalog => entry.get("name").and_then(Value::as_str),
+            CatalogShape::QoderChat => qoder_id.as_ref().and_then(|name| name.as_deref()),
+            _ => entry.get("id").and_then(Value::as_str),
+        };
+        let Some(id) = id else {
+            if strict {
+                return Err(RelayError::invalid_response());
+            }
+            continue;
+        };
+        // A platform catalogue mixes capabilities, and a model that cannot serve a
+        // chat call is not a model this gateway can offer. The rules are the
+        // reference implementation's measured set (workbuddy2api
+        // upstream_compat.is_non_chat_model), not a guess: those ids answer
+        // `code=11102` when selected for chat, and the image/video ones belong to
+        // separate generation endpoints.
+        if matches!(shape, CatalogShape::WorkBuddyModels) && !vends_chat(entry, id) {
+            continue;
+        }
+        if id.trim().is_empty() || id.len() > 400 {
+            if strict {
+                return Err(RelayError::invalid_response());
+            }
+            continue;
+        }
+        // A catalogue can list the same id twice (WorkBuddy lists models under
+        // both `models` and their agents); a duplicate would otherwise inflate the
+        // stored list and every later diff.
+        if seen.insert(id.to_owned()) {
+            models.push(CatalogModel {
+                id: id.to_owned(),
+                raw: entry.clone(),
+            });
+        }
+    }
+    if models.is_empty() {
+        return Err(RelayError::invalid_response());
+    }
+    Ok(models)
+}
+
+/// Id-only view retained for the catalogue parser's own tests.
+#[cfg(test)]
+fn catalog_ids(
+    value: &Value,
+    shape: adapters::CatalogShape,
+    tolerant: bool,
+) -> Result<Vec<String>, RelayError> {
+    Ok(catalog_models(value, shape, tolerant)?
+        .into_iter()
+        .map(|model| model.id)
+        .collect())
+}
+
+/// Whether a catalogue entry can serve a chat completion.
+///
+/// The exclusion rules come from the reference implementation's measurements
+/// (workbuddy2api `upstream_compat.is_non_chat_model`): ids under `nes-`,
+/// `completion-` and `codewise-` are embedding, completion and code-specialised
+/// models that answer `code=11102` when selected for chat; a `maxOutputTokens` of
+/// 256 or less marks a tiny non-chat model; a `text-to-image` tag marks image
+/// generation, which has its own endpoint. Filtering here rather than showing them
+/// keeps the model list honest — every name in it is one the operator can call.
+fn vends_chat(entry: &Value, id: &str) -> bool {
+    const NON_CHAT_PREFIXES: [&str; 3] = ["nes-", "completion-", "codewise-"];
+    let lowered = id.trim().to_ascii_lowercase();
+    if NON_CHAT_PREFIXES
+        .iter()
+        .any(|prefix| lowered.starts_with(prefix))
+    {
+        return false;
+    }
+    // Field names differ per generation of the catalogue; both spellings are in use.
+    let max_output = entry
+        .get("maxOutputTokens")
+        .or_else(|| entry.get("max_output_tokens"))
+        .and_then(Value::as_u64);
+    if max_output.is_some_and(|tokens| tokens <= 256) {
+        return false;
+    }
+    let tagged_non_chat = entry
+        .get("tags")
+        .and_then(Value::as_array)
+        .is_some_and(|tags| {
+            tags.iter().filter_map(Value::as_str).any(|tag| {
+                tag.eq_ignore_ascii_case("text-to-image")
+                    || tag.eq_ignore_ascii_case("text-to-video")
+            })
+        });
+    if tagged_non_chat {
+        return false;
+    }
+    // Generation models must also go when the entry carries no tags at all:
+    // `hunyuan-image-alpha-edit` arrives as a bare entry, and a chat request for it
+    // cannot work. Matching a whole name segment keeps this from catching a chat
+    // model that merely contains the word.
+    !lowered
+        .split(['-', '_', '/'])
+        .any(|segment| matches!(segment, "image" | "video" | "tts"))
+}
+
+/// Read a dotted JSON path, returning an owned string.
+fn json_path(value: &Value, path: &str) -> Option<String> {
+    let mut cursor = value;
+    for segment in path.split('.') {
+        cursor = cursor.get(segment)?;
+    }
+    cursor.as_str().map(str::to_owned)
+}
+
+/// Whether an adapter is the one with this id.
+///
+/// Used only to pick the signing path for platforms whose header group cannot be
+/// expressed by the declarative scheme. Kept as a comparison against the adapter's
+/// own id rather than a match on the source, so an adapter that renames itself
+/// fails loudly at build time instead of silently losing its signature.
+fn adapter_id_is(adapter: &'static dyn adapters::PlatformAdapter, id: &str) -> bool {
+    adapter.id() == id
+}
+
 /// Require a complete non-streaming assistant response (not a delta or usage-only
 /// frame). Tool-only, text-only and mixed responses retain their upstream shape.
 pub fn inspect_chat_completion(value: &Value) -> Result<(), RelayError> {
@@ -2973,7 +3630,12 @@ pub fn inspect_chat_completion(value: &Value) -> Result<(), RelayError> {
 fn inspect_message(message: &Value) -> Result<(), RelayError> {
     if !message.is_object()
         || message["role"] != "assistant"
-        || message.get("function_call").is_some()
+        // An explicit null is "the vendor has no such field" and is common in
+        // OpenAI-compatible replies (Cloudflare sends `function_call: null`);
+        // only a real legacy call object is refused.
+        || message
+            .get("function_call")
+            .is_some_and(|value| !value.is_null())
     {
         return Err(RelayError::invalid_response());
     }
@@ -2982,7 +3644,7 @@ fn inspect_message(message: &Value) -> Result<(), RelayError> {
         Some(Value::String(_)) => true,
         _ => return Err(RelayError::invalid_response()),
     };
-    if let Some(calls) = message.get("tool_calls") {
+    if let Some(calls) = message.get("tool_calls").filter(|value| !value.is_null()) {
         let calls = calls
             .as_array()
             .filter(|calls| !calls.is_empty() && calls.len() <= MAX_TOOL_CALLS)
@@ -3094,12 +3756,23 @@ fn inspect_delta(delta: &Value) -> Result<(), RelayError> {
 /// Extract reported Chat Completions token counters, without inventing usage or
 /// deriving totals from partial data. Negative, fractional and missing values
 /// remain `None`.
+///
+/// `prompt_tokens_details.cached_tokens` is the cache hit count. When it is
+/// present, `prompt_tokens` includes it — the flag says so, so an aggregate can
+/// divide by the real prompt size instead of double-counting.
 pub fn usage_from_openai(value: &Value) -> Usage {
     let usage = &value["usage"];
+    let cached = usage
+        .get("prompt_tokens_details")
+        .and_then(|details| details.get("cached_tokens"))
+        .and_then(Value::as_u64);
     Usage {
         input_tokens: usage.get("prompt_tokens").and_then(Value::as_u64),
         output_tokens: usage.get("completion_tokens").and_then(Value::as_u64),
         total_tokens: usage.get("total_tokens").and_then(Value::as_u64),
+        cache_read_tokens: cached,
+        cache_write_tokens: None,
+        prompt_includes_cache: cached.is_some(),
     }
 }
 
@@ -3108,6 +3781,130 @@ mod tests {
     use super::*;
     use gateway_domain::ChatMessage;
     use serde_json::json;
+
+    /// Each platform's catalogue is nested differently. The reader is one function
+    /// because every path ends here, so the shapes are pinned in one place: a
+    /// regression in any of them would otherwise show up as an empty model list,
+    /// which looks like a successful sync.
+    #[test]
+    fn catalogue_shapes_are_read_from_their_own_nesting() {
+        use adapters::CatalogShape;
+
+        // The OpenAI shape is strict: a malformed entry is reported, not dropped,
+        // because a silently shorter list is indistinguishable from a good sync.
+        assert_eq!(
+            catalog_ids(
+                &json!({"data":[{"id":"a"},{"id":"b"}]}),
+                CatalogShape::OpenAiData,
+                false
+            )
+            .unwrap(),
+            vec!["a", "b"]
+        );
+        assert!(catalog_ids(
+            &json!({"data":[{"id":"a"},{"name":"no id"}]}),
+            CatalogShape::OpenAiData,
+            false
+        )
+        .is_err());
+
+        // WorkBuddy: `data.models[]`, and non-chat entries are filtered rather than
+        // refused — the platform catalogue legitimately carries them.
+        assert_eq!(
+            catalog_ids(
+                &json!({"data":{"models":[{"id":"hy3"},{"name":"no id"},{"id":"glm-5.3"}]}}),
+                CatalogShape::WorkBuddyModels,
+                false
+            )
+            .unwrap(),
+            vec!["hy3", "glm-5.3"]
+        );
+
+        // Enterprise: `data` is the array itself, and stays strict.
+        assert_eq!(
+            catalog_ids(
+                &json!({"data":[{"id":"a"}]}),
+                CatalogShape::EnterpriseArray,
+                false
+            )
+            .unwrap(),
+            vec!["a"]
+        );
+        assert!(catalog_ids(
+            &json!({"data":[{"id":"a"},{"no":"id"}]}),
+            CatalogShape::EnterpriseArray,
+            false
+        )
+        .is_err());
+
+        // Xiaohuanxiong nests under categories and uses `name` as the id.
+        assert_eq!(
+            catalog_ids(
+                &json!({"data":{"categories":[
+                    {"models":[{"name":"sn-glm-5-3"}]},
+                    {"models":[{"name":"sn-kimi-k3"}]}
+                ]}}),
+                CatalogShape::RaccoonCatalog,
+                false
+            )
+            .unwrap(),
+            vec!["sn-glm-5-3", "sn-kimi-k3"]
+        );
+
+        // Tolerant mode: a platform whose catalogue names models by display name
+        // accepts entries without `id` — the rest of the list still syncs instead of
+        // the whole sync failing on one odd entry. Agent2API keeps a 14-platform
+        // exemption list for this exact case; here it is a declared flag.
+        assert_eq!(
+            catalog_ids(
+                &json!({"data":[{"id":"a"},{"name":"display only"}]}),
+                CatalogShape::OpenAiData,
+                true
+            )
+            .unwrap(),
+            vec!["a"]
+        );
+
+        // Qoder: the id is the display name with whitespace removed, which is the
+        // name the official client sends. `key` is not the model id.
+        assert_eq!(
+            catalog_ids(
+                &json!({"chat":[{"key":"qmodel-preview","display_name":"Qwen 3.6 Plus"}]}),
+                CatalogShape::QoderChat,
+                false
+            )
+            .unwrap(),
+            vec!["Qwen3.6Plus"]
+        );
+
+        // A duplicate id appears in real catalogues (the same model under both the
+        // model list and its agent list); storing it twice would inflate every
+        // later diff.
+        assert_eq!(
+            catalog_ids(
+                &json!({"data":{"models":[{"id":"hy3"},{"id":"hy3"}]}}),
+                CatalogShape::WorkBuddyModels,
+                false
+            )
+            .unwrap(),
+            vec!["hy3"]
+        );
+
+        // No models at all is an error in every shape: an empty list would look
+        // like a sync that worked.
+        for shape in [
+            CatalogShape::OpenAiData,
+            CatalogShape::EnterpriseArray,
+            CatalogShape::WorkBuddyModels,
+            CatalogShape::RaccoonCatalog,
+            CatalogShape::QoderChat,
+        ] {
+            assert!(
+                catalog_ids(&json!({}), shape, false).is_err(),
+                "{shape:?} accepted a reply with no catalogue"
+            );
+        }
+    }
 
     #[test]
     fn errors_do_not_expose_upstream_messages_or_urls() {
@@ -3132,6 +3929,7 @@ mod tests {
     fn accepts_chat_stream_and_usage_chunks_but_not_other_json() {
         for value in [
             json!({"choices":[{"message":{"role":"assistant","content":"ok"}}]}),
+            json!({"choices":[{"message":{"role":"assistant","content":"ok","function_call":null,"tool_calls":null}}]}),
             json!({"choices":[{"delta":{"content":"ok"}}]}),
             json!({"choices":[], "usage":{"prompt_tokens":0}}),
         ] {
@@ -3143,6 +3941,7 @@ mod tests {
             json!({}),
             json!({"choices":[1]}),
             json!({"error":false,"choices":[]}),
+            json!({"choices":[{"message":{"role":"assistant","content":"ok","function_call":{}}}]}),
         ] {
             assert!(inspect_chat_json(&value).is_err());
         }
@@ -3167,6 +3966,35 @@ mod tests {
     }
 
     #[test]
+    fn cache_counters_are_reported_verbatim_and_the_convention_with_them() {
+        // OpenAI: prompt_tokens includes the cached part, and the flag says so.
+        let usage = usage_from_openai(&json!({
+            "usage": {
+                "prompt_tokens": 100,
+                "completion_tokens": 10,
+                "total_tokens": 110,
+                "prompt_tokens_details": {"cached_tokens": 40}
+            }
+        }));
+        assert_eq!(usage.input_tokens, Some(100));
+        assert_eq!(usage.cache_read_tokens, Some(40));
+        assert_eq!(usage.cache_write_tokens, None);
+        assert!(usage.prompt_includes_cache);
+
+        // A zero is a real report ("the cache missed"), not "unknown".
+        let usage = usage_from_openai(&json!({
+            "usage": {"prompt_tokens": 5, "prompt_tokens_details": {"cached_tokens": 0}}
+        }));
+        assert_eq!(usage.cache_read_tokens, Some(0));
+        assert!(usage.prompt_includes_cache);
+
+        // No cache details at all: nothing is invented and the flag stays off.
+        let usage = usage_from_openai(&json!({"usage": {"prompt_tokens": 5}}));
+        assert_eq!(usage.cache_read_tokens, None);
+        assert!(!usage.prompt_includes_cache);
+    }
+
+    #[test]
     fn unsupported_fields_and_non_text_messages_cannot_be_silently_dropped() {
         for extra in [
             "response_format",
@@ -3186,7 +4014,11 @@ mod tests {
             );
         }
         for message in [
-            json!({"role":"user","content":[{"type":"text","text":"hi"}]}),
+            // A part kind with no canonical representation is a parse error, not
+            // something to drop: the rest of the turn would answer a different
+            // question.
+            json!({"role":"user","content":[{"type":"audio","audio":{"data":"AAAA"}}]}),
+            json!({"role":"user","content":[{"type":"text","text":"hi","extra":1}]}),
             json!({"role":"assistant","content":"hi","function_call":{}}),
             json!({"role":"user","content":"hi","unknown":"caller"}),
         ] {
@@ -3195,6 +4027,41 @@ mod tests {
             )
             .is_err());
         }
+    }
+
+    #[test]
+    fn multipart_turns_are_validated_where_they_would_be_forwarded() {
+        let ok = json!({"model":"m","messages":[{"role":"user","content":[
+            {"type":"text","text":"what is this?"},
+            {"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA","detail":"low"}},
+            {"type":"image_url","image_url":{"url":"https://example.invalid/cat.jpg"}}
+        ]}]});
+        assert!(check_request(ok), "a well-formed part turn is accepted");
+
+        for content in [
+            // Empty: nothing to answer.
+            json!([]),
+            // A scheme the vendor would have to fetch outside the exchange.
+            json!([{"type":"image_url","image_url":{"url":"file:///etc/passwd"}}]),
+            // Inline but not base64, so no upstream can read it as an image.
+            json!([{"type":"image_url","image_url":{"url":"data:image/png,AAAA"}}]),
+            // A hint outside the protocol's three values.
+            json!([{"type":"image_url","image_url":{"url":"https://example.invalid/a.png","detail":"huge"}}]),
+        ] {
+            let value = json!({"model":"m","messages":[{"role":"user","content":content}]});
+            assert!(!check_request(value.clone()), "{value} must be refused");
+        }
+
+        // Parts belong to a user turn only.
+        let assistant = json!({"model":"m","messages":[{"role":"assistant","content":[
+            {"type":"text","text":"hi"}
+        ]}]});
+        assert!(!check_request(assistant));
+        let tool = json!({"model":"m","messages":[
+            {"role":"assistant","content":null,"tool_calls":[{"id":"c1","type":"function","function":{"name":"f","arguments":"{}"}}]},
+            {"role":"tool","tool_call_id":"c1","content":[{"type":"text","text":"ok"}]}
+        ]});
+        assert!(!check_request(tool));
     }
 
     fn tool_request() -> Value {
@@ -3645,5 +4512,31 @@ mod tests {
         assert!(
             credential_field("a=1", crate::adapters::CredentialField::Named("ph_token")).is_err()
         );
+    }
+}
+
+#[cfg(test)]
+mod model401_tests {
+    use super::model_only_401;
+
+    #[test]
+    fn a_model_only_401_keeps_the_signin() {
+        assert!(model_only_401(
+            b"{\"error\":{\"message\":\"This model is not available to you\"}}"
+        ));
+        assert!(model_only_401(b"model_not_found: the model does not exist"));
+        assert!(model_only_401(
+            b"Your plan does not have access to this model"
+        ));
+    }
+
+    #[test]
+    fn a_credential_401_is_not_model_only() {
+        assert!(!model_only_401(b"invalid token"));
+        assert!(!model_only_401(b"Your API key is invalid"));
+        assert!(!model_only_401(b"session expired, sign in again"));
+        // Mentions both model and credential: conservative, treat as sign-in.
+        assert!(!model_only_401(b"model not available: bad token"));
+        assert!(!model_only_401(b""));
     }
 }

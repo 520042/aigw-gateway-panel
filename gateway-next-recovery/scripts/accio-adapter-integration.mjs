@@ -23,7 +23,9 @@ const upstream = createServer((req, res) => {
   let raw = '';
   req.on('data', chunk => (raw += chunk));
   req.on('end', () => {
-    seen = { path: req.url, auth: req.headers.authorization ?? null, body: raw ? JSON.parse(raw) : null };
+    seen = { path: req.url, headers: Object.fromEntries(
+      Object.entries(req.headers).map(([k, v]) => [k.toLowerCase(), v])
+    ), body: raw ? JSON.parse(raw) : null };
     res.setHeader('content-type', 'text/event-stream');
     // Three incremental pieces. Each frame also carries a reasoning part, which
     // must not be mixed into the answer.
@@ -100,7 +102,16 @@ try {
 
   // The credential is in the body, not a header.
   assert.equal(seen.body.token, TOKEN, JSON.stringify(seen.body));
-  assert.equal(seen.auth, null, 'the gateway must not also send a bearer header');
+  assert.equal(seen.headers.authorization, undefined, 'the gateway must not also send a bearer header');  // Full header gate — see HEADER-ASSERTION-AUDIT-2026-11-24.md.
+  {
+    const h = seen.headers;
+    assert.equal(h['content-type'], 'application/json', JSON.stringify(h));
+    assert.equal(h.accept, 'text/event-stream', JSON.stringify(h));
+    assert.equal(h['x-app-version'], '0.32.6', JSON.stringify(h));
+    assert.ok(['CN', 'GLOBAL'].includes(h['x-package-region']), JSON.stringify(h));
+    assert.equal(h.version, '0.32.6', JSON.stringify(h));
+  }
+
   // The body is Gemini-shaped, and a system message traveled as a user turn.
   assert.ok(seen.body.contents && Array.isArray(seen.body.contents));
   assert.equal(seen.body.contents[0].role, 'user');

@@ -27,7 +27,9 @@ const upstream = createServer((req, res) => {
   req.on('end', () => {
     seen = {
       path: req.url,
-      auth: req.headers.authorization ?? null,
+      headers: Object.fromEntries(
+      Object.entries(req.headers).map(([k, v]) => [k.toLowerCase(), v])
+    ),
       body: raw ? JSON.parse(raw) : null,
     };
     // Business errors are delivered with HTTP 200, so the status is useless.
@@ -123,7 +125,14 @@ try {
   // The bot id came from the model name and the user id from the credential.
   assert.equal(seen.body.bot_id, '12345', JSON.stringify(seen.body));
   assert.equal(seen.body.user_id, USER);
-  assert.equal(seen.auth, `Bearer ${PAT}:${USER}`);
+  assert.equal(seen.headers.authorization, `Bearer ${PAT}:${USER}`);  // Full header gate — see HEADER-ASSERTION-AUDIT-2026-11-24.md.
+  {
+    const h = seen.headers;
+    assert.equal(h['content-type'], 'application/json', JSON.stringify(h));
+    assert.equal(h.accept, 'text/event-stream', JSON.stringify(h));
+    assert.match(h['user-agent'] ?? '', /Mozilla\/5\.0 .*Chrome\/145/, JSON.stringify(h));
+  }
+
   assert.equal(seen.path, '/v3/chat');
   pass('the model is the bot id and PAT/user-id are placed correctly');
 

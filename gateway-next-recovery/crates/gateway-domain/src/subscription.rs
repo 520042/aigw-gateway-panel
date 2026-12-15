@@ -170,6 +170,14 @@ pub enum SubscriptionCredentialInput {
     },
 }
 
+/// The installed package that owns an account's renewal.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PackageAuthRef {
+    pub name: String,
+    pub version: String,
+    pub provider_id: String,
+}
+
 /// The full credential state stored encrypted in the vault. Never leaves the
 /// host: the API only ever exposes `SubscriptionAccount` metadata above.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -200,6 +208,46 @@ pub struct StoredSubscriptionCredential {
     /// form encoding.
     #[serde(default)]
     pub token_json: bool,
+    /// The account's own chat host, when the sign-in resolved one (an enterprise
+    /// VPC instance, a dedicated domain, QwenWork's flagship). The public site's
+    /// `base_url` must never receive an enterprise token: magpie's `siteOf` rebuilds
+    /// the site from the account, and this is the gateway's equivalent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat_host: Option<String>,
+    /// The account's identity (userinfo) host, resolved the same way. Qoder's
+    /// identity hop lives on the openapi host, which differs per site/instance.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity_host: Option<String>,
+    /// The uid the identity hop returned at sign-in. The COSY signature covers it;
+    /// storing it avoids a second identity round-trip on every request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uid: Option<String>,
+    /// The device token, kept when it differs from the chat credential (a job
+    /// token was traded for it). Identity and account pages are read with the
+    /// device token, not the job token.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_token: Option<String>,
+    /// Extra JSON fields the device renewal body must carry (QwenWork `target:"c"`).
+    /// Stored per account so a refresh reproduces the exact shape the site wants.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub refresh_extra: std::collections::BTreeMap<String, String>,
+    /// Fixed client headers the site demands on every openapi call, including the
+    /// renewal (QwenWork's X-QwenWork-* group). Protocol constants, not credentials.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub client_headers: std::collections::BTreeMap<String, String>,
+    /// The full `getAuth` object a package-owned sign-in produced, verbatim.
+    ///
+    /// A package's `auth.loader` reads whichever shape its own sign-in wrote
+    /// (`{type:"api",key}` for an API key, `{type:"oauth",access,refresh,…}` for a
+    /// browser/device flow), so the gateway keeps the object instead of reducing
+    /// it to one token. Accounts created by the first-party flows leave it empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub package_auth: Option<serde_json::Value>,
+    /// The installed package that produced this account, when a package-owned
+    /// sign-in did. Its own `auth.refresh` is the only thing that can renew the
+    /// credential, so the ref travels with the secret.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub package_ref: Option<PackageAuthRef>,
 }
 
 /// Result of a refresh attempt, used for both singleflight participants.
@@ -220,7 +268,21 @@ pub enum RefreshOutcome {
 /// place is what stops a platform from being refresh-capable in the vault layer
 /// but frozen everywhere the decision is actually made.
 pub fn platform_is_refreshable(platform: &str) -> bool {
-    matches!(platform, PLATFORM_OAUTH2 | PLATFORM_CLAUDE_CODE)
+    // A platform that issues a renewable job token (Qoder and its sites) stores
+    // the renewal endpoint on the credential; the generic refresh path spends
+    // the refresh token there. The vault still requires a refresh token to be
+    // present, so a device-only account without one is never "refreshable".
+    matches!(
+        platform,
+        PLATFORM_OAUTH2
+            | PLATFORM_CLAUDE_CODE
+            | "apk-qoder"
+            | "qoder-cn"
+            | "qoder-team"
+            | "apk-qwenwork"
+            | "qwenwork-enterprise"
+            | "web-qoder"
+    )
 }
 
 impl StoredSubscriptionCredential {

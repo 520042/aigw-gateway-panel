@@ -22,6 +22,15 @@ log_fields = ["request_id", "model", "status_code", "duration_ms"]
 chat = true
 streaming = true
 streaming_only = true
+# The two model names map onto upstream `chatModelId` values in this adapter
+# (`deep_seek` / `deep_seek_v3`), and the reference implementation
+# (Agent2API workbuddy-style relocation of juzeon/yuanbao-chat2api, aigw2
+# yuanbao.rs) also hard-codes that pair. No reference project was found that
+# enumerates models from this platform, but that is weaker evidence than the
+# recorded exclusion for OrcaTerm: it means nobody looked, not that no endpoint
+# exists. "待资料确认" — a sync would currently have nothing to call, so the flag
+# stays and the console does not offer one.
+static_models = true
 tool_calling = false
 embeddings = false
 vision = false
@@ -34,7 +43,7 @@ label = { default = "Yuanbao login Cookie", translations = { "zh-CN" = "元宝�
 kind = "secret"
 required = true
 sensitive = true
-description = { default = "Cookie header containing hy_user and hy_token.", translations = { "zh-CN" = "含 hy_user 与 hy_token 的 Cookie 请求头。" } }
+description = { default = "Log in at yuanbao.tencent.com and paste the full Cookie request header. It MUST contain hy_user and hy_token; other cookies are ignored.", translations = { "zh-CN" = "登录 yuanbao.tencent.com 后粘贴完整 Cookie 请求头，必须包含 hy_user 与 hy_token 两项，其它 Cookie 会被忽略。" } }
 
 [[source_schema.fields]]
 id = "base_url"

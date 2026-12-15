@@ -25,6 +25,224 @@ fn source_fixture(id: &str) -> Source {
     }
 }
 
+fn connection_fixture(id: &str, account: Option<&str>) -> gateway_domain::ProviderConnection {
+    gateway_domain::ProviderConnection {
+        id: id.into(),
+        provider_id: "demo".into(),
+        display_name: id.into(),
+        site: None,
+        implementation_kind: "first_party".into(),
+        implementation_id: Some("openai-compatible".into()),
+        package_name: None,
+        package_version: None,
+        package_sha256: None,
+        execution_fingerprint: None,
+        base_url: Some("https://example.invalid/v1".into()),
+        allow_private: false,
+        auth_kind: "oauth".into(),
+        credential_ref: account.map(str::to_owned),
+        capabilities: vec!["chat".into(), "models".into()],
+        enabled: true,
+        status: "ready".into(),
+        last_error: None,
+        revision: 1,
+        created_at: 1,
+        updated_at: 1,
+        checkin_enabled: true,
+    }
+}
+
+#[test]
+fn package_switch_rolls_back_slot_and_followers_together() -> anyhow::Result<()> {
+    use crate::packages::{InstalledPackage, PackageSwitch};
+    let dir = tempdir()?;
+    let store = Store::open(&dir.path().join("switch.db"))?;
+    let version = |id: &str, version: &str, sha: &str, active: bool| InstalledPackage {
+        id: id.into(),
+        package: "fixture-package".into(),
+        version: version.into(),
+        integrity: String::new(),
+        sha256: sha.repeat(64),
+        size_bytes: 0,
+        installed_at: 1,
+        active,
+        disabled_at: None,
+        manifest: "{}".into(),
+        files: "[]".into(),
+    };
+    let old = version("pkg_old", "1.0.0", "a", true);
+    let new = version("pkg_new", "2.0.0", "b", false);
+    let pin = version("pkg_pin", "0.9.0", "c", false);
+    for package in [&old, &new, &pin] {
+        store.insert_installed_package(package, &[])?;
+    }
+    for (id, package) in [("pc_follow", &old), ("pc_pin", &pin)] {
+        let mut row = connection_fixture(id, None);
+        row.implementation_kind = "package".into();
+        row.implementation_id = None;
+        row.package_name = Some(package.package.clone());
+        row.package_version = Some(package.version.clone());
+        row.package_sha256 = Some(package.sha256.clone());
+        row.execution_fingerprint = Some("previous".into());
+        store.create_provider_connection(&row, None)?;
+        store.replace_package_model_wires(id, &[("m".into(), "anthropic".into())])?;
+        store.replace_provider_connection_models(
+            id,
+            &[gateway_domain::ProviderConnectionModel {
+                model: "m".into(),
+                display_name: None,
+                owned_by: None,
+                context_window: None,
+                max_output_tokens: None,
+                modalities: vec!["text".into()],
+                reasoning: false,
+                free: false,
+                rate: 0.0,
+                cost: None,
+                status: "available".into(),
+                fetched_at: Some(1),
+                first_seen_at: 1,
+                last_seen_at: 1,
+            }],
+        )?;
+    }
+    store.connection()?.execute_batch("CREATE TRIGGER fixture_abort_move BEFORE UPDATE OF package_version ON provider_connections BEGIN SELECT RAISE(ABORT, 'fixture'); END;")?;
+    assert!(store
+        .switch_package_with_followers(&new, None, "updated", 2)
+        .is_err());
+    assert!(store.installed_package(&old.id)?.unwrap().active);
+    assert!(!store.installed_package(&new.id)?.unwrap().active);
+    assert_eq!(store.provider_connection("pc_follow")?.unwrap().revision, 1);
+    store
+        .connection()?
+        .execute_batch("DROP TRIGGER fixture_abort_move;")?;
+    assert!(matches!(
+        store.switch_package_with_followers(&new, Some(&pin.id), "updated", 2)?,
+        PackageSwitch::ActiveChanged
+    ));
+    assert!(matches!(
+        store.switch_package_with_followers(&new, Some(&old.id), "updated", 2)?,
+        PackageSwitch::Applied { migrated: 1 }
+    ));
+    assert!(matches!(
+        store.switch_package_with_followers(&new, Some(&old.id), "updated", 3)?,
+        PackageSwitch::Applied { migrated: 0 }
+    ));
+    let moved = store.provider_connection("pc_follow")?.unwrap();
+    assert_eq!(moved.package_version.as_deref(), Some(new.version.as_str()));
+    assert_eq!(moved.package_sha256.as_deref(), Some(new.sha256.as_str()));
+    assert_eq!(moved.execution_fingerprint.as_deref(), Some("updated"));
+    assert_eq!(moved.revision, 2);
+    // The catalogue and wire map came from the previous version's code; they
+    // must not be published as if they had been synced against the new one.
+    assert!(store.provider_connection_models("pc_follow")?.is_empty());
+    assert_eq!(store.package_model_wire("pc_follow", "m")?, None);
+    let pinned = store.provider_connection("pc_pin")?.unwrap();
+    assert_eq!(
+        pinned.package_version.as_deref(),
+        Some(pin.version.as_str())
+    );
+    assert_eq!(pinned.revision, 1);
+    // A connection pinned to another version is untouched, catalogue included.
+    assert_eq!(store.provider_connection_models("pc_pin")?.len(), 1);
+    assert_eq!(
+        store.package_model_wire("pc_pin", "m")?.as_deref(),
+        Some("anthropic")
+    );
+    Ok(())
+}
+
+#[test]
+fn catalogue_and_wire_commit_together_and_reject_an_old_connection_revision() -> anyhow::Result<()>
+{
+    let dir = tempdir()?;
+    let store = Store::open(&dir.path().join("catalogue.db"))?;
+    let mut snapshot = connection_fixture("pc_catalogue", None);
+    snapshot.base_url = None;
+    store.create_provider_connection(&snapshot, None)?;
+    let row = |model: &str| gateway_domain::ProviderConnectionModel {
+        model: model.into(),
+        display_name: None,
+        owned_by: None,
+        context_window: None,
+        max_output_tokens: None,
+        modalities: vec!["text".into()],
+        reasoning: false,
+        free: false,
+        rate: 0.0,
+        cost: None,
+        status: "available".into(),
+        fetched_at: Some(2),
+        first_seen_at: 2,
+        last_seen_at: 2,
+    };
+    assert!(store.commit_provider_catalogue(
+        &snapshot,
+        &[row("old")],
+        &[("old".into(), "anthropic".into())],
+        None,
+        2
+    )?);
+    store.connection()?.execute_batch("CREATE TRIGGER fixture_abort_wire BEFORE INSERT ON package_model_wires BEGIN SELECT RAISE(ABORT, 'fixture'); END;")?;
+    assert!(store
+        .commit_provider_catalogue(
+            &snapshot,
+            &[row("new")],
+            &[("new".into(), "anthropic".into())],
+            Some("https://fixture.invalid/v1"),
+            3
+        )
+        .is_err());
+    assert_eq!(
+        store.provider_connection_models(&snapshot.id)?[0].model,
+        "old"
+    );
+    assert_eq!(
+        store.package_model_wire(&snapshot.id, "old")?.as_deref(),
+        Some("anthropic")
+    );
+    let unchanged = store.provider_connection(&snapshot.id)?.unwrap();
+    assert!(unchanged.base_url.is_none());
+    assert_eq!(unchanged.updated_at, 2);
+    store
+        .connection()?
+        .execute_batch("DROP TRIGGER fixture_abort_wire;")?;
+    assert!(store.set_provider_connection_auth_kind(&snapshot.id, "none", 4)?);
+    assert!(!store.commit_provider_catalogue(
+        &snapshot,
+        &[row("late")],
+        &[],
+        Some("https://fixture.invalid/v1"),
+        5
+    )?);
+    store.record_catalogue_error(&snapshot.id, snapshot.revision, "STALE_FIXTURE", 5)?;
+    assert_eq!(
+        store.provider_connection_models(&snapshot.id)?[0].model,
+        "old"
+    );
+    let current = store.provider_connection(&snapshot.id)?.unwrap();
+    assert!(current.last_error.is_none());
+    assert!(store.commit_provider_catalogue(
+        &current,
+        &[row("new")],
+        &[],
+        Some("https://fixture.invalid/v1"),
+        6
+    )?);
+    assert_eq!(
+        store.provider_connection_models(&snapshot.id)?[0].model,
+        "new"
+    );
+    assert_eq!(store.package_model_wire(&snapshot.id, "old")?, None);
+    let updated = store.provider_connection(&snapshot.id)?.unwrap();
+    assert_eq!(updated.revision, current.revision + 1);
+    assert_eq!(
+        updated.base_url.as_deref(),
+        Some("https://fixture.invalid/v1")
+    );
+    Ok(())
+}
+
 fn request_fixture(id: &str, created_at: u64) -> RequestRecord {
     RequestRecord {
         id: id.into(),
@@ -41,7 +259,13 @@ fn request_fixture(id: &str, created_at: u64) -> RequestRecord {
             input_tokens: Some(5),
             output_tokens: Some(7),
             total_tokens: Some(12),
+            cache_read_tokens: None,
+            cache_write_tokens: None,
+            prompt_includes_cache: false,
         },
+        purpose: None,
+        agent: None,
+        cost_usd: None,
         created_at,
     }
 }
@@ -698,6 +922,15 @@ fn request_history_is_metadata_only_latest_200_and_persists_after_source_delete(
             "created_at",
             // Attribution only: an opaque key id, still no prompt or body.
             "key_id",
+            // Caller labels, then the cache counters and the convention they
+            // were reported under. No prompt text, body or credential.
+            "purpose",
+            "agent",
+            "cache_read_tokens",
+            "cache_write_tokens",
+            "prompt_includes_cache",
+            // Money, settled once per request; still no prompt or body.
+            "cost_usd",
         ]
     );
     let mut invalid = request_fixture("invalid", 206);
@@ -840,7 +1073,7 @@ fn withdrawn_key_limits_v5_database_is_repaired_forward() -> Result<()> {
     Ok(())
 }
 
-/// Subscription accounts: metadata + vault pointer storage, source linkage,
+/// Subscription accounts: metadata + vault pointer storage, connection linkage,
 /// renewal state and the unlink-before-delete rule.
 #[test]
 fn subscription_accounts_store_link_and_renew() -> Result<()> {
@@ -864,12 +1097,16 @@ fn subscription_accounts_store_link_and_renew() -> Result<()> {
     store.create_subscription(&account, "ciphertext-v1".into())?;
     assert_eq!(store.subscription_accounts()?[0].id, "sub_1");
 
-    store.set_source_subscription("source-a", Some("sub_1"))?;
-    store.set_source_subscription("source-b", Some("sub_1"))?;
-    assert_eq!(store.subscription_accounts()?[0].linked_sources, 2);
+    // G6: an account backs Provider connections now. The legacy source pool is
+    // retained as audit data and no longer defines the linked count.
+    store.create_provider_connection(&connection_fixture("pc_a", Some("sub_1")), None)?;
+    store.create_provider_connection(&connection_fixture("pc_b", Some("sub_1")), None)?;
+    let linked = store.subscription_accounts()?;
+    assert_eq!(linked[0].linked_sources, 2);
+    assert_eq!(linked[0].linked_source_ids, vec!["pc_a", "pc_b"]);
     assert_eq!(
-        store.subscription_for_source("source-a")?.as_deref(),
-        Some("sub_1")
+        store.subscription_linked_sources("sub_1")?,
+        vec!["pc_a".to_owned(), "pc_b".to_owned()]
     );
 
     store.save_subscription_renewal("sub_1", "ciphertext-v2".into(), Some(99), "active", None)?;
@@ -878,10 +1115,88 @@ fn subscription_accounts_store_link_and_renew() -> Result<()> {
     assert_eq!(renewed.status, "active");
     assert_eq!(renewed.expires_at, Some(99));
 
-    // Linkage removal never touches sources; delete clears the mapping.
+    // Re-importing the same account replaces the credential in place, so the
+    // connections above keep a live reference, and the status is unproven again.
+    assert!(store.replace_subscription_credential("sub_1", "ciphertext-v3".into(), Some(100))?);
+    assert!(!store.replace_subscription_credential("sub_missing", "x".into(), None)?);
+    let (replaced, ciphertext) = store.subscription_credential("sub_1")?.unwrap();
+    assert_eq!(ciphertext, "ciphertext-v3");
+    assert_eq!(replaced.status, "unknown");
+    assert_eq!(replaced.expires_at, Some(100));
+    assert_eq!(store.subscription_accounts()?[0].linked_sources, 2);
+
+    // A late package result must not replace credentials imported while it ran.
+    assert!(!store.save_package_rotation("sub_1", "ciphertext-v2", "stale", Some(50))?);
+    let (unchanged, ciphertext) = store.subscription_credential("sub_1")?.unwrap();
+    assert_eq!(ciphertext, "ciphertext-v3");
+    assert_eq!(unchanged.updated_at, replaced.updated_at);
+    assert_eq!(unchanged.expires_at, Some(100));
+    assert!(store.save_package_rotation("sub_1", "ciphertext-v3", "ciphertext-v4", Some(101))?);
+    let (rotated, ciphertext) = store.subscription_credential("sub_1")?.unwrap();
+    assert_eq!(ciphertext, "ciphertext-v4");
+    assert_eq!(rotated.expires_at, Some(101));
+    assert!(rotated.updated_at > replaced.updated_at);
+
+    // Deleting an account clears its connection references; the connections and
+    // every legacy row stay in place.
     store.delete_subscription("sub_1")?;
-    assert!(store.subscription_for_source("source-a")?.is_none());
     assert!(store.subscription_accounts()?.is_empty());
+    for id in ["pc_a", "pc_b"] {
+        let connection = store.provider_connection(id)?.unwrap();
+        assert!(
+            connection.credential_ref.is_none(),
+            "{id} kept a dangling ref"
+        );
+    }
     assert_eq!(store.sources()?.len(), 2);
+    Ok(())
+}
+
+/// Appending an account is idempotent and keeps the operator's order.
+///
+/// The login path used to read the pool, push, and write the whole list back;
+/// two concurrent logins could each read the same list and the later write
+/// silently dropped the earlier account. The append is one transaction.
+#[test]
+fn appending_a_source_account_is_atomic_and_idempotent() -> Result<()> {
+    let dir = tempdir()?;
+    let store = Store::open(&dir.path().join("gateway.db"))?;
+    let mut source = source_fixture("source-a");
+    source.auth_kind = AuthKind::None;
+    store.save_source(source, None)?;
+    for id in ["sub_a", "sub_b"] {
+        store.create_subscription(
+            &gateway_domain::SubscriptionAccount {
+                id: id.into(),
+                platform: gateway_domain::PLATFORM_STATIC.into(),
+                name: id.into(),
+                status: "active".into(),
+                expires_at: None,
+                last_refresh_at: None,
+                last_refresh_error: None,
+                linked_sources: 0,
+                linked_source_ids: Vec::new(),
+                created_at: 1,
+                updated_at: 1,
+            },
+            "ciphertext".into(),
+        )?;
+    }
+    assert!(store.append_source_account("source-a", "sub_a")?);
+    assert!(
+        !store.append_source_account("source-a", "sub_a")?,
+        "a repeated append must be a no-op"
+    );
+    assert!(store.append_source_account("source-a", "sub_b")?);
+    assert_eq!(
+        store.source_accounts("source-a")?,
+        vec!["sub_a".to_owned(), "sub_b".to_owned()],
+        "append order is attempt order"
+    );
+    assert_eq!(
+        store.source("source-a")?.unwrap().source.auth_kind,
+        AuthKind::Bearer,
+        "an account-backed source presents a bearer credential"
+    );
     Ok(())
 }

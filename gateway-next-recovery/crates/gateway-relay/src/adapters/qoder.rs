@@ -241,6 +241,33 @@ impl PlatformAdapter for Qoder {
             ..Frame::default()
         }))
     }
+
+    fn model_catalog(&self) -> Option<super::ModelCatalogRequest> {
+        Some(super::ModelCatalogRequest {
+            path: "algo/api/v2/model/list",
+            query: "Encode=1",
+            // The catalogue is a GET *with a body*: qoder2api-hub's
+            // `read_dynamic_models` signs `qoder_encode("{}")` and sends the same
+            // bytes. A bare GET is rejected (403 there; we saw 400).
+            body: Some(super::CatalogBody::QoderEmptyJson),
+            headers: &[],
+            // The catalogue call is COSY-signed, and the signature covers the
+            // account's uid — which only the identity hop returns.
+            identity: Some(super::CatalogIdentity {
+                // The identity hop lives on the openapi host, not the inference
+                // host in `base_url` — see qoder_accounts.cfg["openapi"] +
+                // PATH_USERINFO. Calling it on api1 answers 404.
+                path: "api/v1/userinfo",
+                host: Some("https://openapi.qoder.sh"),
+                value_paths: &["id", "user_id", "data.id", "uid"],
+            }),
+            shape: super::CatalogShape::QoderChat,
+            // Qoder's own catalogue keys entries by `key` and shows `display_name`;
+            // the id the official client sends is the display name. Entries missing
+            // one are skipped rather than failing the whole sync.
+            tolerant: true,
+        })
+    }
 }
 
 #[cfg(test)]

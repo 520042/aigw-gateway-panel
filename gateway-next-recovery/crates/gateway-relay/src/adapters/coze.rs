@@ -209,6 +209,7 @@ impl PlatformAdapter for Coze {
                         input_tokens: input,
                         output_tokens: output,
                         total_tokens: total,
+                        ..Default::default()
                     })
                 });
             }

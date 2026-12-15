@@ -10,11 +10,11 @@
 use crate::aggregate::{
     AggregateError, Aggregated, StreamAggregator, INVALID_SSE, STREAM_TRUNCATED,
 };
-use crate::{adjust, sources, subscriptions, ApiError, GatewayContext};
+use crate::{sources, ApiError, GatewayContext};
 use axum::{
     body::Body,
     extract::{FromRequest, State},
-    http::header,
+    http::{header, StatusCode},
     response::{IntoResponse, Response},
     Json,
 };
@@ -25,7 +25,7 @@ use gateway_domain::{
     MessageContent, NamedToolChoice, RequestRecord, ToolCall, ToolChoice, ToolChoiceMode,
     ToolDefinition, ToolType, Usage,
 };
-use gateway_relay::{inspect_chat_completion, inspect_chat_json, validate_request, SseDecoder};
+use gateway_relay::{inspect_chat_json, usage_from_openai, validate_request, SseDecoder};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::{convert::Infallible, time::Instant};
@@ -39,13 +39,18 @@ pub async fn messages(
     State(state): State<GatewayContext>,
     request: axum::extract::Request,
 ) -> Result<Response, ApiError> {
-    let key_id = request
+    let identity = request
         .extensions()
         .get::<crate::attribution::ClientIdentity>()
-        .map(|identity| identity.key_id.clone());
+        .cloned();
+    let key_id = identity.as_ref().map(|identity| identity.key_id.clone());
+    let key_name = identity.as_ref().map(|identity| identity.key_name.clone());
     let started = Instant::now();
     let request_id = new_id("req_");
-    let Json(raw) = Json::<Value>::from_request(request, &state)
+    let pinned_account = crate::magpie::AccountPin::read(request.headers())?;
+    let labels = crate::attribution::RequestLabels::from_headers(request.headers());
+    let hints = crate::plan_context::HeaderHints::read(request.headers());
+    let Json(mut raw) = Json::<Value>::from_request(request, &state)
         .await
         .map_err(|_| {
             // A rejected body still happened: record it, so the console's request
@@ -60,6 +65,44 @@ pub async fn messages(
             );
             ApiError::new(400, "INVALID_CHAT_REQUEST").request(&request_id)
         })?;
+    // `magpie.hooks: onRequest` runs on the agent's own body before routing, for
+    // this protocol as well: a request hook that maps a model or adds a system
+    // prompt must work whichever entry the client used.
+    let hook_ctx = crate::hooks::request_context(
+        "anthropic",
+        "/v1/messages",
+        &raw,
+        key_id.as_deref(),
+        key_name.as_deref(),
+        labels.agent.as_deref(),
+    );
+    let hook_failed = crate::hooks::on_request(&state, &hook_ctx, &mut raw).failed;
+    // Gateway middleware runs after the async hooks, before routing; a rejection
+    // is recorded like any other request this entry refused.
+    let middleware_ctx = crate::hooks::request_context(
+        "anthropic",
+        "/v1/messages",
+        &raw,
+        key_id.as_deref(),
+        key_name.as_deref(),
+        labels.agent.as_deref(),
+    );
+    if let Some((status, message)) =
+        crate::middleware::on_request(&state, &middleware_ctx, &mut raw).rejected
+    {
+        emit_entry_rejection(
+            &state,
+            &request_id,
+            &started,
+            key_id.as_deref(),
+            status,
+            "MIDDLEWARE_REJECTED",
+        );
+        return Err(ApiError::new(status, "MIDDLEWARE_REJECTED")
+            .detail(&message)
+            .request(&request_id));
+    }
+    let raw_for_plan = raw.clone();
     let call: AnthropicCall = serde_json::from_value(raw).map_err(|_| {
         emit_entry_rejection(
             &state,
@@ -90,7 +133,27 @@ pub async fn messages(
         .unwrap_or(&canonical.model)
         .to_owned();
     let stream = canonical.stream;
-    let answer = forward(state.clone(), canonical, key_id, request_id).await?;
+    let plan = crate::plan_context::build(key_id.clone(), hints, &canonical, Some(&raw_for_plan));
+    let answer = match forward(
+        state.clone(),
+        canonical,
+        ForwardContext {
+            key_id,
+            request_id,
+            pinned_account,
+            labels,
+            hook_failed,
+            plan,
+        },
+    )
+    .await
+    {
+        Ok(answer) => answer,
+        // The Messages entry reports the same sign-in verdict as the OpenAI one:
+        // a client must not discard a working sign-in because one model is out of
+        // reach, and must re-sign-in when the credential itself was refused.
+        Err(error) => return Ok(error.with_sign_in()),
+    };
     // The response shape follows the CLIENT's request, not the upstream's: a
     // streaming-only source answers SSE, and a client that asked for one
     // message must still receive one JSON message.
@@ -144,6 +207,10 @@ fn emit_entry_rejection<U: IntoStatus>(
         ttfb_ms: None,
         usage: Usage::default(),
         key_id: key_id.map(str::to_owned),
+        purpose: None,
+        agent: None,
+        // Rejected before any upstream call: nothing was billed.
+        cost_usd: None,
         created_at: now_ms(),
     };
     if let Err(error) = state.store.record(&record) {
@@ -217,6 +284,27 @@ struct AnthropicBlock {
     tool_use_id: Option<String>,
     #[serde(default)]
     content: Option<AnthropicContent>,
+    // image block
+    #[serde(default)]
+    source: Option<AnthropicImageSource>,
+}
+
+/// The two ways the Messages API references an image.
+///
+/// `base64` carries the bytes inline with a media type; `url` names a location
+/// the vendor fetches. The gateway turns both into the canonical part shape and
+/// never decodes either.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AnthropicImageSource {
+    #[serde(default)]
+    r#type: String,
+    #[serde(default)]
+    media_type: Option<String>,
+    #[serde(default)]
+    data: Option<String>,
+    #[serde(default)]
+    url: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -354,33 +442,112 @@ fn push_user_blocks(
             Ok(())
         }
         AnthropicContent::Blocks(blocks) => {
+            // A turn without a picture keeps the long-standing shape: one message
+            // per text block and per tool result. Splitting is harmless for text
+            // and is what every earlier test pins.
+            if !blocks.iter().any(|block| block.r#type == "image") {
+                for block in blocks {
+                    match block.r#type.as_str() {
+                        "text" => {
+                            messages
+                                .push(text_message("user", block.text.clone().unwrap_or_default()));
+                        }
+                        "tool_result" => push_tool_result(messages, block)?,
+                        _ => return Err(unsupported("user content block type")),
+                    }
+                }
+                return Ok(());
+            }
+            // A turn *with* a picture becomes one message whose content is the
+            // blocks in order. Splitting text and image into separate user turns
+            // would tell the model the picture arrived on its own, detached from
+            // the question about it.
+            let mut parts: Vec<gateway_domain::ContentPart> = Vec::new();
             for block in blocks {
                 match block.r#type.as_str() {
-                    "text" => {
-                        messages.push(text_message("user", block.text.clone().unwrap_or_default()));
-                    }
+                    "text" => parts.push(gateway_domain::ContentPart::Text(
+                        block.text.clone().unwrap_or_default(),
+                    )),
+                    "image" => parts.push(image_part(block)?),
                     "tool_result" => {
-                        let tool_use_id = block
-                            .tool_use_id
-                            .clone()
-                            .ok_or_else(|| unsupported("tool_result.tool_use_id"))?;
-                        let text = match &block.content {
-                            None => String::new(),
-                            Some(content) => content_text(content)?,
-                        };
-                        messages.push(ChatMessage {
-                            role: "tool".into(),
-                            content: text.into(),
-                            tool_call_id: Some(tool_use_id),
-                            ..Default::default()
-                        });
+                        flush_parts(messages, &mut parts);
+                        push_tool_result(messages, block)?;
                     }
                     _ => return Err(unsupported("user content block type")),
                 }
             }
+            flush_parts(messages, &mut parts);
             Ok(())
         }
     }
+}
+
+fn flush_parts(messages: &mut Vec<ChatMessage>, parts: &mut Vec<gateway_domain::ContentPart>) {
+    if parts.is_empty() {
+        return;
+    }
+    messages.push(ChatMessage {
+        role: "user".into(),
+        content: MessageContent::Parts(std::mem::take(parts)),
+        ..Default::default()
+    });
+}
+
+/// One Anthropic `image` block as a canonical image part.
+///
+/// `base64` becomes an inline `data:` URL so the canonical shape stays URL-only;
+/// `url` is passed through untouched. Whitespace inside the base64 payload is
+/// removed because the vendor's own clients wrap long lines, and a wrapped
+/// payload would otherwise fail the canonical URL check.
+fn image_part(block: &AnthropicBlock) -> Result<gateway_domain::ContentPart, ApiError> {
+    let source = block
+        .source
+        .as_ref()
+        .ok_or_else(|| unsupported("image.source"))?;
+    let url = match source.r#type.as_str() {
+        "base64" => {
+            let media_type = source
+                .media_type
+                .as_deref()
+                .filter(|media| media.starts_with("image/"))
+                .ok_or_else(|| unsupported("image.source.media_type"))?;
+            let data = source
+                .data
+                .as_deref()
+                .filter(|data| !data.is_empty())
+                .ok_or_else(|| unsupported("image.source.data"))?;
+            let data: String = data.chars().filter(|ch| !ch.is_whitespace()).collect();
+            format!("data:{media_type};base64,{data}")
+        }
+        "url" => source
+            .url
+            .clone()
+            .filter(|url| !url.is_empty())
+            .ok_or_else(|| unsupported("image.source.url"))?,
+        _ => return Err(unsupported("image.source.type")),
+    };
+    Ok(gateway_domain::ContentPart::Image { url, detail: None })
+}
+
+fn push_tool_result(
+    messages: &mut Vec<ChatMessage>,
+    block: &AnthropicBlock,
+) -> Result<(), ApiError> {
+    let tool_use_id = block
+        .tool_use_id
+        .clone()
+        .ok_or_else(|| unsupported("tool_result.tool_use_id"))?;
+    let text = match &block.content {
+        None => String::new(),
+        Some(content) => content_text(content)?,
+    };
+    messages.push(ChatMessage {
+        role: "tool".into(),
+        content: text.into(),
+        tool_call_id: Some(tool_use_id),
+        ..Default::default()
+    });
+    Ok(())
 }
 
 fn push_assistant_blocks(
@@ -443,6 +610,7 @@ fn push_assistant_blocks(
 // ---------------------------------------------------------------- upstream --
 struct UpstreamAnswer {
     response: reqwest::Response,
+    response_fields: Option<gateway_plugin_api::ResponseFieldMap>,
     /// True when the upstream answered with SSE (either because the client
     /// asked for a stream, or because the source is streaming-only).
     upstream_streamed: bool,
@@ -450,15 +618,138 @@ struct UpstreamAnswer {
     source_id: String,
     model: String,
     key_id: Option<String>,
+    labels: crate::attribution::RequestLabels,
+    /// A request hook failed: the request still runs, but gets no `onResponse`.
+    hook_failed: bool,
     started: Instant,
+}
+
+/// A package answer as a `reqwest::Response`, so the existing Anthropic
+/// translation (JSON or SSE) reads it exactly as it reads a relayed answer.
+/// A streamed answer stays a stream: the frames are forwarded as they arrive.
+fn package_answer_as_response(
+    chat: crate::provider_host::PackageChat,
+) -> Result<reqwest::Response, ApiError> {
+    let builder = axum::http::Response::builder()
+        .status(StatusCode::from_u16(chat.status).unwrap_or(StatusCode::BAD_GATEWAY))
+        .header("content-type", chat.content_type.as_str());
+    let body = if let Some(frames) = chat.frames {
+        let (tx, rx) = mpsc::channel::<Result<Bytes, Infallible>>(32);
+        std::thread::spawn(move || {
+            for chunk in frames.iter() {
+                if tx.blocking_send(Ok(Bytes::from(chunk))).is_err() {
+                    break;
+                }
+            }
+        });
+        reqwest::Body::wrap_stream(ReceiverStream::new(rx))
+    } else {
+        reqwest::Body::from(chat.body)
+    };
+    builder
+        .body(body)
+        .map(reqwest::Response::from)
+        .map_err(|_| ApiError::new(500, "PROVIDER_HOST_FAILED"))
+}
+
+/// One candidate resolved for the Anthropic entry.
+///
+/// A package-backed connection owns its request, so it carries no transport
+/// profile; every other target does.
+struct PreparedForward {
+    connection: gateway_domain::ProviderConnection,
+    source: gateway_domain::Source,
+    secret: Option<String>,
+    package_conn: Option<gateway_domain::ProviderConnection>,
+    profile: Option<gateway_relay::TransportProfile>,
+    upstream_request: CanonicalRequest,
+    request: CanonicalRequest,
+}
+
+/// Resolve one candidate. Mirrors `chat::prepare_target`: the two entries must
+/// not disagree about what a connection needs before a request may leave.
+async fn prepare_forward(
+    state: &GatewayContext,
+    connection: gateway_domain::ProviderConnection,
+    model: String,
+    request: &CanonicalRequest,
+) -> Result<PreparedForward, ApiError> {
+    let mut request = request.clone();
+    request.model = model.clone();
+    let (source, secret) =
+        crate::provider_connections::connection_transport(state, &connection).await?;
+    // A package connection runs its own loader; there is no base URL/catalogue
+    // adapter to validate. Mirrors the OpenAI entry so both accept a package
+    // connection that serves its provider without a base URL.
+    if connection.implementation_kind == "package" {
+        return Ok(PreparedForward {
+            package_conn: Some(connection.clone()),
+            connection,
+            source,
+            secret,
+            profile: None,
+            upstream_request: request.clone(),
+            request,
+        });
+    }
+    sources::validate_chat(state, &source, &request)?;
+    let profile = sources::transport_profile(state, &source)?;
+    // Task and multi-hop platforms own a request lifecycle the OpenAI entry
+    // drives explicitly (poll an agent session, or run a token/session/PoW
+    // sequence). Sending them through the ordinary one-shot path would produce a
+    // malformed upstream call that looks like a platform failure. Refuse with a
+    // stable code instead of pretending this entry supports them.
+    let adapter = profile.adapter.and_then(gateway_relay::adapters::builtin);
+    if adapter.is_some_and(|adapter| {
+        adapter.is_task() || matches!(adapter.id(), "deepseek" | "kuku" | "qoder" | "monkeycode")
+    }) {
+        return Err(ApiError::new(400, "PROTOCOL_ENTRY_UNSUPPORTED").detail(
+            "this source needs the OpenAI chat entry; /v1/messages cannot drive an agent task or a multi-hop login",
+        ));
+    }
+    // A streaming-only upstream cannot answer a single-shot request. Ask it for
+    // a stream and let the Anthropic translator aggregate the frames.
+    let streaming_only = sources::runnable_plugin(state, &source.plugin_id, 503)
+        .map(|descriptor| descriptor.capabilities.streaming_only)
+        .unwrap_or(false);
+    let mut upstream_request = request.clone();
+    if streaming_only {
+        upstream_request.stream = true;
+    }
+    Ok(PreparedForward {
+        connection,
+        source,
+        secret,
+        package_conn: None,
+        profile: Some(profile),
+        upstream_request,
+        request,
+    })
+}
+
+/// What a Messages request carries besides its canonical body.
+struct ForwardContext {
+    key_id: Option<String>,
+    request_id: String,
+    pinned_account: Option<crate::magpie::AccountPin>,
+    labels: crate::attribution::RequestLabels,
+    hook_failed: bool,
+    plan: crate::plan_context::PlanContext,
 }
 
 async fn forward(
     state: GatewayContext,
-    mut request: CanonicalRequest,
-    key_id: Option<String>,
-    request_id: String,
+    request: CanonicalRequest,
+    context: ForwardContext,
 ) -> Result<UpstreamAnswer, ApiError> {
+    let ForwardContext {
+        key_id,
+        request_id,
+        pinned_account,
+        labels,
+        hook_failed,
+        plan,
+    } = context;
     let started = Instant::now();
     // Validation, routing and source checks happen before any upstream call. A
     // failure here is still a request the client made, so each one is recorded
@@ -474,9 +765,17 @@ async fn forward(
         );
         return Err(ApiError::new(400, "INVALID_CHAT_REQUEST").request(&request_id));
     }
-    let (record, model) = match crate::routes::select_source(&state, &request.model) {
-        Ok(selected) => selected,
+    let mut skips = Vec::new();
+    let targets = match crate::routes::plan_targets(
+        &state,
+        &request.model,
+        &mut skips,
+        &plan,
+        pinned_account.as_ref(),
+    ) {
+        Ok(targets) => targets,
         Err(error) => {
+            crate::routes::record_skips(&state, &request_id, &skips);
             emit_entry_rejection(
                 &state,
                 &request_id,
@@ -488,172 +787,154 @@ async fn forward(
             return Err(error.request(&request_id));
         }
     };
-    let source = record.source.clone();
-    if !source.enabled || !source.models.iter().any(|candidate| candidate == &model) {
-        emit_entry_rejection(
-            &state,
-            &request_id,
-            &started,
-            key_id.as_deref(),
-            409,
-            "SOURCE_CHANGED",
-        );
-        return Err(ApiError::new(409, "SOURCE_CHANGED").request(&request_id));
-    }
-    request.model = model;
-    // Pin the configuration revision this routing decision was made against.
-    //
-    // The OpenAI entry has done this since the credential-snapshot fix; this
-    // entry kept calling `resolve_credential`, which re-reads the current binding
-    // on every attempt. That divergence had a concrete failure: a request waiting
-    // out a 401 could have its source re-pointed and rebound to a different
-    // account, and the retry would then send the *new* account's token to the
-    // *old* destination. It also meant the two entrypoints disagreed about
-    // account pools, cooldowns and per-source request adjustments.
-    let revision = state
-        .store
-        .probe_source(&source.id)
-        .map_err(ApiError::storage)?
-        .ok_or_else(|| ApiError::new(404, "SOURCE_NOT_FOUND"))?
-        .revision;
-    if let Err(error) = sources::validate_chat(&state, &source, &request) {
-        emit_entry_rejection(
-            &state,
-            &request_id,
-            &started,
-            key_id.as_deref(),
-            error.status,
-            &error.body.error.code,
-        );
-        return Err(error.request(&request_id));
-    }
-    let profile = match sources::transport_profile(&state, &source) {
-        Ok(profile) => profile,
-        Err(error) => {
-            emit_entry_rejection(
-                &state,
-                &request_id,
-                &started,
-                key_id.as_deref(),
-                error.status,
-                &error.body.error.code,
-            );
-            return Err(error.request(&request_id));
-        }
-    };
-    // A streaming-only upstream cannot answer a single-shot request. Ask it for
-    // a stream and let the Anthropic translator aggregate the frames.
-    let streaming_only = sources::runnable_plugin(&state, &source.plugin_id, 503)
-        .map(|descriptor| descriptor.capabilities.streaming_only)
-        .unwrap_or(false);
-    let mut upstream_request = request.clone();
-    if streaming_only {
-        upstream_request.stream = true;
-    }
-    let mut retried_auth = false;
-    // Per-source request adjustments, read once. They are configuration, so a
-    // change mid-request would be a revision change and is caught above.
-    let adjustments = adjust::rules_for(&state, &source.id);
-    let response = loop {
-        // The same snapshot-bound resolution the OpenAI entry uses: it picks from
-        // the source's account pool, skips cooling accounts, and fails closed with
-        // SOURCE_CHANGED if the source was reconfigured while this request was in
-        // flight. `resolve_credential` re-read the live binding instead, which is
-        // how a retry could carry a new account's token to the old destination.
-        let bound = match subscriptions::bound_credential(&state, &source.id, revision).await {
-            Ok(bound) => bound,
+    // Same attempt policy as the OpenAI entry: one sequence per request, and a
+    // move to the next configured candidate only for a failure that is about the
+    // member and that happened before the body was read.
+    let mut attempt_position = 0u32;
+    let mut last: Option<crate::execution::FailedAttempt> = None;
+    let mut last_target: (String, String, bool) = (String::new(), String::new(), false);
+    for (connection, model) in targets {
+        let source_id = connection.id.clone();
+        let account_id = connection.credential_ref.clone().unwrap_or_default();
+        let prepared = match prepare_forward(&state, connection, model, &request).await {
+            Ok(prepared) => prepared,
             Err(error) => {
-                emit_entry_rejection(
-                    &state,
-                    &request_id,
-                    &started,
-                    key_id.as_deref(),
-                    error.status,
-                    &error.body.error.code,
-                );
-                return Err(error.request(&request_id));
+                skips.push(crate::routes::SkipNote {
+                    source_id,
+                    account_id,
+                    reason: error.body.error.code.clone(),
+                });
+                last = Some(crate::execution::FailedAttempt::new(error, true));
+                continue;
             }
         };
-        let mut attempt_adjusted: Vec<adjust::Applied> = Vec::new();
-        match state
-            .relay
-            .send_with_profile_and_body(
-                &source,
-                &upstream_request,
-                bound.secret.as_deref(),
-                &profile,
-                |body| {
-                    attempt_adjusted = adjust::apply(body, &adjustments);
-                },
+        let PreparedForward {
+            connection,
+            source,
+            secret,
+            package_conn,
+            profile,
+            upstream_request,
+            request: target_request,
+        } = prepared;
+        last_target = (
+            source.id.clone(),
+            upstream_request.model.clone(),
+            target_request.stream,
+        );
+        // B-type: a package-backed connection runs the package's own fetch, exactly
+        // as the OpenAI entry does. Going on would build a transport profile from the
+        // provider id and silently run the FIRST-PARTY adapter, which the plan
+        // forbids ("不能用内置适配器代替原包"). The package owns the request; this
+        // entry only translates the answer to the Anthropic shape.
+        if let Some(conn) = &package_conn {
+            let chat = crate::chat::run_package_chat(
+                &state,
+                conn,
+                &target_request,
+                secret.as_deref(),
+                &request_id,
             )
-            .await
-        {
-            Ok(response) => {
-                // One line per request that was actually modified; silent
-                // rewriting would make a source impossible to explain later.
-                if !attempt_adjusted.is_empty() {
-                    let fields: Vec<&str> = attempt_adjusted
-                        .iter()
-                        .map(|applied| applied.field.as_str())
-                        .collect();
-                    eprintln!(
-                        "request_adjusted request_id={} source={} fields={}",
-                        request_id,
-                        source.id,
-                        fields.join(",")
-                    );
-                }
-                break response;
-            }
-            Err(error) => {
-                let can_retry = !retried_auth
-                    && error.code == "upstream_authentication_failed"
-                    && state
-                        .store
-                        .subscription_for_source(&source.id)
-                        .map_err(ApiError::storage)?
-                        .is_some();
-                retried_auth = true;
-                if !can_retry {
-                    record_failure(
-                        &state,
-                        &request_id,
-                        &source.id,
-                        &request.model,
-                        request.stream,
-                        key_id.as_deref(),
-                        error.status,
-                        &error.code,
-                        &started,
-                    );
-                    return Err(ApiError::from(error).request(&request_id));
-                }
-                if !subscriptions::refresh_from_401(&state, &source.id).await? {
-                    record_failure(
-                        &state,
-                        &request_id,
-                        &source.id,
-                        &request.model,
-                        request.stream,
-                        key_id.as_deref(),
-                        error.status,
-                        &error.code,
-                        &started,
-                    );
-                    return Err(ApiError::from(error).request(&request_id));
-                }
-            }
+            .await?;
+            let response =
+                package_answer_as_response(chat).map_err(|error| error.request(&request_id))?;
+            crate::routes::record_skips(&state, &request_id, &skips);
+            return Ok(UpstreamAnswer {
+                hook_failed,
+                response,
+                response_fields: None,
+                upstream_streamed: target_request.stream,
+                request_id,
+                source_id: conn.id.clone(),
+                model: target_request.model,
+                key_id,
+                labels: labels.clone(),
+                started,
+            });
         }
-    };
-    Ok(UpstreamAnswer {
-        response,
-        upstream_streamed: upstream_request.stream,
-        request_id,
-        source_id: source.id,
-        model: request.model,
-        key_id,
-        started,
-    })
+        let Some(profile) = profile else {
+            // `prepare_forward` sets a profile for every non-package target.
+            return Err(ApiError::new(500, "INTERNAL").request(&request_id));
+        };
+        let response = match crate::execution::send_connection_once(
+            &state,
+            &source,
+            &upstream_request,
+            &profile,
+            (secret.as_deref(), connection.credential_ref.as_deref()),
+            &request_id,
+            &mut attempt_position,
+        )
+        .await
+        {
+            Ok(call) => call.response,
+            Err(failed) => {
+                if failed.failover_eligible {
+                    skips.push(crate::routes::SkipNote {
+                        source_id: source.id.clone(),
+                        account_id: connection.credential_ref.clone().unwrap_or_default(),
+                        reason: failed.api.body.error.code.clone(),
+                    });
+                    last = Some(failed);
+                    continue;
+                }
+                crate::routes::record_skips(&state, &request_id, &skips);
+                record_failure(
+                    &state,
+                    &request_id,
+                    &source.id,
+                    &upstream_request.model,
+                    target_request.stream,
+                    key_id.as_deref(),
+                    failed.api.status.as_u16(),
+                    &failed.api.body.error.code,
+                    &started,
+                    &labels,
+                    hook_failed,
+                );
+                return Err(failed.api);
+            }
+        };
+        crate::routes::record_skips(&state, &request_id, &skips);
+        return Ok(UpstreamAnswer {
+            hook_failed,
+            response,
+            response_fields: if upstream_request.stream {
+                None
+            } else {
+                crate::response_fields::for_source(&state, &source).cloned()
+            },
+            upstream_streamed: upstream_request.stream,
+            request_id,
+            source_id: source.id,
+            model: upstream_request.model,
+            key_id,
+            labels: labels.clone(),
+            started,
+        });
+    }
+    // Every configured candidate failed before a byte was sent. One record, with
+    // the last member's verdict.
+    crate::routes::record_skips(&state, &request_id, &skips);
+    match last {
+        Some(failed) => {
+            record_failure(
+                &state,
+                &request_id,
+                &last_target.0,
+                &last_target.1,
+                last_target.2,
+                key_id.as_deref(),
+                failed.api.status.as_u16(),
+                &failed.api.body.error.code,
+                &started,
+                &labels,
+                hook_failed,
+            );
+            Err(failed.api)
+        }
+        None => Err(ApiError::new(503, "ROUTE_TARGET_UNAVAILABLE").request(&request_id)),
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -670,6 +951,8 @@ fn record(
     started: &Instant,
     usage: Usage,
     ttfb_ms: Option<u64>,
+    labels: &crate::attribution::RequestLabels,
+    hook_failed: bool,
 ) {
     let record = RequestRecord {
         id: request_id.to_owned(),
@@ -683,6 +966,9 @@ fn record(
         ttfb_ms,
         duration_ms: started.elapsed().as_millis() as u64,
         usage,
+        purpose: labels.purpose.clone(),
+        agent: labels.agent.clone(),
+        cost_usd: crate::prices::cost_of(state, source_id, model, &usage),
         created_at: now_ms(),
     };
     state.metrics.record_request(status);
@@ -703,6 +989,38 @@ fn record(
     if state.store.record(&record).is_err() {
         eprintln!("request_record_persist_failed id={request_id}");
     }
+    crate::strategies::report_usage(state, &record);
+    // The same completion notification and sign-in verdict as the Chat entry.
+    let reply = json!({
+        "status": record.status,
+        "model": record.model,
+        "usage": record.usage,
+        "ms": record.duration_ms,
+        "ttft_ms": record.ttfb_ms,
+        "streamed": record.stream,
+    });
+    let ctx = json!({
+        "protocol": "anthropic",
+        "model": record.model,
+        "stream": record.stream,
+        "path": "/v1/messages",
+        "key": record.key_id.as_ref().map(|id| json!({ "id": id })).unwrap_or(Value::Null),
+        "agent": "",
+        "caller": {},
+        "session": "",
+        "cwd": "",
+    });
+    // A failed request hook means magpie sends no completion notification for
+    // this request; the same here.
+    if !hook_failed {
+        crate::hooks::on_response(state, &reply, &ctx);
+    }
+    crate::hooks::observe_sign_in(
+        state,
+        &record.source_id,
+        &record.status,
+        record.error_code.as_deref(),
+    );
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -716,6 +1034,8 @@ fn record_failure(
     http: u16,
     code: &str,
     started: &Instant,
+    labels: &crate::attribution::RequestLabels,
+    hook_failed: bool,
 ) {
     record(
         state,
@@ -730,6 +1050,8 @@ fn record_failure(
         started,
         Usage::default(),
         None,
+        labels,
+        hook_failed,
     );
 }
 
@@ -775,19 +1097,6 @@ fn to_anthropic_content(message: &Value) -> (Vec<Value>, &'static str) {
     (blocks, stop)
 }
 
-fn usage_from(value: &Value) -> (Option<u64>, Option<u64>) {
-    let usage = value.get("usage");
-    // Missing counters stay unknown (None) instead of being invented as 0.
-    (
-        usage
-            .and_then(|u| u.get("prompt_tokens"))
-            .and_then(Value::as_u64),
-        usage
-            .and_then(|u| u.get("completion_tokens"))
-            .and_then(Value::as_u64),
-    )
-}
-
 async fn translate_blocking(
     state: GatewayContext,
     answer: UpstreamAnswer,
@@ -795,11 +1104,14 @@ async fn translate_blocking(
 ) -> Result<Response, ApiError> {
     let UpstreamAnswer {
         response,
+        response_fields,
         upstream_streamed,
         request_id,
         source_id,
         model: upstream_model,
         key_id,
+        labels,
+        hook_failed,
         started,
     } = answer;
     let mime = response
@@ -810,23 +1122,31 @@ async fn translate_blocking(
         .to_string();
     // A streaming-only source answers SSE even when the caller wants a single
     // message; aggregate the frames instead of rejecting the content type.
-    if mime.starts_with("text/event-stream") {
+    let is_json = if response_fields.is_some() {
+        crate::response_fields::is_json(&mime)
+    } else {
+        mime.starts_with("application/json")
+    };
+    if response_fields.is_none() && mime.starts_with("text/event-stream") {
         return translate_streaming_as_blocking(
             state,
             UpstreamAnswer {
+                hook_failed,
                 response,
+                response_fields: None,
                 upstream_streamed,
                 request_id,
                 source_id,
                 model: upstream_model,
                 key_id,
+                labels: labels.clone(),
                 started,
             },
             model,
         )
         .await;
     }
-    if !mime.starts_with("application/json") {
+    if !is_json {
         record_failure(
             &state,
             &request_id,
@@ -837,6 +1157,8 @@ async fn translate_blocking(
             502,
             "UNEXPECTED_CONTENT_TYPE",
             &started,
+            &labels,
+            hook_failed,
         );
         return Err(ApiError::new(502, "UNEXPECTED_CONTENT_TYPE").request(&request_id));
     }
@@ -854,6 +1176,8 @@ async fn translate_blocking(
                 502,
                 &code,
                 &started,
+                &labels,
+                hook_failed,
             );
             return Err(error);
         }
@@ -871,25 +1195,40 @@ async fn translate_blocking(
                 502,
                 "INVALID_UPSTREAM_JSON",
                 &started,
+                &labels,
+                hook_failed,
             );
             return Err(ApiError::new(502, "INVALID_UPSTREAM_JSON").request(&request_id));
         }
     };
-    if let Err(error) = inspect_chat_completion(&value) {
-        record_failure(
-            &state,
-            &request_id,
-            &source_id,
-            &upstream_model,
-            false,
-            key_id.as_deref(),
-            error.status,
-            &error.code,
-            &started,
-        );
-        return Err(ApiError::from(error).request(&request_id));
-    }
-    let (input_tokens, output_tokens) = usage_from(&value);
+    let value = match crate::response_fields::decode_completion(
+        value,
+        response_fields.as_ref(),
+        &request_id,
+        &upstream_model,
+    ) {
+        Ok(value) => value,
+        Err(error) => {
+            record_failure(
+                &state,
+                &request_id,
+                &source_id,
+                &upstream_model,
+                false,
+                key_id.as_deref(),
+                error.status,
+                &error.code,
+                &started,
+                &labels,
+                hook_failed,
+            );
+            return Err(ApiError::from(error).request(&request_id));
+        }
+    };
+    // Missing counters stay unknown (None) instead of being invented as 0; the
+    // cache counters come along when the upstream reports them.
+    let usage = usage_from_openai(&value);
+    let (input_tokens, output_tokens) = (usage.input_tokens, usage.output_tokens);
     record(
         &state,
         &request_id,
@@ -901,12 +1240,10 @@ async fn translate_blocking(
         200,
         None,
         &started,
-        Usage {
-            input_tokens,
-            output_tokens,
-            total_tokens: None,
-        },
+        usage,
         None,
+        &labels,
+        hook_failed,
     );
     let choice = value
         .get("choices")
@@ -922,7 +1259,7 @@ async fn translate_blocking(
     } else {
         stop_reason_from(finish_reason)
     };
-    let payload = json!({
+    let mut payload = json!({
         "id": format!("msg_{}", request_id.trim_start_matches("req_")),
         "type": "message",
         "role": "assistant",
@@ -932,6 +1269,21 @@ async fn translate_blocking(
         "stop_sequence": Value::Null,
         "usage": {"input_tokens": input_tokens, "output_tokens": output_tokens},
     });
+    // Gateway middleware sees a whole reply before the client does, in this
+    // protocol's shape.
+    let reply_ctx = json!({
+        "protocol": "anthropic",
+        "model": model,
+        "stream": false,
+        "path": "/v1/messages",
+        "key": key_id.map(|id| json!({ "id": id, "name": "" })).unwrap_or(Value::Null),
+        "agent": labels.agent.clone(),
+        "query": "",
+        "status": 200,
+        "session": "",
+        "cwd": "",
+    });
+    crate::middleware::on_response(&state, &reply_ctx, &mut payload, &request_id);
     let mut response = match serde_json::to_vec(&payload) {
         Ok(bytes) => Body::from(bytes).into_response(),
         Err(_) => return Err(ApiError::new(500, "PROTOCOL_ENCODE_FAILED").request(&request_id)),
@@ -979,11 +1331,14 @@ async fn translate_streaming_as_blocking(
 ) -> Result<Response, ApiError> {
     let UpstreamAnswer {
         response,
+        response_fields: _,
         upstream_streamed: _,
         request_id,
         source_id,
         model: upstream_model,
         key_id,
+        labels,
+        hook_failed,
         started,
     } = answer;
     let mut stream = response.bytes_stream();
@@ -1023,6 +1378,8 @@ async fn translate_streaming_as_blocking(
                     502,
                     "UPSTREAM_READ_FAILED",
                     &started,
+                    &labels,
+                    hook_failed,
                 );
                 return Err(ApiError::new(502, "UPSTREAM_READ_FAILED").request(&request_id));
             }
@@ -1042,6 +1399,8 @@ async fn translate_streaming_as_blocking(
             502,
             error.0,
             &started,
+            &labels,
+            hook_failed,
         );
         return Err(ApiError::new(502, error.0).request(&request_id));
     }
@@ -1058,6 +1417,8 @@ async fn translate_streaming_as_blocking(
                 502,
                 error.0,
                 &started,
+                &labels,
+                hook_failed,
             );
             return Err(ApiError::new(502, error.0).request(&request_id));
         }
@@ -1105,8 +1466,10 @@ async fn translate_streaming_as_blocking(
         &started,
         usage,
         None,
+        &labels,
+        hook_failed,
     );
-    let payload = json!({
+    let mut payload = json!({
         "id": format!("msg_{}", request_id.trim_start_matches("req_")),
         "type": "message",
         "role": "assistant",
@@ -1119,6 +1482,21 @@ async fn translate_streaming_as_blocking(
             "output_tokens": usage.output_tokens,
         },
     });
+    // Gateway middleware sees a whole reply before the client does, in this
+    // protocol's shape.
+    let reply_ctx = json!({
+        "protocol": "anthropic",
+        "model": model,
+        "stream": false,
+        "path": "/v1/messages",
+        "key": key_id.map(|id| json!({ "id": id, "name": "" })).unwrap_or(Value::Null),
+        "agent": labels.agent.clone(),
+        "query": "",
+        "status": 200,
+        "session": "",
+        "cwd": "",
+    });
+    crate::middleware::on_response(&state, &reply_ctx, &mut payload, &request_id);
     let mut response = Body::from(
         serde_json::to_vec(&payload)
             .map_err(|_| ApiError::new(500, "PROTOCOL_ENCODE_FAILED").request(&request_id))?,
@@ -1150,11 +1528,14 @@ async fn translate_stream(
 ) -> Result<Response, ApiError> {
     let UpstreamAnswer {
         response,
+        response_fields: _,
         upstream_streamed: _,
         request_id,
         source_id,
         model: upstream_model,
         key_id,
+        labels,
+        hook_failed,
         started,
     } = answer;
     let mime = response
@@ -1174,6 +1555,8 @@ async fn translate_stream(
             502,
             "UNEXPECTED_CONTENT_TYPE",
             &started,
+            &labels,
+            hook_failed,
         );
         return Err(ApiError::new(502, "UNEXPECTED_CONTENT_TYPE").request(&request_id));
     }
@@ -1182,6 +1565,19 @@ async fn translate_stream(
     let request_id_for_task = request_id.clone();
     tokio::spawn(async move {
         let request_id = request_id_for_task;
+        // Middleware's events are in the agent's own protocol: Anthropic here,
+        // with each event's own name.
+        let mw_ctx = json!({
+            "protocol": "anthropic",
+            "model": model.clone(),
+            "stream": true,
+            "path": "/v1/messages",
+            "key": key_id.as_ref().map(|id| json!({ "id": id, "name": "" })).unwrap_or(Value::Null),
+            "agent": labels.agent.clone(),
+            "query": "",
+            "session": "",
+            "cwd": "",
+        });
         let mut stream = response.bytes_stream();
         let mut decoder = SseDecoder::new();
         let mut saw_completion = false;
@@ -1195,23 +1591,29 @@ async fn translate_stream(
         // latter may be persisted as "unknown".
         let mut input_tokens: Option<u64> = None;
         let mut output_tokens: Option<u64> = None;
+        // The upstream's cached-prompt counter, when a usage frame carries it.
+        let mut cache_read: Option<u64> = None;
         let mut stop_reason = "end_turn";
         let mut ttfb: Option<u64> = None;
         let message_id = format!("msg_{}", request_id.trim_start_matches("req_"));
-        let _ = tx
-            .send(Ok(event(
-                "message_start",
-                json!({"type": "message_start", "message": {"id": message_id, "type": "message", "role": "assistant", "model": model, "content": [], "stop_reason": Value::Null, "stop_sequence": Value::Null, "usage": {"input_tokens": input_tokens, "output_tokens": output_tokens}}}),
-            )))
-            .await;
+        let _ = send_event(
+            &state,
+            &mw_ctx,
+            &request_id,
+            &tx,
+            "message_start",
+            json!({"type": "message_start", "message": {"id": message_id, "type": "message", "role": "assistant", "model": model, "content": [], "stop_reason": Value::Null, "stop_sequence": Value::Null, "usage": {"input_tokens": input_tokens, "output_tokens": output_tokens}}}),
+        )
+        .await;
         loop {
             let next = tokio::select! {
-                _ = tx.closed() => {
-                    record(&state, &request_id, &source_id, &upstream_model, true, key_id.as_deref(), "cancelled", 499, Some("CLIENT_CANCELLED"), &started, Usage::default(), ttfb);
-                    return;
-                }
-                next = tokio::time::timeout(std::time::Duration::from_secs(READ_TIMEOUT_SECS), stream.next()) => next,
-            };
+                            _ = tx.closed() => {
+                                record(&state, &request_id, &source_id, &upstream_model, true, key_id.as_deref(), "cancelled", 499, Some("CLIENT_CANCELLED"), &started, Usage::default(), ttfb,
+            &labels, hook_failed);
+                                return;
+                            }
+                            next = tokio::time::timeout(std::time::Duration::from_secs(READ_TIMEOUT_SECS), stream.next()) => next,
+                        };
             let frames = match next {
                 Ok(Some(Ok(chunk))) => match decoder.push(&chunk) {
                     Ok(frames) => frames,
@@ -1226,6 +1628,8 @@ async fn translate_stream(
                             502,
                             "INVALID_SSE",
                             &started,
+                            &labels,
+                            hook_failed,
                         );
                         emit_error(&tx, "INVALID_SSE").await;
                         return;
@@ -1242,6 +1646,8 @@ async fn translate_stream(
                         502,
                         "STREAM_TRUNCATED",
                         &started,
+                        &labels,
+                        hook_failed,
                     );
                     emit_error(&tx, "STREAM_TRUNCATED").await;
                     return;
@@ -1257,6 +1663,8 @@ async fn translate_stream(
                         502,
                         "UPSTREAM_READ_FAILED",
                         &started,
+                        &labels,
+                        hook_failed,
                     );
                     emit_error(&tx, "UPSTREAM_READ_FAILED").await;
                     return;
@@ -1280,41 +1688,56 @@ async fn translate_stream(
                             502,
                             "STREAM_TRUNCATED",
                             &started,
+                            &labels,
+                            hook_failed,
                         );
                         emit_error(&tx, "STREAM_TRUNCATED").await;
                         return;
                     }
                     if text_open {
-                        let _ = tx
-                            .send(Ok(event(
-                                "content_block_stop",
-                                json!({"type": "content_block_stop", "index": 0}),
-                            )))
-                            .await;
+                        let _ = send_event(
+                            &state,
+                            &mw_ctx,
+                            &request_id,
+                            &tx,
+                            "content_block_stop",
+                            json!({"type": "content_block_stop", "index": 0}),
+                        )
+                        .await;
                     }
                     for index in tool_blocks.values() {
-                        let _ = tx
-                            .send(Ok(event(
-                                "content_block_stop",
-                                json!({"type": "content_block_stop", "index": index}),
-                            )))
-                            .await;
+                        let _ = send_event(
+                            &state,
+                            &mw_ctx,
+                            &request_id,
+                            &tx,
+                            "content_block_stop",
+                            json!({"type": "content_block_stop", "index": index}),
+                        )
+                        .await;
                     }
                     // The closing events must actually reach the client: a
                     // send failure means the response was truncated, so this
                     // is logged as a failure instead of a success.
-                    let delta_ok = tx
-                        .send(Ok(event(
-                            "message_delta",
-                            json!({"type": "message_delta", "delta": {"stop_reason": stop_reason, "stop_sequence": Value::Null}, "usage": {"input_tokens": input_tokens, "output_tokens": output_tokens}}),
-                        )))
-                        .await
-                        .is_ok();
+                    let delta_ok = send_event(
+                        &state,
+                        &mw_ctx,
+                        &request_id,
+                        &tx,
+                        "message_delta",
+                        json!({"type": "message_delta", "delta": {"stop_reason": stop_reason, "stop_sequence": Value::Null}, "usage": {"input_tokens": input_tokens, "output_tokens": output_tokens}}),
+                    )
+                    .await;
                     let stop_ok = delta_ok
-                        && tx
-                            .send(Ok(event("message_stop", json!({"type": "message_stop"}))))
-                            .await
-                            .is_ok();
+                        && send_event(
+                            &state,
+                            &mw_ctx,
+                            &request_id,
+                            &tx,
+                            "message_stop",
+                            json!({"type": "message_stop"}),
+                        )
+                        .await;
                     if !stop_ok {
                         record_failure(
                             &state,
@@ -1326,6 +1749,8 @@ async fn translate_stream(
                             499,
                             "CLIENT_CLOSED_EARLY",
                             &started,
+                            &labels,
+                            hook_failed,
                         );
                         return;
                     }
@@ -1344,8 +1769,13 @@ async fn translate_stream(
                             input_tokens,
                             output_tokens,
                             total_tokens: None,
+                            cache_read_tokens: cache_read,
+                            cache_write_tokens: None,
+                            prompt_includes_cache: cache_read.is_some(),
                         },
                         ttfb,
+                        &labels,
+                        hook_failed,
                     );
                     return;
                 }
@@ -1362,6 +1792,8 @@ async fn translate_stream(
                             502,
                             "INVALID_SSE",
                             &started,
+                            &labels,
+                            hook_failed,
                         );
                         emit_error(&tx, "INVALID_SSE").await;
                         return;
@@ -1378,6 +1810,8 @@ async fn translate_stream(
                         error.status,
                         &error.code,
                         &started,
+                        &labels,
+                        hook_failed,
                     );
                     emit_error(&tx, &error.code).await;
                     return;
@@ -1388,6 +1822,13 @@ async fn translate_stream(
                     }
                     if let Some(tokens) = usage.get("completion_tokens").and_then(Value::as_u64) {
                         output_tokens = Some(tokens);
+                    }
+                    if let Some(tokens) = usage
+                        .get("prompt_tokens_details")
+                        .and_then(|details| details.get("cached_tokens"))
+                        .and_then(Value::as_u64)
+                    {
+                        cache_read = Some(tokens);
                     }
                 }
                 let Some(choice) = value
@@ -1402,19 +1843,25 @@ async fn translate_stream(
                         if !text.is_empty() {
                             if !text_open {
                                 text_open = true;
-                                let _ = tx
-                                    .send(Ok(event(
-                                        "content_block_start",
-                                        json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}),
-                                    )))
-                                    .await;
-                            }
-                            let _ = tx
-                                .send(Ok(event(
-                                    "content_block_delta",
-                                    json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": text}}),
-                                )))
+                                let _ = send_event(
+                                    &state,
+                                    &mw_ctx,
+                                    &request_id,
+                                    &tx,
+                                    "content_block_start",
+                                    json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}),
+                                )
                                 .await;
+                            }
+                            let _ = send_event(
+                                &state,
+                                &mw_ctx,
+                                &request_id,
+                                &tx,
+                                "content_block_delta",
+                                json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": text}}),
+                            )
+                            .await;
                         }
                     }
                     if let Some(calls) = delta.get("tool_calls").and_then(Value::as_array) {
@@ -1432,10 +1879,15 @@ async fn translate_stream(
                                         .and_then(Value::as_str)
                                         .unwrap_or_default();
                                     let payload = json!({"type": "content_block_start", "index": block_index, "content_block": {"type": "tool_use", "id": id, "name": name, "input": {}}});
-                                    if tx
-                                        .send(Ok(event("content_block_start", payload)))
-                                        .await
-                                        .is_err()
+                                    if !send_event(
+                                        &state,
+                                        &mw_ctx,
+                                        &request_id,
+                                        &tx,
+                                        "content_block_start",
+                                        payload,
+                                    )
+                                    .await
                                     {
                                         return;
                                     }
@@ -1447,12 +1899,15 @@ async fn translate_stream(
                                 call.pointer("/function/arguments").and_then(Value::as_str)
                             {
                                 if !arguments.is_empty() {
-                                    let _ = tx
-                                        .send(Ok(event(
-                                            "content_block_delta",
-                                            json!({"type": "content_block_delta", "index": block_index, "delta": {"type": "input_json_delta", "partial_json": arguments}}),
-                                        )))
-                                        .await;
+                                    let _ = send_event(
+                                        &state,
+                                        &mw_ctx,
+                                        &request_id,
+                                        &tx,
+                                        "content_block_delta",
+                                        json!({"type": "content_block_delta", "index": block_index, "delta": {"type": "input_json_delta", "partial_json": arguments}}),
+                                    )
+                                    .await;
                                 }
                             }
                         }
@@ -1477,6 +1932,25 @@ async fn translate_stream(
         .headers_mut()
         .insert("x-gateway-request-id", request_id.parse().unwrap());
     Ok(response)
+}
+
+/// One outgoing Anthropic event, after gateway middleware. A dropped event is a
+/// successful send from the stream's point of view: the client simply never sees
+/// it.
+async fn send_event(
+    state: &GatewayContext,
+    ctx: &Value,
+    request_id: &str,
+    tx: &mpsc::Sender<Result<Bytes, Infallible>>,
+    name: &'static str,
+    payload: Value,
+) -> bool {
+    let payload = match crate::middleware::on_event(state, ctx, &payload, Some(name), request_id) {
+        crate::middleware::EventOutcome::Keep => payload,
+        crate::middleware::EventOutcome::Drop => return true,
+        crate::middleware::EventOutcome::Replace(next) => next,
+    };
+    tx.send(Ok(event(name, payload))).await.is_ok()
 }
 
 fn event(name: &str, payload: Value) -> Bytes {
@@ -1527,6 +2001,76 @@ mod tests {
         assert_eq!(request.messages[1].role, "user");
         assert_eq!(request.messages[2].role, "assistant");
         assert_eq!(request.messages[3].role, "user");
+    }
+
+    #[test]
+    fn an_image_block_becomes_one_user_message_with_parts_in_order() {
+        let request = call(json!({
+            "model": "m",
+            "max_tokens": 256,
+            "messages": [{
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "what is this?"},
+                    {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "AA
+        AA"}},
+                    {"type": "image", "source": {"type": "url", "url": "https://example.invalid/cat.jpg"}},
+                    {"type": "text", "text": "be brief"}
+                ]
+            }]
+        }));
+        // One turn, not four: splitting text and image apart would tell the
+        // model the picture arrived detached from the question about it.
+        assert_eq!(request.messages.len(), 1);
+        let parts = match &request.messages[0].content {
+            MessageContent::Parts(parts) => parts.clone(),
+            other => panic!("expected parts, got {other:?}"),
+        };
+        assert_eq!(parts.len(), 4);
+        assert_eq!(
+            parts[0],
+            gateway_domain::ContentPart::Text("what is this?".into())
+        );
+        // Wrapped base64 is normalised to the inline URL the canonical shape uses.
+        assert_eq!(
+            parts[1],
+            gateway_domain::ContentPart::Image {
+                url: "data:image/png;base64,AAAA".into(),
+                detail: None
+            }
+        );
+        assert_eq!(
+            parts[2],
+            gateway_domain::ContentPart::Image {
+                url: "https://example.invalid/cat.jpg".into(),
+                detail: None
+            }
+        );
+        assert_eq!(
+            parts[3],
+            gateway_domain::ContentPart::Text("be brief".into())
+        );
+    }
+
+    #[test]
+    fn an_image_source_this_build_cannot_read_is_refused() {
+        for source in [
+            json!({"type": "file", "path": "/etc/passwd"}),
+            json!({"type": "base64", "media_type": "text/plain", "data": "AAAA"}),
+            json!({"type": "base64", "media_type": "image/png"}),
+        ] {
+            let value = json!({"model":"m","max_tokens":8,"messages":[{"role":"user","content":[{"type":"image","source":source}]}]});
+            // Either stage may refuse it — an unknown source field fails the
+            // parse (blocks are closed), a known-but-unusable one fails the
+            // conversion. What must not happen is the image being dropped while
+            // the rest of the turn is forwarded.
+            if let Ok(parsed) = serde_json::from_value::<AnthropicCall>(value) {
+                assert!(
+                    parsed.to_canonical().is_err(),
+                    "a source this build cannot represent must be refused: {source}"
+                );
+            }
+        }
     }
 
     #[test]

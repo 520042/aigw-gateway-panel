@@ -449,6 +449,7 @@ impl PlatformAdapter for Kuku {
                 input_tokens: Some(input),
                 output_tokens: Some(output),
                 total_tokens: Some(input + output),
+                ..Default::default()
             }),
             ..Frame::default()
         }))

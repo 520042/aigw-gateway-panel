@@ -33,17 +33,36 @@ for (const [, mountedPath, handlers] of routes) {
     // Browser-reached endpoints cannot carry the admin header: the provider
     // redirects the operator's browser here. They are listed explicitly so adding
     // one is a deliberate act rather than a quiet omission of `security`.
+    //
+    // Keyed by method, not just by path: `/subscriptions/login/{id}/callback` has
+    // both shapes. Its GET is the provider's redirect (no header possible); its POST
+    // is the console submitting the callback URL the operator pasted, which is an
+    // ordinary authenticated call. Treating them alike either broke the console call
+    // or left the redirect-only route demanding a header a browser cannot send.
     const browserReached = new Set([
-      '/api/v1/subscriptions/oauth/callback',
-      '/api/v1/subscriptions/login/{id}/callback',
+      'GET /api/v1/subscriptions/oauth/callback',
+      'GET /api/v1/subscriptions/login/{id}/callback',
+      // A community page's frame: an iframe cannot send the admin header, and
+      // these are not access-key calls either. The random token in the path is
+      // what authorises them, and it is bound to one package and expires.
+      'GET /pkg-page/{id}/{token}/_magpie/bridge.js',
+      'GET /pkg-page/{id}/{token}/*path',
+      'POST /pkg-page/{id}/{token}/read',
+      // A page's own options: the same store the middleware reads. The frame
+      // writes through its session token, which is bound to that package.
+      'GET /pkg-page/{id}/{token}/options',
+      'PUT /pkg-page/{id}/{token}/options',
     ]);
-    const expected = browserReached.has(path) ? [] : [path.startsWith('/api/') ? { adminToken: [] } : { accessKey: [] }];
+    const expected = browserReached.has(`${method.toUpperCase()} ${path}`) ? [] : [path.startsWith('/api/') ? { adminToken: [] } : { accessKey: [] }];
     assert.deepEqual(operation.security, expected, `${method} ${path} security`);
   }
 }
 assert.equal(api.components.securitySchemes.adminToken.name, 'X-Gateway-Admin');
 assert.equal(api.components.securitySchemes.accessKey.scheme, 'bearer');
 assert.match(api.info.description, /requires an admin token.*including on loopback/);
+for (const path of ['/v1/chat/completions', '/api/v1/chat/completions', '/v1/messages', '/v1/responses']) {
+  assert.equal(api.paths[path].post.responses['200'].headers['X-Gateway-Request-Id'].schema.type, 'string', `${path} request correlation header`);
+}
 for (const path of ['/v1/chat/completions', '/api/v1/chat/completions']) {
   const operation = api.paths[path].post;
   assert.equal(operation.requestBody.content['application/json'].schema.$ref, '#/components/schemas/ChatRequest');
@@ -194,7 +213,18 @@ rejects('ToolCall', { ...call, function: { name: 'lookup', arguments: {} } }, 'a
 rejects('ToolCall', { type: 'function', function: call.function }, 'call id required');
 rejects('ToolCall', { ...call, id: 'invalid id' }, 'call id syntax');
 rejects('FunctionDefinition', { name: 'a'.repeat(65) }, 'name bound');
-rejects('ChatMessage', { role: 'user', content: [{ type: 'text', text: 'hi' }] }, 'multimodal content unsupported');
+// A user turn may carry text and image references. Both shapes are accepted;
+// the rest of the turn rules still apply.
+const parts = [{ type: 'text', text: 'what is this?' }, { type: 'image_url', image_url: { url: 'https://example.invalid/a.png', detail: 'low' } }];
+accepts('ChatMessage', { role: 'user', content: parts }, 'text and image parts');
+accepts('ChatMessage', { role: 'user', content: [{ type: 'text', text: 'hi' }] }, 'text-only parts array');
+accepts('ChatMessage', { role: 'user', content: [{ type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } }] }, 'inline image part');
+rejects('ChatMessage', { role: 'user', content: [] }, 'parts must be nonempty');
+rejects('ChatMessage', { role: 'user', content: [{ type: 'audio', audio: { data: 'AAAA' } }] }, 'unknown part kind is rejected, never dropped');
+rejects('ChatMessage', { role: 'user', content: [{ type: 'text', text: 'hi', extra: 1 }] }, 'part fields are closed');
+rejects('ChatMessage', { role: 'user', content: [{ type: 'image_url', image_url: { url: 'https://example.invalid/a.png', detail: 'huge' } }] }, 'detail is a closed enum');
+rejects('ChatMessage', { role: 'assistant', content: parts }, 'only a user turn may carry parts');
+rejects('ChatMessage', { role: 'tool', content: parts, tool_call_id: 'c' }, 'a tool result is text');
 rejects('ChatMessage', { role: 'function', content: 'hi' }, 'legacy function role');
 rejects('ChatMessage', { role: 'user', content: 'hi', tool_calls: [call] }, 'only assistant may call tools');
 rejects('ChatMessage', { role: 'assistant', tool_calls: [] }, 'nonempty calls required');
@@ -217,16 +247,35 @@ for (const kind of ['select', 'integer', { type: 'select', options: ['a'] }, { s
 for (const binding of ['credentials', 'api_key', null, {}]) rejects('FieldSchema', { ...field, binding }, 'only bounded host bindings');
 rejects('FieldSchema', { ...field, credential_map: {} }, 'no arbitrary field/config map');
 rejects('LocalizedText', { default: 'x', translations: { en: 1 } }, 'localized values must be strings');
+const responseFields = { choices: '/data/results', content: '/parts/0/text', finish_reason: '/done', prompt_tokens: '/usage/in' };
+const profile = { chat_path: 'chat', models_path: 'models', auth_placement: 'basic', request_fields: { model: null, fixed: {} }, response_fields: responseFields };
+accepts('ProtocolProfile', profile, 'non-stream JSON response projection');
+for (const bad of ['', '/', '//x', '$.text', '/a/*', '/a[0]', '/a~1b', '/a\n', '/a'.repeat(9), `/${'a'.repeat(256)}`]) {
+  rejects('ResponseFieldMap', { ...responseFields, content: bad }, `invalid pointer ${JSON.stringify(bad)}`);
+}
+rejects('ResponseFieldMap', { choices: '/data', content: '/text' }, 'missing terminal slot');
+rejects('ResponseFieldMap', { ...responseFields, error: '/failure' }, 'no error remapping');
+for (const name of ['ProtocolProfile', 'ResponseFieldMap']) {
+  const body = pluginRust.match(new RegExp(`pub struct ${name} \\{([\\s\\S]*?)\\n\\}`))?.[1];
+  assert.ok(body, `Cannot find Rust ${name}`);
+  assert.deepEqual(Object.keys(schemas[name].properties).sort(), [...body.matchAll(/pub (\w+):/g)].map(m => m[1]).sort(), `${name} fields drifted`);
+}
 rejects('ProtocolProfile', { chat_path: 'chat', models_path: 'models', host: 'elsewhere' }, 'profile cannot add a host');
 rejects('Plugin', { ...plugin, runnable: 'yes' }, 'runnable type');
 
-assert.equal(schemas.SourceInput.properties.secret.writeOnly, true);
-assert.ok(!('secret' in schemas.Source.properties));
 assert.ok(!('token' in schemas.AccessKey.properties));
-const source = { name: 'Example', base_url: 'https://example.test/v1', auth_kind: 'bearer', secret: 'write-only' };
-accepts('SourceInput', source, 'existing bounded source input');
-for (const field of ['credentials', 'credential_map', 'config', 'settings']) rejects('SourceInput', { ...source, [field]: { api_key: 'no' } }, 'arbitrary source maps unsupported');
-rejects('SourceInput', { ...source, secret: {} }, 'secret stays a scalar');
+const retirement = { legacy_present: true, legacy: { sources: 1, enabled_sources: 1, source_models: 2, source_accounts: 0, source_account_models: 0, source_adjustments: 0, verification_batches: 0, aliases: 0, alias_legacy_targets: 0, group_legacy_members: 0, free_legacy_members: 0, requests: 0 }, connections: { total: 1, enabled: 1, with_credential: 1, models: 2 }, accounts: { total: 0, bound_to_connections: 0, bound_to_legacy_sources: 0 } };
+accepts('RetirementPreview', retirement, 'read-only counts');
+rejects('RetirementPreview', { ...retirement, legacy: { ...retirement.legacy, credentials: 1 } }, 'no credential field in retirement preview');
+
+// The PowerShell backup guard must name the schema this build writes. It drifted
+// twice (13 vs 16, then 26 vs 27), and each time the same build refused to
+// restore its own backup — a recovery path that cannot restore is worse than none.
+const migrations = lf(await readFile(new URL('crates/gateway-storage/src/migrations.rs', root), 'utf8'));
+const migrationCount = [...migrations.matchAll(/include_str!\("\.\.\/migrations\/[^"]+\.sql"\)/g)].length;
+const backupScript = lf(await readFile(new URL('scripts/backup.ps1', root), 'utf8'));
+const backupSchema = Number(/function Get-RequiredSchemaVersion[\s\S]*?return (\d+)/.exec(backupScript)?.[1]);
+assert.equal(backupSchema, migrationCount, `scripts/backup.ps1 names schema ${backupSchema}, MIGRATIONS says ${migrationCount}`);
 
 console.log(`PASS ${routes.length} API paths / ${operationIds.size} operations; ${positives} positive and ${negatives} negative structural examples; Rust field-shape tripwires; auth, SSE documentation and write-only secret assertions`);
 console.log('Scope: structural schema subset only; no live backend, cross-message sequence, UTF-8 byte-limit, upstream capability or full JSON Schema validation.');

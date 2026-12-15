@@ -73,6 +73,13 @@ pub async fn guard(
             }
         }
     }
+    // A community page's frame is neither an admin call nor a client API call:
+    // an iframe cannot send either header. Its random path token authorises it,
+    // and the handler checks that token before it reads a byte. The host check
+    // above still applies.
+    if request.uri().path().starts_with("/pkg-page/") {
+        return Ok(next.run(request).await);
+    }
     if request.uri().path().starts_with("/api/") {
         if is_oauth_callback {
             // Host check above still applies; the handler validates the

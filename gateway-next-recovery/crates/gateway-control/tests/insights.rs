@@ -28,6 +28,7 @@ use tower::ServiceExt;
 fn context(dir: &std::path::Path) -> GatewayContext {
     GatewayContext {
         store: Arc::new(Store::open(&dir.join("db.sqlite")).unwrap()),
+        data_dir: None,
         vault: Arc::new(Vault::open(&dir.join("key")).unwrap()),
         relay: OpenAiRelay::new().unwrap(),
         plugins: Arc::new(PluginCatalog::with_builtins()),
@@ -36,9 +37,14 @@ fn context(dir: &std::path::Path) -> GatewayContext {
         trust_forwarded_host: false,
         metrics: Arc::new(gateway_control::metrics::Metrics::new()),
         subscription_refresh: Arc::default(),
+        renew_backoff: Arc::default(),
+        checkin_ledger: Arc::default(),
         auth_flows: Arc::default(),
         login_flows: Arc::default(),
+        loopbacks: Arc::default(),
         providers: Arc::new(gateway_plugin_registry::providers::ProviderCatalog::default()),
+        allowances: Arc::default(),
+        routing_cursors: Arc::default(),
     }
 }
 
@@ -50,6 +56,18 @@ fn now_ms() -> u64 {
 }
 
 fn record(state: &GatewayContext, id: &str, model: &str, status: &str, millis: u64, at: u64) {
+    record_with_usage(state, id, model, status, millis, at, Usage::default());
+}
+
+fn record_with_usage(
+    state: &GatewayContext,
+    id: &str,
+    model: &str,
+    status: &str,
+    millis: u64,
+    at: u64,
+    usage: Usage,
+) {
     state
         .store
         .record(&RequestRecord {
@@ -63,7 +81,10 @@ fn record(state: &GatewayContext, id: &str, model: &str, status: &str, millis: u
             stream: false,
             ttfb_ms: Some(millis / 2),
             duration_ms: millis,
-            usage: Usage::default(),
+            usage,
+            purpose: None,
+            agent: None,
+            cost_usd: None,
             created_at: at,
         })
         .unwrap();
@@ -332,6 +353,9 @@ async fn a_demo_success_does_not_count_as_a_real_call() {
             ttfb_ms: Some(10),
             duration_ms: 20,
             usage: Usage::default(),
+            purpose: None,
+            agent: None,
+            cost_usd: None,
             created_at: now - 500,
         })
         .unwrap();
@@ -342,4 +366,154 @@ async fn a_demo_success_does_not_count_as_a_real_call() {
         body["real_successes"], 1,
         "a mock call proves the gateway starts, not that an upstream works"
     );
+}
+
+#[tokio::test]
+async fn cache_hit_rate_reconciles_the_two_reporting_conventions() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = context(dir.path());
+    let now = now_ms();
+
+    // OpenAI family: prompt_tokens *includes* the cached tokens (40 of 100).
+    record_with_usage(
+        &state,
+        "openai",
+        "gpt",
+        "success",
+        100,
+        now - 3_000,
+        Usage {
+            input_tokens: Some(100),
+            output_tokens: Some(10),
+            total_tokens: Some(110),
+            cache_read_tokens: Some(40),
+            cache_write_tokens: None,
+            prompt_includes_cache: true,
+        },
+    );
+    // Anthropic family: input_tokens is only the uncached part; cache counters
+    // are separate. Prompt size is 60 + 30 + 10 = 100.
+    record_with_usage(
+        &state,
+        "anthropic",
+        "claude",
+        "success",
+        100,
+        now - 2_000,
+        Usage {
+            input_tokens: Some(60),
+            output_tokens: Some(10),
+            total_tokens: Some(70),
+            cache_read_tokens: Some(30),
+            cache_write_tokens: Some(10),
+            prompt_includes_cache: false,
+        },
+    );
+    // Nothing reported: this must read as "unknown", not as a 0% hit rate.
+    record(&state, "silent", "plain", "success", 100, now - 1_000);
+
+    let (status, body) = get(&state, "/api/v1/insights?window=1h").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let gpt = model(&body, "gpt").expect("openai row");
+    assert_eq!(
+        gpt["prompt_tokens"], 100,
+        "cached tokens are already inside"
+    );
+    assert_eq!(gpt["cache_read_tokens"], 40);
+    assert_eq!(gpt["cache_hit_rate"], 0.4);
+
+    let claude = model(&body, "claude").expect("anthropic row");
+    assert_eq!(claude["prompt_tokens"], 100, "input + read + write");
+    assert_eq!(claude["cache_read_tokens"], 30);
+    assert_eq!(claude["cache_write_tokens"], 10);
+    assert_eq!(claude["cache_hit_rate"], 0.3);
+
+    let plain = model(&body, "plain").expect("silent row");
+    assert_eq!(plain["cache_hit_rate"], Value::Null);
+
+    // Whole window: 70 cached out of 200 prompt tokens. If the inclusive row had
+    // been counted twice it would be 70/240 = 0.29, and the silent row must not
+    // drag the denominator down.
+    assert_eq!(body["totals"]["prompt_tokens"], 200);
+    assert_eq!(body["totals"]["cache_read_tokens"], 70);
+    assert_eq!(body["totals"]["cache_write_tokens"], 10);
+    assert_eq!(body["totals"]["cache_hit_rate"], 0.35);
+
+    // The counters survive the round trip through the request history too.
+    let (status, records) = get(&state, "/api/v1/requests").await;
+    assert_eq!(status, StatusCode::OK, "{records}");
+    let gpt_record = records
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == "openai")
+        .expect("stored record");
+    assert_eq!(gpt_record["usage"]["cache_read_tokens"], 40);
+    assert_eq!(gpt_record["usage"]["prompt_includes_cache"], true);
+}
+
+#[tokio::test]
+async fn callers_are_summed_by_agent_label_and_unnamed_traffic_is_its_own_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = context(dir.path());
+    let now = now_ms();
+    let record_labeled =
+        |id: &str, agent: Option<&str>, status: &str, at: u64, cost: Option<f64>| {
+            state
+                .store
+                .record(&RequestRecord {
+                    id: id.into(),
+                    source_id: "src_a".into(),
+                    model: "m".into(),
+                    key_id: None,
+                    status: status.into(),
+                    status_code: if status == "success" { 200 } else { 500 },
+                    error_code: None,
+                    stream: false,
+                    ttfb_ms: None,
+                    duration_ms: 5,
+                    usage: Usage {
+                        input_tokens: Some(10),
+                        output_tokens: Some(2),
+                        total_tokens: Some(12),
+                        ..Default::default()
+                    },
+                    purpose: None,
+                    agent: agent.map(str::to_owned),
+                    cost_usd: cost,
+                    created_at: at,
+                })
+                .unwrap();
+        };
+    record_labeled("a1", Some("zcode"), "success", now - 5_000, Some(0.001));
+    record_labeled("a2", Some("zcode"), "error", now - 4_000, Some(0.001));
+    record_labeled("a3", Some("claude-code"), "success", now - 3_000, None);
+    record_labeled("a4", None, "success", now - 2_000, None);
+    record_labeled("a5", Some("zcode"), "success", now - 1_000, Some(0.001));
+
+    let (status, body) = get(&state, "/api/v1/insights?window=1h").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let agents = body["agents"].as_array().unwrap();
+    assert_eq!(agents.len(), 3, "{agents:?}");
+    // Busiest first; the unnamed caller is the last row but still present, so the
+    // breakdown adds up to the totals beside it.
+    assert_eq!(agents[0]["agent"], "zcode");
+    assert_eq!(agents[0]["calls"], 3);
+    assert_eq!(agents[0]["succeeded"], 2);
+    assert_eq!(agents[0]["failed"], 1);
+    assert_eq!(agents[0]["input_tokens"], 30);
+    // Money follows the caller: a priced caller shows its spend, an unpriced one
+    // shows nothing rather than $0.00.
+    assert_eq!(agents[0]["priced_calls"], 3);
+    assert_eq!(agents[0]["cost_usd"], 0.003);
+    assert_eq!(agents[1]["priced_calls"], 0);
+    assert_eq!(agents[1]["agent"], "claude-code");
+    assert_eq!(agents[2]["agent"], Value::Null);
+    assert_eq!(agents[2]["calls"], 1);
+    let summed: u64 = agents
+        .iter()
+        .map(|row| row["calls"].as_u64().unwrap())
+        .sum();
+    assert_eq!(summed, body["totals"]["calls"].as_u64().unwrap());
 }

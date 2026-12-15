@@ -27,6 +27,29 @@ export function usageTotal(
   if (!known) return unknown;
   return ((usage.input_tokens ?? 0) + (usage.output_tokens ?? 0)).toLocaleString();
 }
+/**
+ * US$ with two to six decimals. A request can cost a fraction of a cent, so a
+ * two-decimal format would print $0.00 for real money; six decimals stop at a
+ * micro-dollar, the point where the number is louder than the token counts.
+ */
+export function money(value: number | null | undefined, language: string, unknown: string): string {
+  if (value == null || !Number.isFinite(value)) return unknown;
+  return new Intl.NumberFormat(language === 'zh' ? 'zh-CN' : 'en-US', {
+    style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 6,
+  }).format(value);
+}
+
+/**
+ * A per-million rate, without trailing noise: 3 → "3", 0.3 → "0.3",
+ * 0.0642 → "0.064". Money in the six-decimal form would print "$3.000000".
+ */
+export function rate(value: number | null | undefined): string {
+  if (value == null || !Number.isFinite(value)) return '—';
+  if (value === 0) return '0';
+  const digits = value >= 1 ? 2 : value >= 0.01 ? 3 : 4;
+  return value.toFixed(digits).replace(/\.?0+$/, '');
+}
+
 export function milliseconds(value: number | null | undefined, unknown: string): string {
   return value == null || !Number.isFinite(value) ? unknown : `${Math.round(value).toLocaleString()} ms`;
 }

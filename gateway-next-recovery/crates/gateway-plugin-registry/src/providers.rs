@@ -278,6 +278,45 @@ pub struct LoginParams {
     /// the key specifically so a client can encrypt without a browser.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub password: Option<LoginPassword>,
+    /// The callback path a loopback listener should serve.
+    ///
+    /// Several platforms validate `redirect_uri` down to the **path** before they
+    /// render any login UI: Trae refuses `localhost` and any path other than
+    /// `/authorize`. Declaring the path here lets the gateway bind
+    /// `http://127.0.0.1:<port><path>` and receive the redirect itself.
+    ///
+    /// This only works when the operator's browser and the gateway are the same
+    /// machine. A gateway on a server cannot receive a loopback redirect from
+    /// somebody else's browser, so the console must say so rather than offering a
+    /// login that silently cannot finish.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loopback_path: Option<String>,
+    /// Host to declare in the loopback redirect, when the platform insists on one.
+    ///
+    /// `127.0.0.1` is the default and the common case — Trae validates it with a
+    /// regex. Antigravity's client was registered as a Google *desktop* client and its
+    /// reference implementation declares `http://localhost:<port>` verbatim; the two
+    /// spellings are not interchangeable to the platform, so a manifest that needs the
+    /// other one says so here rather than the code guessing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loopback_host: Option<String>,
+    /// Query parameter names the authorize URL carries the callback under.
+    ///
+    /// `redirect_uri` is the RFC name; Trae uses `auth_callback_url` and validates it
+    /// with a regex, so the value must be written **unencoded**. Declaring the names
+    /// keeps that platform-specific spelling out of the code.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub redirect_param_names: Vec<String>,
+    /// How an authorization code is exchanged, when the platform's shape is not
+    /// RFC 6749's form post.
+    ///
+    /// Accio sends JSON with camelCase field names (`codeVerifier`, `clientId`,
+    /// `redirectUri`) to `/api/oauth/token`; posting a form there is answered as a
+    /// malformed request, which reads like a rejected login. Declaring the shape keeps
+    /// the platform's spelling out of the code, the same way `body_encoding` does for
+    /// the device grant.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code_exchange: Option<LoginCodeExchange>,
     /// An HMAC-SHA1 request signature in the iFlytek account-service format.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account_signature: Option<AccountSignature>,
@@ -328,6 +367,139 @@ pub struct LoginParams {
     /// behaviour, not a gateway shortcut.
     #[serde(default)]
     pub token_from_start: bool,
+    /// The device poll issues a device token, but the platform's chat credential
+    /// is a job token traded for it: `POST {job_token_endpoint}` with the client
+    /// id and `Authorization: Bearer <device token>`. Qoder's qoder.com lane works
+    /// this way (`/api/v1/me/jobToken`); storing the device token alone would sign
+    /// nothing. Absent means the poll's token is the credential itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job_token_endpoint: Option<String>,
+    /// The job token's renewal endpoint (`POST` JSON `{refresh_token}`). The old
+    /// refresh token is spent by the exchange, so the new pair is saved atomically.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refresh_endpoint: Option<String>,
+    /// A Personal Access Token exchange: `POST` JSON `{personal_token}` answers a
+    /// job token pair without any browser step. Offered as its own login method.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pat_exchange_endpoint: Option<String>,
+    /// The device token is itself the chat token: no job-token trade is made
+    /// (QwenWork never issues one), and renewal goes to `device_refresh_endpoint`.
+    #[serde(default)]
+    pub device_only: bool,
+    /// A refused job-token trade (4xx) falls back to the device token as the chat
+    /// token instead of failing the login. Qoder CN's CLI never makes a job token,
+    /// so a 4xx there is a normal branch, not a platform refusal.
+    #[serde(default)]
+    pub device_chat_fallback: bool,
+    /// The device token's renewal endpoint (`POST` JSON `{refresh_token[, target]}`).
+    /// Distinct from `refresh_endpoint`, which renews a job token.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_refresh_endpoint: Option<String>,
+    /// Extra JSON fields on the device renewal body. QwenWork sends `target: "c"`;
+    /// without it the endpoint answers a malformed request.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub device_refresh_extra: BTreeMap<String, String>,
+    /// Identity is read from this path on the openapi host instead of
+    /// `api/v1/userinfo` (QwenWork: the account-context adapter path).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub userinfo_path: Option<String>,
+    /// The identity reply nests the user object under these keys, tried in order
+    /// (QwenWork: `data.user`, then `user`). Empty means the reply is the user.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub userinfo_unwrap: Vec<String>,
+    /// The enterprise host rule this method's prompt answer is resolved with:
+    /// `vpc` (instance under `host_rule_domain`), `dedicated` (any https domain,
+    /// `-openapi`/`-gateway` first-label hosts) or `same_host` (web=openapi=api on
+    /// the entered domain). Absent means the method takes no host input.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_rule: Option<String>,
+    /// The VPC suffix domain for `host_rule = "vpc"` (e.g. `vpc.qoder.com.cn`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_rule_domain: Option<String>,
+    /// The client id used on a resolved enterprise host, when it differs from the
+    /// public site's (Qoder CN dedicated domains use the IDE's production id).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_rule_client_id: Option<String>,
+    /// Fixed headers the site's own client puts on every openapi call (the poll,
+    /// the identity read, the renewal). QwenWork refuses a call that names no
+    /// client: its desktop sends `User-Agent: qoderwork/<ver>` and the
+    /// `X-QwenWork-*` group. Values are protocol constants, never credentials.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub client_headers: BTreeMap<String, String>,
+}
+
+/// One input the operator answers before a login starts — magpie's
+/// `auth.methods[].prompts`. The answer travels as `inputs[key]` on the start
+/// request and is consumed once (a host name is not a credential, but a PAT is,
+/// so `secret` prompts are never logged or stored).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LoginPrompt {
+    pub key: String,
+    /// `text` or `password`; anything else is a manifest error.
+    pub kind: String,
+    pub label: Localized,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placeholder: Option<String>,
+}
+
+/// How an authorization code is exchanged at the token endpoint.
+///
+/// The RFC 6749 shape — a form post with `grant_type`/`code`/`redirect_uri`/
+/// `client_id`/`code_verifier` — is what this build sends when a manifest says nothing.
+/// A platform that spells those fields differently declares them here.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LoginCodeExchange {
+    /// Encoding of the exchange request body.
+    #[serde(default)]
+    pub body_encoding: LoginBody,
+    /// Field name carrying the authorization code. Defaults to `code`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code_field: Option<String>,
+    /// Field name carrying the PKCE verifier. Defaults to `code_verifier`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verifier_field: Option<String>,
+    /// Field name carrying the redirect URI. Defaults to `redirect_uri`.
+    ///
+    /// Only sent when the platform takes it: the values must match what the authorize
+    /// URL declared, verbatim.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub redirect_field: Option<String>,
+    /// Field name carrying the client id. Defaults to `client_id`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_id_field: Option<String>,
+    /// Whether `grant_type=authorization_code` is sent at all.
+    ///
+    /// Accio's exchange takes exactly four fields and has no `grant_type`; sending an
+    /// extra key is a parameter it does not recognise.
+    #[serde(default)]
+    pub send_grant_type: bool,
+    /// Whether the platform's JSON spells its field names in camelCase.
+    ///
+    /// The same fact `camel_case_fields` records for a device grant, repeated here
+    /// because a manifest can have one and not the other.
+    #[serde(default)]
+    pub camel_case_fields: bool,
+    /// Fixed fields the platform also wants on the exchange.
+    ///
+    /// Lobster's `/api/auth/exchange` takes four values beyond the code — a client
+    /// version, a uuid, and two millisecond timestamps — none of which can be derived
+    /// from the callback. Declaring them keeps one platform's protocol out of the code.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub extra: BTreeMap<String, String>,
+    /// Extra fields whose value is the current time in milliseconds.
+    ///
+    /// A literal cannot express "now", and a stale timestamp is a rejected exchange.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extra_timestamp_ms: Vec<String>,
+    /// Extra fields whose value is the time the login *started*, in milliseconds.
+    ///
+    /// Lobster's `firstKeyfrom` is when the portal was entered; its `latestKeyfrom`
+    /// is when the exchange happens. Both are the platform's own vocabulary for the
+    /// two ends of one login, so the start time is captured once when the flow begins.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extra_started_at_ms: Vec<String>,
 }
 
 /// A client registration performed as part of a login.
@@ -472,6 +644,36 @@ pub enum LoginBody {
     Json,
 }
 
+/// One way to obtain a credential for a platform.
+///
+/// The legacy manifest has a single `login` kind. This list makes the *method*
+/// an explicit, stable identity: two authorization paths for the same platform
+/// (say, a device flow and an imported session) must not be distinguished by
+/// their labels or by guessing from the provider id. `id` is what the console
+/// sends back when it starts a login; `kind` selects the host's implementation.
+///
+/// `params` overrides the provider-level `login_params` for this method. Leaving
+/// it empty shares them, which is what every single-method provider does.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LoginMethod {
+    pub id: String,
+    pub kind: LoginKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<Localized>,
+    /// Inputs collected before the flow starts (an enterprise host name, a PAT).
+    /// The console renders one field per prompt; the answers ride on the start
+    /// request as `inputs`, exactly as magpie hands them to `authorize(inputs)`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub prompts: Vec<LoginPrompt>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub params: Option<LoginParams>,
+    /// Host-computed. A manifest cannot claim a method is runnable; this field is
+    /// ignored when parsing and set from what the host can actually start.
+    #[serde(default, skip_deserializing)]
+    pub available: bool,
+}
+
 /// One platform in the catalogue.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -492,6 +694,37 @@ pub struct Provider {
     /// Static model names for the console to offer before the first sync.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub models: Vec<String>,
+    /// Authorization methods. Empty means the legacy single `login` kind, which
+    /// the catalogue normalizes into a one-entry list at load time.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub methods: Vec<LoginMethod>,
+    /// A catalogue endpoint that differs from the shared plugin's default.
+    ///
+    /// Platforms that share one generic adapter still have their own catalogue
+    /// paths: Xiaohuanxiong serves `api/web/llm/v2/model_catalog` while the
+    /// generic OpenAI plugin assumes `models`. Declared per provider, because the
+    /// plugin is shared and a plugin-level path would be wrong for the others.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub models_path: Option<String>,
+    /// How the ids are nested in that reply, when it is not `data[].id`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub models_shape: Option<gateway_plugin_api::ModelCatalogShape>,
+    /// Host serving the signed identity hop, when it differs from `base_url`.
+    /// Qoder serves userinfo on `openapi.qoder.sh` / `openapi.qoder.com.cn` while
+    /// chat and the catalogue live on the gateway host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub models_identity_host: Option<String>,
+    /// This platform has nothing to sync, and the reason is a platform fact.
+    ///
+    /// Deliberately narrow: it means "there is no catalogue to enumerate", not
+    /// "this implementation has not learned the endpoint yet". A platform whose
+    /// catalogue lives at an unusual path gets `models_path`/`models_shape`
+    /// instead. The distinction matters because the flag hides the sync control,
+    /// and hiding it on a platform that does have a catalogue is how a missing
+    /// implementation passes for a platform limitation — which is exactly what
+    /// happened to WorkBuddy, Qoder and Xiaohuanxiong in this repo.
+    #[serde(default)]
+    pub static_models: bool,
     /// Free-form operator note, surfaced verbatim in the console.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<Localized>,
@@ -551,6 +784,59 @@ pub enum ProviderError {
 }
 
 impl Provider {
+    /// Fill the method list from the legacy single `login` field.
+    ///
+    /// Runs once when a catalogue is loaded, so the API and the console always
+    /// see a method with a stable id even for a manifest written before methods
+    /// existed. `available` is host policy: `manual`/`none` always work, a driven
+    /// kind needs parameters to start, and `one_click` has no implementation in
+    /// this build, so it must not be offered as runnable.
+    pub fn normalize_login_methods(&mut self) {
+        if self.methods.is_empty() {
+            self.methods.push(LoginMethod {
+                prompts: Vec::new(),
+                id: self.login.as_str().to_owned(),
+                kind: self.login,
+                label: None,
+                params: None,
+                available: false,
+            });
+        }
+        for method in &mut self.methods {
+            let params = method.params.clone().or_else(|| self.login_params.clone());
+            method.available = method_available(method.kind, params.as_ref());
+            method.params = params;
+        }
+    }
+
+    /// Methods as the host would run them, even for a provider that was built
+    /// without going through the catalogue loader (tests, older callers).
+    pub fn login_methods(&self) -> Vec<LoginMethod> {
+        if self.methods.is_empty() {
+            let params = self.login_params.clone();
+            vec![LoginMethod {
+                prompts: Vec::new(),
+                id: self.login.as_str().to_owned(),
+                kind: self.login,
+                label: None,
+                params: params.clone(),
+                available: method_available(self.login, params.as_ref()),
+            }]
+        } else {
+            self.methods.clone()
+        }
+    }
+
+    /// Resolve a method id; `None` selects the primary (first) method, which is
+    /// the legacy behavior for callers that only know the provider id.
+    pub fn login_method(&self, id: Option<&str>) -> Option<LoginMethod> {
+        let methods = self.login_methods();
+        match id {
+            Some(id) => methods.into_iter().find(|method| method.id == id),
+            None => methods.into_iter().next(),
+        }
+    }
+
     fn validate(&self) -> Result<(), ProviderError> {
         if !is_identifier(&self.id) {
             return Err(ProviderError::Invalid("invalid provider id"));
@@ -603,20 +889,36 @@ impl Provider {
                 ))
             }
             (LoginKind::OAuth | LoginKind::Device | LoginKind::Qr, Some(params)) => {
-                if params
-                    .token_endpoint
-                    .as_deref()
-                    .is_none_or(|e| e.trim().is_empty())
-                {
-                    return Err(ProviderError::Invalid(
-                        "login_params.token_endpoint is required",
-                    ));
-                }
-                if params
+                // A direct-callback flow never exchanges anything: Trae hands the
+                // credential itself to the redirect, so demanding a token endpoint
+                // would refuse every honest manifest for that shape.
+                if !params.token_direct_callback {
+                    if params
+                        .token_endpoint
+                        .as_deref()
+                        .is_none_or(|e| e.trim().is_empty())
+                    {
+                        return Err(ProviderError::Invalid(
+                            "login_params.token_endpoint is required",
+                        ));
+                    }
+                    if params
+                        .token_endpoint
+                        .as_deref()
+                        .is_some_and(|e| !is_http_url(e))
+                    {
+                        return Err(ProviderError::Invalid(
+                            "login_params.token_endpoint must be an http(s) URL",
+                        ));
+                    }
+                } else if params
                     .token_endpoint
                     .as_deref()
                     .is_some_and(|e| !is_http_url(e))
                 {
+                    // Optional, but if declared it must still be a real URL: a manifest
+                    // that names one is saying "an exchange exists", and a typo there
+                    // would fail only after the operator had already signed in.
                     return Err(ProviderError::Invalid(
                         "login_params.token_endpoint must be an http(s) URL",
                     ));
@@ -668,7 +970,110 @@ impl Provider {
                 ));
             }
         }
+        // Method ids are the console's stable handle. Duplicates or names that
+        // are not identifiers would make "start method X" ambiguous or impossible
+        // to send as a JSON value without escaping.
+        if self.methods.len() > 8 {
+            return Err(ProviderError::Invalid("too many login methods"));
+        }
+        let mut seen = std::collections::HashSet::new();
+        for method in &self.methods {
+            if !is_identifier(&method.id) {
+                return Err(ProviderError::Invalid("invalid login method id"));
+            }
+            if !seen.insert(method.id.as_str()) {
+                return Err(ProviderError::Invalid("duplicate login method id"));
+            }
+            let params = method.params.as_ref().or(self.login_params.as_ref());
+            match method.kind {
+                LoginKind::None if params.is_some() => {
+                    return Err(ProviderError::Invalid(
+                        "a credential-free method must not declare parameters",
+                    ))
+                }
+                LoginKind::OneClick if params.is_some() => {
+                    return Err(ProviderError::Invalid(
+                        "one_click does not take login parameters",
+                    ))
+                }
+                LoginKind::OAuth | LoginKind::Device | LoginKind::Qr | LoginKind::Password
+                    if params.is_none() =>
+                {
+                    return Err(ProviderError::Invalid(
+                        "a driven login method requires parameters",
+                    ))
+                }
+                _ => {}
+            }
+            // Prompts are the operator's inputs, so their shape is validated here
+            // rather than discovered when a login is half started.
+            if method.prompts.len() > 4 {
+                return Err(ProviderError::Invalid("too many login prompts"));
+            }
+            let mut prompt_keys = std::collections::HashSet::new();
+            for prompt in &method.prompts {
+                if !is_identifier(&prompt.key) || !prompt_keys.insert(prompt.key.as_str()) {
+                    return Err(ProviderError::Invalid(
+                        "invalid or duplicate login prompt key",
+                    ));
+                }
+                if !matches!(prompt.kind.as_str(), "text" | "password") {
+                    return Err(ProviderError::Invalid(
+                        "login prompt kind must be text or password",
+                    ));
+                }
+            }
+            if let Some(params) = params {
+                if let Some(rule) = params.host_rule.as_deref() {
+                    if !matches!(rule, "vpc" | "dedicated" | "same_host") {
+                        return Err(ProviderError::Invalid("unknown host_rule"));
+                    }
+                    if rule == "vpc" && params.host_rule_domain.is_none() {
+                        return Err(ProviderError::Invalid(
+                            "vpc host_rule requires host_rule_domain",
+                        ));
+                    }
+                    if method.prompts.is_empty() {
+                        return Err(ProviderError::Invalid(
+                            "a host_rule method must prompt for the host",
+                        ));
+                    }
+                }
+            }
+        }
+        if self
+            .methods
+            .iter()
+            .any(|method| method.kind == LoginKind::None)
+            && self.methods.len() > 1
+        {
+            return Err(ProviderError::Invalid(
+                "a credential-free method cannot be combined with other methods",
+            ));
+        }
+        if let Some(first) = self.methods.first() {
+            if first.kind != self.login {
+                return Err(ProviderError::Invalid(
+                    "login must mirror the first method's kind",
+                ));
+            }
+        }
         Ok(())
+    }
+}
+
+/// Whether this build can actually run a method of that kind.
+///
+/// Conservative on purpose: a method that cannot be started must not be rendered
+/// as a working button. `one_click` is in the enum for a future reader but no
+/// flow implements it, so it stays unavailable rather than failing on click.
+fn method_available(kind: LoginKind, params: Option<&LoginParams>) -> bool {
+    match kind {
+        LoginKind::None | LoginKind::Manual => true,
+        LoginKind::OneClick => false,
+        LoginKind::OAuth | LoginKind::Device | LoginKind::Qr | LoginKind::Password => {
+            params.is_some()
+        }
     }
 }
 
@@ -740,7 +1145,11 @@ impl ProviderCatalog {
         self.providers.iter().find(|provider| provider.id == id)
     }
 
-    fn insert(&mut self, provider: Provider) {
+    fn insert(&mut self, mut provider: Provider) {
+        // Normalize before the row becomes visible, so the API and every consumer
+        // see at least one method even for a manifest written before methods
+        // existed. Idempotent: a list that is already populated keeps its ids.
+        provider.normalize_login_methods();
         // A duplicate id is a configuration error the operator must see: two rows
         // claiming the same platform would make routing ambiguous.
         if self.providers.iter().any(|known| known.id == provider.id) {
@@ -857,7 +1266,131 @@ mod tests {
             plugin_id: "openai-compatible".into(),
             login_params: None,
             models: Vec::new(),
+            methods: Vec::new(),
+            models_path: None,
+            models_shape: None,
+            models_identity_host: None,
+            static_models: false,
             note: None,
+        }
+    }
+
+    #[test]
+    fn a_legacy_login_normalizes_to_one_stable_method() {
+        let mut legacy = provider("legacy");
+        legacy.normalize_login_methods();
+        let methods = legacy.login_methods();
+        assert_eq!(methods.len(), 1);
+        assert_eq!(methods[0].id, "manual");
+        assert_eq!(methods[0].kind, LoginKind::Manual);
+        assert!(methods[0].available, "manual is always runnable");
+        assert_eq!(legacy.login_method(None).unwrap().id, "manual");
+        assert_eq!(legacy.login_method(Some("manual")).unwrap().id, "manual");
+        assert!(legacy.login_method(Some("missing")).is_none());
+    }
+
+    #[test]
+    fn declared_methods_are_unique_and_must_mirror_the_legacy_login() {
+        let params = LoginParams {
+            token_endpoint: Some("https://example/token".into()),
+            ..Default::default()
+        };
+        let mut multi = provider("multi");
+        multi.login = LoginKind::Device;
+        multi.login_params = Some(params.clone());
+        multi.methods = vec![
+            LoginMethod {
+                prompts: Vec::new(),
+                id: "device".into(),
+                kind: LoginKind::Device,
+                label: None,
+                params: None,
+                available: false,
+            },
+            LoginMethod {
+                prompts: Vec::new(),
+                id: "paste".into(),
+                kind: LoginKind::Manual,
+                label: None,
+                params: None,
+                available: false,
+            },
+        ];
+        multi.validate().unwrap();
+        multi.normalize_login_methods();
+        assert_eq!(multi.methods.len(), 2);
+        assert!(multi.methods[0].available, "device has parameters");
+        assert!(multi.methods[1].available);
+
+        let mut duplicate = multi.clone();
+        duplicate.methods[1].id = "device".into();
+        assert!(duplicate.validate().is_err(), "duplicate method ids");
+
+        let mut mismatch = multi.clone();
+        mismatch.login = LoginKind::Manual;
+        assert!(
+            mismatch.validate().is_err(),
+            "the legacy login must mirror the first method"
+        );
+
+        let mut missing_params = provider("missing-params");
+        missing_params.methods = vec![LoginMethod {
+            prompts: Vec::new(),
+            id: "device".into(),
+            kind: LoginKind::Device,
+            label: None,
+            params: None,
+            available: false,
+        }];
+        assert!(
+            missing_params.validate().is_err(),
+            "a driven method without parameters cannot start"
+        );
+
+        let mut anonymous_mix = provider("anon-mix");
+        anonymous_mix.login = LoginKind::None;
+        anonymous_mix.login_url = None;
+        anonymous_mix.methods = vec![
+            LoginMethod {
+                prompts: Vec::new(),
+                id: "none".into(),
+                kind: LoginKind::None,
+                label: None,
+                params: None,
+                available: false,
+            },
+            LoginMethod {
+                prompts: Vec::new(),
+                id: "paste".into(),
+                kind: LoginKind::Manual,
+                label: None,
+                params: None,
+                available: false,
+            },
+        ];
+        assert!(
+            anonymous_mix.validate().is_err(),
+            "credential-free cannot be mixed with a login"
+        );
+    }
+
+    #[test]
+    fn the_shipped_catalogue_exposes_a_method_for_every_provider() {
+        let catalog = load_provider_dir(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../examples/providers"
+        ))
+        .expect("shipped catalogue loads");
+        for provider in catalog.providers() {
+            let methods = provider.login_methods();
+            assert!(!methods.is_empty(), "{} has no method", provider.id);
+            assert_eq!(methods[0].kind, provider.login, "{}", provider.id);
+            assert_eq!(methods[0].id, provider.login.as_str(), "{}", provider.id);
+            assert!(
+                methods[0].available,
+                "{} primary is unavailable",
+                provider.id
+            );
         }
     }
 
@@ -1104,9 +1637,16 @@ mod catalog_tests {
             let Some(params) = &provider.login_params else {
                 continue;
             };
+            // A flow needs somewhere for the *answer* to come from. Three shapes are
+            // honest: a token endpoint to poll or exchange at; a direct callback, where
+            // the platform hands over the credential with the redirect itself (Trae);
+            // or a loopback listener, where the gateway receives that redirect on a
+            // local port instead of on its public origin.
             assert!(
-                params.token_endpoint.is_some(),
-                "{} declares login params without a token endpoint",
+                params.token_endpoint.is_some()
+                    || params.token_direct_callback
+                    || params.loopback_path.is_some(),
+                "{} declares login params with nowhere for the result to arrive",
                 provider.id
             );
             // A flow with no device-code endpoint builds its authorize URL locally
@@ -1120,6 +1660,17 @@ mod catalog_tests {
                 "{} has no device-code endpoint, no authorize endpoint and no password exchange",
                 provider.id
             );
+            // A loopback flow has no choice about where it sends the operator: the
+            // platform only accepts a redirect to a local port, so the page to open is
+            // not optional — without it the manifest describes a listener nothing will
+            // ever call.
+            if params.loopback_path.is_some() {
+                assert!(
+                    params.authorize_endpoint.is_some(),
+                    "{} pins a loopback callback without an authorize endpoint",
+                    provider.id
+                );
+            }
             // A password flow with no key endpoint cannot encrypt, and the platform
             // would receive a plaintext password — which it rejects and which must
             // never be sent.

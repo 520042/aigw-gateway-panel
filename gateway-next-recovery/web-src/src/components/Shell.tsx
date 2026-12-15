@@ -1,4 +1,4 @@
-import { Activity, ArrowRightLeft, Boxes, ChevronRight, KeyRound, LayoutDashboard, LogOut, Network } from 'lucide-react';
+import { Activity, ArrowRightLeft, Boxes, Cable, ChevronRight, KeyRound, LayoutDashboard, LogOut, Package } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useHealth } from '../lib/queries';
 import { usePreferences } from './Preferences';
@@ -8,9 +8,9 @@ import { PreferenceControls } from './PreferenceControls';
 // the source's own row on the models page rather than as a catalogue of their own.
 // `subscriptions` became `models`: the page's job is models and the groups they
 // belong to, and account renewal is a section within it.
-export const pages = ['overview', 'sources', 'modelGroups', 'keys', 'activity'] as const;
+export const pages = ['overview', 'providers', 'plugins', 'modelGroups', 'keys', 'activity'] as const;
 export type Page = typeof pages[number];
-const icons = { overview: LayoutDashboard, sources: Network, modelGroups: Boxes, keys: KeyRound, activity: Activity };
+const icons = { overview: LayoutDashboard, providers: Cable, plugins: Package, modelGroups: Boxes, keys: KeyRound, activity: Activity };
 export interface ShellProps { page: Page; children: ReactNode }
 export function Shell({ page, children }: ShellProps) {
   const { t } = usePreferences();

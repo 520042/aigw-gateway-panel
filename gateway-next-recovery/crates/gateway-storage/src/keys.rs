@@ -112,10 +112,24 @@ impl Store {
     }
 
     pub fn delete_key(&self, id: &str) -> Result<bool> {
-        self.connection()?
+        let mut connection = self.connection()?;
+        let transaction = connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|_| anyhow!("access key transaction failed"))?;
+        let count = transaction
             .execute("DELETE FROM access_keys WHERE id = ?1", [id])
-            .map(|count| count != 0)
-            .map_err(|_| anyhow!("access key delete failed"))
+            .map_err(|_| anyhow!("access key delete failed"))?;
+        // A group bound to this key would otherwise keep a name that can never
+        // match a request, and the console would show a key that no longer exists.
+        if count > 0 {
+            transaction
+                .execute("DELETE FROM route_group_keys WHERE key_id = ?1", [id])
+                .map_err(|_| anyhow!("route group key cleanup failed"))?;
+        }
+        transaction
+            .commit()
+            .map_err(|_| anyhow!("access key commit failed"))?;
+        Ok(count != 0)
     }
 
     pub fn verify_key(&self, raw: &str) -> Result<bool> {
@@ -139,15 +153,21 @@ impl Store {
     /// Returns `None` for an unknown or disabled token. The token itself is never
     /// stored or returned; callers only ever see the key id.
     pub fn key_id_for_token(&self, raw: &str) -> Result<Option<String>> {
+        Ok(self.key_identity_for_token(raw)?.map(|(id, _)| id))
+    }
+
+    /// The id and the label of a client key, for hooks that are told which key a
+    /// request came with (`ctx.key`). The token itself never leaves the store.
+    pub fn key_identity_for_token(&self, raw: &str) -> Result<Option<(String, String)>> {
         if raw.len() != TOKEN_LENGTH || !raw.starts_with(TOKEN_PREFIX) {
             return Ok(None);
         }
         let hash = token_hash(raw);
         self.connection()?
             .query_row(
-                "SELECT id FROM access_keys WHERE token_hash = ?1 AND enabled = 1",
+                "SELECT id, label FROM access_keys WHERE token_hash = ?1 AND enabled = 1",
                 [hash.as_slice()],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()
             .map_err(|_| anyhow!("access key verification failed"))

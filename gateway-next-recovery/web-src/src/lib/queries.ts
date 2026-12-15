@@ -2,7 +2,7 @@ import { QueryClient, useQuery } from '@tanstack/react-query';
 import { usePageVisible } from '../components/PageVisibility';
 import { api, ApiError } from './api';
 import type { InsightsWindowKey } from './types';
-export const queryKeys = { health: ['health'], groups: ['groups'], insights: ['insights'], sources: ['sources'], keys: ['keys'], requests: ['requests'], plugins: ['plugins'], subscriptions: ['subscriptions'], routes: ['routes'], providers: ['providers'], providerGroups: ['providerGroups'] } as const;
+export const queryKeys = { health: ['health'], groups: ['groups'], insights: ['insights'], keys: ['keys'], requests: ['requests'], subscriptions: ['subscriptions'], routes: ['routes'], providers: ['providers'], providerGroups: ['providerGroups'], providerConnections: ['providerConnections'] } as const;
 export const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
@@ -14,18 +14,55 @@ export const queryClient = new QueryClient({
   },
 });
 export const useHealth = () => useQuery({ queryKey: queryKeys.health, queryFn: ({ signal }) => api.health(signal) });
-export const useSources = () => useQuery({ queryKey: queryKeys.sources, queryFn: ({ signal }) => api.sources(signal) });
 export const useKeys = () => useQuery({ queryKey: queryKeys.keys, queryFn: ({ signal }) => api.keys(signal) });
 export const useSubscriptions = () => useQuery({ queryKey: queryKeys.subscriptions, queryFn: ({ signal }) => api.subscriptions(signal) });
 export const useGroups = () => useQuery({ queryKey: queryKeys.groups, queryFn: ({ signal }) => api.groups(signal) });
-export const useRoutes = () => useQuery({ queryKey: queryKeys.routes, queryFn: async ({ signal }) => {
-  const data = await api.routes(signal);
-  if (!Array.isArray(data) || data.some(route =>
-    !route || typeof route.alias !== 'string' || typeof route.source_id !== 'string' || typeof route.model !== 'string')) {
-    throw new ApiError(200, 'INVALID_ROUTES', '', 'unexpectedResponse');
-  }
-  return data;
-} });
+/** The order a group will actually use. Loaded only when a group is opened: a
+ *  `free` group can hold thousands of members and this walks all of them. */
+/** The order a group will actually use, for the console's preview.
+ *
+ * Deliberately uncached: it is a snapshot of live state (which member is
+ * resting, which allowance is about to expire), so a reading kept from fifteen
+ * seconds ago can show an order the gateway is no longer using. Re-expanding
+ * the group re-reads it. */
+/**
+ * The strategies a group may name: the built-ins plus whatever an enabled
+ * gateway package declares. Cached briefly — a package's strategies only change
+ * when it is installed, enabled or updated.
+ */
+export const useStrategies = (enabled: boolean) => useQuery({
+  queryKey: ['strategies'],
+  queryFn: () => api.strategies(),
+  enabled,
+  staleTime: 60_000,
+});
+
+export const useGroupPlan = (name: string, enabled: boolean) => useQuery({
+  queryKey: ['group-plan', name],
+  queryFn: () => api.groupPlan(name),
+  enabled,
+  staleTime: 0,
+  gcTime: 0,
+  refetchOnMount: 'always',
+  retry: false,
+});
+/** The allowance outlook, for the overview panel and the per-connection badge.
+ *
+ * Deliberately uncached, like the group plan: it describes live state (which
+ * allowance is about to lapse), so a reading kept from fifteen seconds ago can
+ * warn about something that already happened.
+ */
+export const useAllowanceOutlook = () => useQuery({
+  queryKey: ['allowance-outlook'],
+  queryFn: ({ signal }) => api.allowances(signal),
+  // No `gcTime: 0` here: the overview panel and the Providers usage panel mount
+  // at different times, and dropping the entry between them would make the
+  // second one refetch for no reason.
+  staleTime: 0,
+  refetchOnMount: 'always',
+  retry: false,
+});
+
 export const useRequests = () => useQuery({ queryKey: queryKeys.requests, queryFn: ({ signal }) => api.requests(signal) });
 /** Aggregated traffic for the overview. Keyed by window so switching windows is
  *  a cache hit after the first visit, and stale windows are dropped by gc. */
@@ -65,16 +102,6 @@ export const useInsights = (window: InsightsWindowKey) => {
     refetchOnWindowFocus: true,
   });
 };
-export const usePlugins = () => useQuery({ queryKey: queryKeys.plugins, queryFn: async ({ signal }) => {
-  const data = await api.plugins(signal);
-  if (!data || !Array.isArray(data.plugins) || !Array.isArray(data.skipped) || data.plugins.some(plugin =>
-    !plugin || typeof plugin.id !== 'string' || typeof plugin.name !== 'string' ||
-    [plugin.auth_schema, plugin.source_schema].some(schema => schema != null && (!Array.isArray(schema.fields) || schema.fields.some(field =>
-      !field || typeof field.id !== 'string' || typeof field.label?.default !== 'string'))))) {
-    throw new ApiError(200, 'INVALID_PLUGIN_CATALOG', '', 'unexpectedResponse');
-  }
-  return data;
-} });
 export const useProviders = () => useQuery({ queryKey: queryKeys.providers, queryFn: async ({ signal }) => {
   const data = await api.providers(signal);
   // A malformed catalogue is not an empty catalogue: rendering it as "no
@@ -87,22 +114,7 @@ export const useProviders = () => useQuery({ queryKey: queryKeys.providers, quer
   }
   return data;
 } });
-export const useProviderGroups = () => useQuery({ queryKey: queryKeys.providerGroups, queryFn: ({ signal }) => api.providerGroups(signal) });
-import type { VerificationState } from './types';
-export function hasActiveVerification(state?: VerificationState): boolean {
-  return Boolean(state?.batches.some(batch => batch.queued > 0 || batch.running > 0 || batch.jobs.some(job => job.status === 'queued' || job.status === 'running')));
-}
-export function useVerification(id?: string, poll = true) {
-  const active = usePageVisible();
-  return useQuery({ queryKey: ['verification', id], queryFn: ({ signal }) => api.verification(id!, signal), enabled: Boolean(id) && active,
-    staleTime: 0, retry: false, refetchIntervalInBackground: true, refetchInterval: query => active && poll && hasActiveVerification(query.state.data) ? 1000 : false });
-}
-export async function refreshVerification(id?: string): Promise<void> {
-  await queryClient.invalidateQueries({ queryKey: id ? ['verification', id] : ['verification'] });
-}
-export async function refreshSources(): Promise<void> {
-  await Promise.all([queryClient.invalidateQueries({ queryKey: queryKeys.sources }), queryClient.invalidateQueries({ queryKey: queryKeys.health })]);
-}
+export const useProviderConnections = () => useQuery({ queryKey: queryKeys.providerConnections, queryFn: ({ signal }) => api.providerConnections(signal) });
 export async function refreshRequests(): Promise<void> {
-  await Promise.all([queryClient.invalidateQueries({ queryKey: ['verification'] }), queryClient.invalidateQueries({ queryKey: queryKeys.requests }), queryClient.invalidateQueries({ queryKey: queryKeys.health }), queryClient.invalidateQueries({ queryKey: queryKeys.sources })]);
+  await Promise.all([queryClient.invalidateQueries({ queryKey: queryKeys.requests }), queryClient.invalidateQueries({ queryKey: queryKeys.health })]);
 }

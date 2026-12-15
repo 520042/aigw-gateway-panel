@@ -36,7 +36,9 @@ const upstream = createServer((req, res) => {
   req.on('end', () => {
     res.setHeader('content-type', 'application/json');
     if (req.method === 'POST' && req.url === '/sessions') {
-      seen.start = { auth: req.headers.authorization ?? null, body: raw ? JSON.parse(raw) : null };
+      seen.start = { headers: Object.fromEntries(
+      Object.entries(req.headers).map(([k, v]) => [k.toLowerCase(), v])
+    ), body: raw ? JSON.parse(raw) : null };
       return res.end(JSON.stringify({ session_id: sessionId, status_enum: 'working' }));
     }
     if (req.method === 'GET' && req.url === `/sessions/${sessionId}`) {
@@ -116,7 +118,14 @@ try {
   const response = await chat();
   const text = await response.text();
   assert.equal(response.status, 200, text);
-  assert.equal(seen.start.auth, `Bearer ${TOKEN}`);
+  assert.equal(seen.start.headers.authorization, `Bearer ${TOKEN}`);  // Full header gate — see HEADER-ASSERTION-AUDIT-2026-11-24.md.
+  {
+    const h = seen.start.headers;
+    assert.equal(h['content-type'], 'application/json', JSON.stringify(h));
+    assert.equal(h.accept, 'application/json', JSON.stringify(h));
+    assert.equal(h['user-agent'], 'aigw-panel/1.0', JSON.stringify(h));
+  }
+
   assert.ok(seen.start.body.prompt.includes('be precise'));
   assert.ok(seen.start.body.prompt.includes('implement the fix'));
   pass('the prompt is flattened into one session-start body with real auth');

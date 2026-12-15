@@ -29,9 +29,11 @@ describe('navigation labels', () => {
     expect(en.modelGroups).toBe('Models & groups');
     expect('accountsPageTitle' in zh).toBe(false);
     expect('accountsPageTitle' in en).toBe(false);
-    // The old page is gone; its label survives only for the account panel inside
-    // the new page, so it must no longer name a page.
-    expect(pages).not.toContain('plugins');
+    // The retired Sources page must not remain a nav destination; Providers and
+    // Plugins are the new first-class workspaces.
+    expect(pages).not.toContain('sources');
+    expect(pages).toContain('providers');
+    expect(pages).toContain('plugins');
     expect(pages).not.toContain('subscriptions');
   });
 
@@ -47,18 +49,15 @@ describe('navigation labels', () => {
   });
 
   it('the plugins page is named after what it lists', () => {
-    // It lists protocol implementations, not platforms: the label and the
-    // description both have to say so, or the page reads as a second source list.
-    expect(zh.plugins).toBe('协议实现');
-    expect(en.plugins).toBe('Protocols');
-    expect(zh.pluginsDesc).toContain('平台目录');
-    expect(en.pluginsDesc.toLowerCase()).toContain('catalogue');
+    expect(zh.plugins).toBe('插件');
+    expect(en.plugins).toBe('Plugins');
+    expect(zh.pluginsDesc).toContain('社区目录');
+    expect(en.pluginsDesc.toLowerCase()).toContain('community');
   });
 
   it('no nav label still calls the plugins page an adapter list', () => {
     for (const label of [zh.plugins, en.plugins]) {
       expect(label.toLowerCase()).not.toContain('adapter');
-      expect(label).not.toContain('插件');
     }
   });
 

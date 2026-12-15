@@ -25,6 +25,13 @@ log_fields = ["request_id", "model", "status_code", "duration_ms"]
 chat = true
 streaming = true
 streaming_only = true
+# The requested "model" is a client-side alias this adapter maps onto two upstream
+# modes (`default` / `expert`) plus thinking and search flags — see the reference
+# xiaoY233-Chat2API src/main/proxy/adapters/providerModelOptions.ts
+# (resolveDeepSeekChatOptions). The web build has no model-enumeration endpoint and
+# never sends a model name upstream, so there is no list to discover; a sync here
+# would have to invent one.
+static_models = true
 tool_calling = false
 embeddings = false
 vision = false
@@ -33,11 +40,11 @@ logs_sensitive_data = false
 
 [[auth_schema.fields]]
 id = "api_key"
-label = { default = "DeepSeek web token", translations = { "zh-CN" = "DeepSeek 网页版令牌" } }
+label = { default = "DeepSeek web userToken", translations = { "zh-CN" = "DeepSeek 网页 userToken" } }
 kind = "secret"
 required = true
 sensitive = true
-description = { default = "chat.deepseek.com web token (bare, JSON, or token= cookie).", translations = { "zh-CN" = "chat.deepseek.com 网页令牌（裸值、JSON 或 token= Cookie）。" } }
+description = { default = "Log in at chat.deepseek.com, open DevTools > Application > Local Storage, copy the value of userToken. NOT the paid API key from platform.deepseek.com. Optional: paste a full Cookie from the same site if the token alone is rejected.", translations = { "zh-CN" = "先登录 chat.deepseek.com，再打开开发者工具 → Application → Local Storage，复制 userToken 的 value。不是 platform.deepseek.com 的收费 API Key。若单独令牌被拒，可再粘贴同站点的完整 Cookie。" } }
 
 [[source_schema.fields]]
 id = "base_url"

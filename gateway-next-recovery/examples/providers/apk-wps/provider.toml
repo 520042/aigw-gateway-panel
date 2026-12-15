@@ -7,3 +7,15 @@ login = "manual"
 base_url = "https://www.wps.cn"
 login_url = "https://www.wps.cn/"
 plugin_id = "openai-compatible"
+# Kept as a provider-level flag, and this is the one platform where that is
+# justified rather than assumed: the upstream has no chat endpoint at all.
+# aigw2/providers/apk-wps.toml records `chat_supported = false` with the reason
+# ("WPS 灵犀 has no public free-conversation reverse path; only document skills are
+# reachable through wps_sid") and `models_policy = "none"`. A catalogue of chat
+# models for an endpoint that cannot chat would be an invented list, so there is
+# nothing to sync and the console must not offer it.
+#
+# Contrast with raccoon above: that one also said "static", but its reference
+# implementation does serve `/model_catalog`, so the flag there was hiding an
+# implementation gap rather than stating a platform fact.
+static_models = true

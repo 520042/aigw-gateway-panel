@@ -27,6 +27,14 @@ chat = true
 streaming = true
 # The platform answers an SSE stream; non-streaming callers get an aggregate.
 streaming_only = true
+# No catalogue is reachable, and unlike the other "static" entries this one has a
+# recorded exclusion: aigw2 crates/aigw-relay/src/orcaterm.rs tried the CGI action
+# `DescribeAIModelList` (authenticates, but returns `{"data":{"Response":[]}}` for a
+# normal account), `DescribeAIModels` and similar names (api-action-not-found), and
+# the lightai gateway's `/v1/models`, `/models`, `/assistant/models` (none returns a
+# list). The catalogue is the desktop client's built-in dropdown (v1.6.4). The
+# honest "refresh" for this platform is reachability probing, not list discovery.
+static_models = true
 tool_calling = false
 embeddings = false
 vision = false
@@ -39,7 +47,7 @@ label = { default = "Access token", translations = { "zh-CN" = "访问令牌" } 
 kind = "secret"
 required = true
 sensitive = true
-description = { default = "The OrcaTerm account access token.", translations = { "zh-CN" = "OrcaTerm 账号的访问令牌。" } }
+description = { default = "Paste the OAuth accessToken (JWT). Get it from the OrcaTerm desktop client at %APPDATA%/com.orcaterm-desktop.app/data.bin, or from the Web cookie ot_session. A Bearer prefix is accepted and stripped.", translations = { "zh-CN" = "粘贴 OAuth accessToken（JWT）。可从桌面客户端 %APPDATA%/com.orcaterm-desktop.app/data.bin 或网页 Cookie 的 ot_session 取得；带 Bearer 前缀也能识别。" } }
 
 [[source_schema.fields]]
 id = "base_url"

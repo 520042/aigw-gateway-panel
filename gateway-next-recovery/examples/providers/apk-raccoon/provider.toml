@@ -1,13 +1,40 @@
-# Migrated from ../aigw2/providers/apk-raccoon.toml. base_url, name and models are
-# copied from it; `group` and `login` are this repo classification.
+# 小浣熊（xiaohuanxiong.com）—— OpenAI 兼容 + 真实模型目录
+#
+# ── 凭据：access_token（JWT），可选 refreshToken ────────────
+# 三条来源（参考实现 Agent2API `providers::raccoon`）：
+#   1. **官方登录页**：登录完成后自动加入账号列表。网页端要求浏览器以
+#      `127.0.0.1` / `localhost`（http + 端口）访问面板——上游白名单如此；
+#      不满足时**发起前**就会拦下并给指引，而不是让你点了之后失败。
+#   2. **本机客户端登录态**：明文 JSON，路径
+#        Windows  `C:\Users\<用户名>\.box-agent\config\auth.json`
+#        macOS/Linux  `~/.box-agent/config/auth.json`
+#   3. **粘贴**：`token`（一长串 JWT）+ 可选 `refreshToken`（填了才能自动续期）。
+#
+# ── 目录：真的有，而且能拉 ────────────────────────────────
+# `GET {llmBase}/model_catalog`，llmBase = `xiaohuanxiong.com/api/web/llm/v2`。
+# 响应形状是 `data.categories[].models[].name`（**模型名在 `name` 里，没有 `id`**），
+# 所以必须声明 `models_shape = "categories"`——用 OpenAI 的 `data[].id` 读会
+# 得到空列表，然后被误判成「这个平台没有目录」。
+#
+# 参考实现：Agent2API `providers/raccoon/models.rs`（10 分钟缓存，失败保留旧
+# 清单；从未成功过则用静态兜底）。我们不做客户端缓存，失败就如实报错。
+#
+# 注意 `models_path` 覆盖了共享 `openai-compatible` plugin 的默认 `models`：
+# 这个 provider 的目录路径不通用，只能在这里声明。
 id = "apk-raccoon"
 name = { default = "小浣熊（网页版）" }
 group = "client"
+# 令牌可从登录页 / 本机客户端 / 手动粘贴三处任一处取得。
+# 目前只有「粘贴」这一条在本仓库是可执行的，另两条需要浏览器回调或读本机文件。
 login = "manual"
 base_url = "https://xiaohuanxiong.com"
 login_url = "https://xiaohuanxiong.com/"
 plugin_id = "openai-compatible"
+models_path = "api/web/llm/v2/model_catalog"
+models_shape = "categories"
 
+# 目录里的名字形如 `sn-*`（上游给模型加的前缀）。这六个是客户端预置 + 目录
+# 实测的交集，作为首次拉取前可选的清单。
 models = [
   "sn-sensenova-6-8-flash",
   "sn-sensenova-6-8-flash-lite",

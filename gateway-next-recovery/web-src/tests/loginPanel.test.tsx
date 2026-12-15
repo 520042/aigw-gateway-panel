@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { PreferencesProvider } from '../src/components/Preferences';
-import { LoginDrawer } from '../src/pages/sources/LoginDrawer';
+import { LoginDrawer } from '../src/pages/providers/LoginDrawer';
 import { api } from '../src/lib/api';
 import type { Provider } from '../src/lib/types';
 

@@ -5,7 +5,7 @@ use axum::{routing::get, Json, Router};
 use clap::Parser;
 use gateway_control::GatewayContext;
 use gateway_credentials::Vault;
-use gateway_domain::{now_ms, AuthKind, Source};
+use gateway_domain::{now_ms, ProviderConnection, ProviderConnectionModel};
 use gateway_relay::OpenAiRelay;
 use gateway_storage::Store;
 use serde_json::json;
@@ -48,7 +48,7 @@ struct Args {
     /// metadata only: no credential and no executable code is read.
     #[arg(long, env = "GATEWAY_PROVIDER_DIR")]
     provider_dir: Option<PathBuf>,
-    /// Start an ephemeral loopback mock and seed a clearly labeled demo source.
+    /// Start an ephemeral loopback mock and seed a clearly labeled demo connection.
     #[arg(long)]
     demo: bool,
     /// Run only the deterministic mock upstream, on the selected loopback port.
@@ -95,29 +95,58 @@ async fn main() -> anyhow::Result<()> {
         mock_task = Some(tokio::spawn(async move {
             let _ = axum::serve(listener, mock::router()).await;
         }));
-        let demo = Source {
-            id: "demo-local".into(),
-            name: "Local mock / 本地演示".into(),
-            base_url: format!("http://{address}/v1"),
-            auth_kind: AuthKind::None,
-            plugin_id: gateway_plugin_registry::default_plugin_id().into(),
-            provider_id: None,
-            enabled: true,
-            allow_private: true,
-            is_demo: true,
-            models: vec!["demo-chat".into()],
-            has_secret: false,
-            status: "demo".into(),
-            last_error: None,
-            updated_at: now_ms(),
-        };
-        store.save_source(demo, None)?;
-    } else if let Some(mut demo) = store.source("demo-local")? {
-        if demo.source.is_demo {
-            demo.source.enabled = false;
-            demo.source.status = "offline".into();
-            store.save_source(demo.source, None)?;
+        // G6: demo mode uses the same routing path as every other connection.
+        // It creates no legacy source row, so `--demo` cannot resurrect the old
+        // stack after the switch.
+        if store.provider_connection("pc_demo_local")?.is_none() {
+            let now = now_ms();
+            store.create_provider_connection(
+                &ProviderConnection {
+                    id: "pc_demo_local".into(),
+                    provider_id: "demo-local".into(),
+                    display_name: "Local mock / 本地演示".into(),
+                    site: None,
+                    implementation_kind: "first_party".into(),
+                    implementation_id: Some("openai-compatible".into()),
+                    package_name: None,
+                    package_version: None,
+                    package_sha256: None,
+                    execution_fingerprint: None,
+                    base_url: Some(format!("http://{address}/v1")),
+                    allow_private: true,
+                    auth_kind: "none".into(),
+                    credential_ref: None,
+                    capabilities: vec!["chat".into(), "stream".into(), "models".into()],
+                    enabled: true,
+                    status: "ready".into(),
+                    last_error: None,
+                    revision: 1,
+                    created_at: now,
+                    updated_at: now,
+                    checkin_enabled: true,
+                },
+                None,
+            )?;
         }
+        store.replace_provider_connection_models(
+            "pc_demo_local",
+            &[ProviderConnectionModel {
+                model: "demo-chat".into(),
+                display_name: None,
+                owned_by: Some("demo-local".into()),
+                context_window: None,
+                max_output_tokens: None,
+                modalities: vec!["text".into()],
+                reasoning: false,
+                free: true,
+                rate: 0.0,
+                cost: None,
+                status: "available".into(),
+                fetched_at: Some(now_ms()),
+                first_seen_at: now_ms(),
+                last_seen_at: now_ms(),
+            }],
+        )?;
     }
     // A configured plugin directory that cannot be read is fatal: starting with
     // a silently empty catalog would strand every source bound to a plugin.
@@ -148,14 +177,9 @@ async fn main() -> anyhow::Result<()> {
             skipped.manifest, skipped.code
         );
     }
-    // Align stored verification state with this catalog before any worker starts.
-    // A manifest edited between restarts must not leave old "available" checks
-    // looking current; this never probes or enqueues anything.
-    let identities = plugins.execution_identities();
-    let invalidated = store.reconcile_plugin_execution(&identities)?;
-    if invalidated > 0 {
-        eprintln!("plugin_execution_changed sources_invalidated={invalidated}");
-    }
+    // G6: the legacy plugin-execution reconciliation wrote only to `sources`.
+    // Connections carry their own implementation identity and are validated when
+    // created/updated, so there is nothing left for startup to reconcile.
     let mut allowed_hosts = vec![
         "127.0.0.1".into(),
         "localhost".into(),
@@ -165,6 +189,9 @@ async fn main() -> anyhow::Result<()> {
     allowed_hosts.extend(args.allow_host);
     let state = GatewayContext {
         store,
+        // Packages are materialised here when enabled: a package with runtime
+        // dependencies needs a real `node_modules` on disk.
+        data_dir: Some(args.data_dir.clone()),
         vault,
         relay: OpenAiRelay::new()?,
         plugins: Arc::new(plugins),
@@ -173,12 +200,38 @@ async fn main() -> anyhow::Result<()> {
         trust_forwarded_host: args.trust_proxy,
         metrics: Arc::new(gateway_control::metrics::Metrics::new()),
         subscription_refresh: Arc::default(),
+        renew_backoff: Arc::default(),
+        checkin_ledger: Arc::default(),
         auth_flows: Arc::default(),
         login_flows: Arc::default(),
+        loopbacks: Arc::default(),
         providers: Arc::new(providers),
+        allowances: Arc::default(),
+        routing_cursors: Arc::default(),
     };
-    let verifier = gateway_control::verification::VerificationRunner::start(state.clone())
-        .map_err(|_| anyhow::anyhow!("verification worker initialization failed"))?;
+    // G6: prune the auto-collected `free` group to connection members once at
+    // startup. Legacy `src_...` members are retained as rows only until this
+    // rewrite; the group itself never routes to them again.
+    if let Err(error) = gateway_control::groups::sync_free_group(&state) {
+        eprintln!("free_group_sync_failed code={}", error.body.error.code);
+    }
+    // Load the allowance readings the last run cached, so the first request sees
+    // what we already knew instead of treating every member as unknown until the
+    // background loop's first pass.
+    gateway_control::allowance::load_cached(&state);
+    // Enabled provider packages get their factory sidecar now, so a timer that
+    // reports vendor load runs from boot instead of after the first request.
+    gateway_control::provider_timer::start_enabled(&state);
+    // Keep idle sign-ins alive so a vendor session that dies with its token does
+    // not lapse an account nobody used for a while (magpie KeepPluginsSignedIn).
+    let keepalive = tokio::spawn(gateway_control::subscriptions::keepalive_loop(
+        state.clone(),
+    ));
+    let checkin = tokio::spawn(gateway_control::subscriptions::checkin_loop(state.clone()));
+    // Refresh allowance readings in the background: the routing strategies read
+    // them on every group miss, and running the package's hook there would add a
+    // Node process to each request.
+    let allowances = tokio::spawn(gateway_control::allowance::allowance_loop(state.clone()));
     let app = Router::new()
         .route("/healthz", get(|| async { Json(json!({"status":"ok"})) }))
         .route(
@@ -196,12 +249,63 @@ async fn main() -> anyhow::Result<()> {
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown())
         .await?;
-    verifier.stop().await;
+    keepalive.abort();
+    checkin.abort();
+    allowances.abort();
     if let Some(task) = mock_task {
         task.abort();
     }
     Ok(())
 }
+/// How long an in-flight stream may hold up process exit after a stop signal.
+/// Seven seconds is the default in the reference deployment and short enough for
+/// a container orchestrator's own grace period; `GATEWAY_DRAIN_SECS` overrides it.
+const DEFAULT_DRAIN_SECS: u64 = 7;
+
+fn drain_secs() -> u64 {
+    std::env::var("GATEWAY_DRAIN_SECS")
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .filter(|value| (1..=300).contains(value))
+        .unwrap_or(DEFAULT_DRAIN_SECS)
+}
+
 async fn shutdown() {
-    let _ = tokio::signal::ctrl_c().await;
+    wait_for_stop_signal().await;
+    let seconds = drain_secs();
+    eprintln!("shutdown_signal received drain_secs={seconds}");
+    // Axum stops accepting immediately once this future resolves and waits for
+    // existing connections. A client can hold a stream open for minutes; the
+    // process must still leave within the deployment's grace period, so a timer
+    // ends it after the drain budget instead of waiting forever.
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(seconds)).await;
+        eprintln!("shutdown_drain_timeout");
+        std::process::exit(0);
+    });
+}
+
+async fn wait_for_stop_signal() {
+    // SIGTERM is what Docker, systemd and Kubernetes send. Handling only Ctrl+C
+    // meant the process was killed outright after the grace period, truncating
+    // streams that a graceful stop would have let finish.
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        match signal(SignalKind::terminate()) {
+            Ok(mut terminate) => {
+                tokio::select! {
+                    _ = tokio::signal::ctrl_c() => {}
+                    _ = terminate.recv() => {}
+                }
+            }
+            Err(_) => {
+                let _ = tokio::signal::ctrl_c().await;
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+    }
 }

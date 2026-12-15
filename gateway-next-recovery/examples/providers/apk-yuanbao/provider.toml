@@ -1,5 +1,25 @@
-# Migrated from ../aigw2/providers/apk-yuanbao.toml. base_url, name and models are
-# copied from it; `group` and `login` are this repo classification.
+# 腾讯元宝（yuanbao.tencent.com）—— Web 私有协议 adapter
+#
+# ── 凭据：必须是含 hy_user 与 hy_token 的 Cookie ────────────
+# 浏览器登录 yuanbao.tencent.com 后复制整段 Cookie。adapter 的 `parse_cookie`
+# 会单独取出这两个值，缺任何一个都直接拒绝并说明缺什么——不会带着半套凭据
+# 去请求、再拿一个看不懂的上游错误回来。
+#
+# 只填一半是这个平台最常见的失败：`y_token` / `hy_source` 之类都在，唯独漏了
+# `hy_token`，然后看到「登录失效」。所以校验放在本地。
+#
+# ── 模型：两个 chatModelId ─────────────────────────────────
+# 上游 `POST /api/chat/{conversation_id}` 收 `chatModelId`，只有两个取值：
+#   deep_seek     → R1（推理）
+#   deep_seek_v3  → V3（通用）
+# adapter 按名字里是否含 `r1` 来选（`chat_model_id`），所以清单里这两个名字
+# 直接对应上游的两个值，不是编出来的。
+#
+# ── 目录 ──────────────────────────────────────────────────
+# 参考实现（Agent2API 移植自 juzeon/yuanbao-chat2api）也只写死这一对，没有
+# 找到任何枚举接口。**注意这是「没有尝试过排除」而不是「已排除」**：
+# 按 REQUIREMENTS.md 的口径，这条属于「待资料确认」。在有人真的试过所有
+# 候选端点之前，不宣称它是平台限制。
 id = "apk-yuanbao"
 name = { default = "腾讯元宝（网页版）" }
 group = "client"
@@ -12,3 +32,5 @@ models = [
   "yuanbao-deepseek-r1",
   "yuanbao-deepseek-v3",
 ]
+
+static_models = true

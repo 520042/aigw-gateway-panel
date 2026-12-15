@@ -146,7 +146,7 @@ impl Store {
             serde_json::to_string(&source.models).map_err(|_| anyhow!("source models invalid"))?;
         transaction
             .execute(
-                "UPDATE sources SET models = ?1, updated_at = ?2 WHERE id = ?3",
+                "UPDATE sources SET models = ?1, updated_at = ?2, models_synced_at = ?2 WHERE id = ?3",
                 params![models, source.updated_at, source.id],
             )
             .map_err(|_| anyhow!("source models update failed"))?;
@@ -182,6 +182,20 @@ impl Store {
             .commit()
             .map_err(|_| anyhow!("source commit failed"))?;
         Ok(true)
+    }
+
+    /// When the current list was last fetched from the platform; `None` means it
+    /// came from the manifest or the operator, never from an upstream sync.
+    pub fn source_models_synced_at(&self, id: &str) -> Result<Option<u64>> {
+        self.connection()?
+            .query_row(
+                "SELECT models_synced_at FROM sources WHERE id = ?1",
+                [id],
+                |row| row.get::<_, Option<u64>>(0),
+            )
+            .optional()
+            .map(|row| row.flatten())
+            .map_err(|_| anyhow!("source catalogue status query failed"))
     }
 
     pub fn delete_source(&self, id: &str) -> Result<bool> {

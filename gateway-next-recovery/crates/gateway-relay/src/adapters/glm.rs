@@ -269,6 +269,7 @@ impl PlatformAdapter for Glm {
                 input_tokens: input,
                 output_tokens: output,
                 total_tokens: None,
+                ..Default::default()
             })
         });
         if text.is_none() && finish_reason.is_none() && usage.is_none() {

@@ -59,8 +59,10 @@ pub struct Health {
     pub mode: String,
     pub database: String,
     pub encryption: String,
-    pub sources: usize,
-    pub enabled_sources: usize,
+    pub connections: usize,
+    pub enabled_connections: usize,
+    /// Legacy source rows are retained read-only; routing never uses them.
+    pub legacy_sources_retired: bool,
     pub requests: usize,
     pub plugins: usize,
     pub skipped_plugins: usize,

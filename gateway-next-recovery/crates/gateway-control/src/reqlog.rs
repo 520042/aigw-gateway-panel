@@ -82,6 +82,9 @@ pub fn emit_rejected(
     key_id: Option<&str>,
     model: Option<&str>,
 ) {
+    if error.logged_by_journal {
+        return;
+    }
     emit(&RequestLog {
         request_id,
         route,

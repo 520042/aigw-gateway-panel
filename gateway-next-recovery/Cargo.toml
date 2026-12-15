@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/gateway-domain", "crates/gateway-contracts", "crates/gateway-credentials", "crates/gateway-storage", "crates/gateway-relay", "crates/gateway-control", "crates/gateway-plugin-api", "crates/gateway-plugin-registry", "crates/gatewayd"]
+members = ["crates/gateway-domain", "crates/gateway-contracts", "crates/gateway-credentials", "crates/gateway-storage", "crates/gateway-relay", "crates/gateway-control", "crates/gateway-plugin-api", "crates/gateway-plugin-registry", "crates/gateway-provider-host", "crates/gatewayd"]
 
 [workspace.package]
 version = "0.2.0"
@@ -35,6 +35,12 @@ md-5 = "0.10"
 zeroize = "1"
 subtle = "2"
 wasmi = "0.31"
+# M3 provider worker: QuickJS runs installed package code out of process.
+rquickjs = { version = "0.14", features = ["futures"] }
+# Package intake reads npm tarballs as data only. The tarball is decompressed and
+# enumerated under byte/file caps; no lifecycle script is ever executed.
+flate2 = "1"
+tar = "0.4"
 tokio-tungstenite = { version = "0.21", default-features = false, features = ["handshake"] }
 webpki-roots = "1"
 tokio-rustls = { version = "0.26", default-features = false, features = ["logging", "tls12", "ring"] }

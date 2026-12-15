@@ -8,7 +8,6 @@ use axum::{
 };
 use gateway_control::{router, GatewayContext};
 use gateway_credentials::Vault;
-use gateway_domain::{AuthKind, Source};
 use gateway_plugin_registry::PluginCatalog;
 use gateway_relay::OpenAiRelay;
 use gateway_storage::Store;
@@ -19,6 +18,7 @@ use tower::ServiceExt;
 fn context(dir: &std::path::Path) -> GatewayContext {
     GatewayContext {
         store: Arc::new(Store::open(&dir.join("db.sqlite")).unwrap()),
+        data_dir: None,
         vault: Arc::new(Vault::open(&dir.join("key")).unwrap()),
         relay: OpenAiRelay::new().unwrap(),
         plugins: Arc::new(PluginCatalog::with_builtins()),
@@ -27,31 +27,75 @@ fn context(dir: &std::path::Path) -> GatewayContext {
         trust_forwarded_host: false,
         metrics: Arc::new(gateway_control::metrics::Metrics::new()),
         subscription_refresh: Arc::default(),
+        renew_backoff: Arc::default(),
+        checkin_ledger: Arc::default(),
         auth_flows: Arc::default(),
         login_flows: Arc::default(),
+        loopbacks: Arc::default(),
         providers: Arc::new(gateway_plugin_registry::providers::ProviderCatalog::default()),
+        allowances: Arc::default(),
+        routing_cursors: Arc::default(),
     }
 }
 
-fn seed_source(state: &GatewayContext, id: &str, models: &[&str], enabled: bool) -> Source {
-    let source = Source {
-        id: id.into(),
-        name: id.to_owned(),
-        base_url: format!("https://{id}.example/v1"),
-        auth_kind: AuthKind::None,
-        plugin_id: "openai-compatible".into(),
-        provider_id: None,
-        enabled,
-        allow_private: false,
-        is_demo: false,
-        models: models.iter().map(|m| (*m).to_owned()).collect(),
-        has_secret: false,
-        status: "ok".into(),
-        last_error: None,
-        updated_at: 1,
-    };
-    state.store.save_source(source.clone(), None).unwrap();
-    source
+fn seed_source(state: &GatewayContext, id: &str, models: &[&str], enabled: bool) -> String {
+    let connection_id = format!("pc_{id}");
+    state
+        .store
+        .create_provider_connection(
+            &gateway_domain::ProviderConnection {
+                id: connection_id.clone(),
+                provider_id: "demo".into(),
+                display_name: id.to_owned(),
+                site: None,
+                implementation_kind: "first_party".into(),
+                implementation_id: Some("openai-compatible".into()),
+                package_name: None,
+                package_version: None,
+                package_sha256: None,
+                execution_fingerprint: None,
+                base_url: Some(format!("https://{id}.example/v1")),
+                allow_private: false,
+                auth_kind: "none".into(),
+                credential_ref: None,
+                capabilities: vec!["chat".into(), "models".into()],
+                enabled,
+                status: if enabled { "ready" } else { "disabled" }.into(),
+                last_error: None,
+                revision: 1,
+                created_at: 1,
+                updated_at: 1,
+                checkin_enabled: true,
+            },
+            None,
+        )
+        .unwrap();
+    state
+        .store
+        .replace_provider_connection_models(
+            &connection_id,
+            &models
+                .iter()
+                .map(|model| gateway_domain::ProviderConnectionModel {
+                    model: (*model).to_owned(),
+                    display_name: None,
+                    owned_by: None,
+                    context_window: None,
+                    max_output_tokens: None,
+                    modalities: vec!["text".into()],
+                    reasoning: false,
+                    free: false,
+                    rate: 0.0,
+                    cost: None,
+                    status: "available".into(),
+                    fetched_at: Some(1),
+                    first_seen_at: 1,
+                    last_seen_at: 1,
+                })
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
+    connection_id
 }
 
 async fn send(state: &GatewayContext, method: &str, uri: &str, body: Value) -> (StatusCode, Value) {
@@ -100,16 +144,16 @@ async fn a_chain_round_trips_in_the_order_it_was_saved() {
         json!({
             "alias": "main",
             "targets": [
-                {"source_id": "src_c", "model": "gpt-4o"},
-                {"source_id": "src_a", "model": "gpt-4o"},
-                {"source_id": "src_b", "model": "gpt-4o"}
+                {"source_id": "pc_src_c", "model": "gpt-4o"},
+                {"source_id": "pc_src_a", "model": "gpt-4o"},
+                {"source_id": "pc_src_b", "model": "gpt-4o"}
             ]
         }),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{saved}");
     // The primary fields repeat the first target, so older readers still work.
-    assert_eq!(saved["source_id"], "src_c");
+    assert_eq!(saved["source_id"], "pc_src_c");
     assert_eq!(saved["model"], "gpt-4o");
 
     let (status, listed) = send(&state, "GET", "/api/v1/routes", Value::Null).await;
@@ -118,15 +162,15 @@ async fn a_chain_round_trips_in_the_order_it_was_saved() {
     assert_eq!(routes.len(), 1);
     assert_eq!(routes[0]["alias"], "main");
     assert_eq!(
-        routes[0]["source_id"], "src_c",
+        routes[0]["source_id"], "pc_src_c",
         "primary drifted from targets[0]"
     );
     assert_eq!(
         aliases(&routes[0]),
         vec![
-            ("src_c".to_owned(), "gpt-4o".to_owned()),
-            ("src_a".to_owned(), "gpt-4o".to_owned()),
-            ("src_b".to_owned(), "gpt-4o".to_owned()),
+            ("pc_src_c".to_owned(), "gpt-4o".to_owned()),
+            ("pc_src_a".to_owned(), "gpt-4o".to_owned()),
+            ("pc_src_b".to_owned(), "gpt-4o".to_owned()),
         ]
     );
 }
@@ -141,14 +185,14 @@ async fn a_single_target_alias_reads_back_as_a_one_entry_chain() {
         &state,
         "PUT",
         "/api/v1/routes",
-        json!({"alias": "solo", "source_id": "src_a", "model": "gpt-4o"}),
+        json!({"alias": "solo", "source_id": "pc_src_a", "model": "gpt-4o"}),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED);
     let (_, listed) = send(&state, "GET", "/api/v1/routes", Value::Null).await;
     assert_eq!(
         aliases(&listed[0]),
-        vec![("src_a".to_owned(), "gpt-4o".to_owned())],
+        vec![("pc_src_a".to_owned(), "gpt-4o".to_owned())],
         "a plain alias must report one target, not an empty chain"
     );
 }
@@ -160,9 +204,9 @@ async fn saving_a_chain_replaces_the_previous_one_completely() {
     seed_source(&state, "src_a", &["gpt-4o"], true);
     seed_source(&state, "src_b", &["gpt-4o"], true);
     for targets in [
-        json!([{"source_id":"src_a","model":"gpt-4o"},{"source_id":"src_b","model":"gpt-4o"}]),
+        json!([{"source_id":"pc_src_a","model":"gpt-4o"},{"source_id":"pc_src_b","model":"gpt-4o"}]),
         // Shorter than before: the dropped entry must be gone, not appended to.
-        json!([{"source_id":"src_b","model":"gpt-4o"}]),
+        json!([{"source_id":"pc_src_b","model":"gpt-4o"}]),
     ] {
         let (status, _) = send(
             &state,
@@ -176,7 +220,7 @@ async fn saving_a_chain_replaces_the_previous_one_completely() {
     let (_, listed) = send(&state, "GET", "/api/v1/routes", Value::Null).await;
     assert_eq!(
         aliases(&listed[0]),
-        vec![("src_b".to_owned(), "gpt-4o".to_owned())]
+        vec![("pc_src_b".to_owned(), "gpt-4o".to_owned())]
     );
 }
 
@@ -193,8 +237,8 @@ async fn a_chain_naming_a_disabled_source_is_refused() {
         "PUT",
         "/api/v1/routes",
         json!({"alias":"main","targets":[
-            {"source_id":"src_a","model":"gpt-4o"},
-            {"source_id":"src_off","model":"gpt-4o"}
+            {"source_id":"pc_src_a","model":"gpt-4o"},
+            {"source_id":"pc_src_off","model":"gpt-4o"}
         ]}),
     )
     .await;
@@ -213,8 +257,8 @@ async fn a_duplicate_target_in_one_chain_is_refused() {
         "PUT",
         "/api/v1/routes",
         json!({"alias":"main","targets":[
-            {"source_id":"src_a","model":"gpt-4o"},
-            {"source_id":"src_a","model":"gpt-4o"}
+            {"source_id":"pc_src_a","model":"gpt-4o"},
+            {"source_id":"pc_src_a","model":"gpt-4o"}
         ]}),
     )
     .await;

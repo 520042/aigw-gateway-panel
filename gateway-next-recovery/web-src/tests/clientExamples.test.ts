@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { runInNewContext } from 'node:vm';
 import { clientExamples, clientRoutes, selectedClientRoute, shellQuote } from '../src/lib/clientExamples';
 
-const source = { id: 'source-1', name: 'Example', enabled: true, models: ['model-a'] };
+const connection = { id: 'pc-source-1', name: 'Example', enabled: true, models: ['model-a'] };
 
 // Decode only the single-quote representation emitted by shellQuote; never run a shell.
 function unquote(value: string): string {
@@ -13,24 +13,24 @@ function unquote(value: string): string {
 }
 
 describe('client routes', () => {
-  it('uses only enabled sources with nonblank models and explicit source ids', () => {
+  it('uses only enabled connections with nonblank models and explicit connection ids', () => {
     const routes = clientRoutes([
-      { ...source, models: ['model-a', 'model-a', '', '  '] },
-      { ...source, id: 'off', enabled: false },
-      { ...source, id: 'source-2', name: 'Second' },
+      { ...connection, models: ['model-a', 'model-a', '', '  '] },
+      { ...connection, id: 'off', enabled: false },
+      { ...connection, id: 'pc-source-2', name: 'Second' },
     ]);
-    expect(routes.map(route => route.model)).toEqual(['model-a@source-1', 'model-a@source-2']);
+    expect(routes.map(route => route.model)).toEqual(['model-a@pc-source-1', 'model-a@pc-source-2']);
     expect(new Set(routes.map(route => route.id)).size).toBe(2);
   });
 
   it('requires explicit selection and never substitutes a stale route', () => {
-    const routes = clientRoutes([source]);
+    const routes = clientRoutes([connection]);
     expect(selectedClientRoute(routes, '')).toBeUndefined();
     expect(selectedClientRoute(routes, routes[0].id)).toEqual(routes[0]);
-    const replacement = clientRoutes([{ ...source, id: 'replacement' }]);
+    const replacement = clientRoutes([{ ...connection, id: 'replacement' }]);
     expect(selectedClientRoute(replacement, routes[0].id)).toBeUndefined();
-    expect(selectedClientRoute(clientRoutes([{ ...source, enabled: false }]), routes[0].id)).toBeUndefined();
-    expect(selectedClientRoute(clientRoutes([{ ...source, models: ['other'] }]), routes[0].id)).toBeUndefined();
+    expect(selectedClientRoute(clientRoutes([{ ...connection, enabled: false }]), routes[0].id)).toBeUndefined();
+    expect(selectedClientRoute(clientRoutes([{ ...connection, models: ['other'] }]), routes[0].id)).toBeUndefined();
   });
 });
 

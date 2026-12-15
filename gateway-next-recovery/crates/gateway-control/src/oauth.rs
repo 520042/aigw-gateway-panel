@@ -662,6 +662,14 @@ async fn finish_authorization(
         scope: pending.scope.clone(),
         allow_private: pending.allow_private,
         token_json: pending.token_encoding == TokenEncoding::Json,
+        chat_host: None,
+        identity_host: None,
+        uid: None,
+        device_token: None,
+        refresh_extra: Default::default(),
+        client_headers: Default::default(),
+        package_auth: None,
+        package_ref: None,
     };
     let serialized = serde_json::to_string(&credential)
         .map_err(|_| ApiError::new(500, "OAUTH_CREDENTIAL_INVALID"))?;
@@ -1039,6 +1047,7 @@ mod tests {
     async fn test_context(dir: &std::path::Path) -> GatewayContext {
         GatewayContext {
             store: Arc::new(gateway_storage::Store::open(&dir.join("db.sqlite")).unwrap()),
+            data_dir: None,
             vault: Arc::new(gateway_credentials::Vault::open(&dir.join("key")).unwrap()),
             relay: gateway_relay::OpenAiRelay::new().unwrap(),
             plugins: Arc::new(gateway_plugin_registry::PluginCatalog::with_builtins()),
@@ -1048,11 +1057,16 @@ mod tests {
             trust_forwarded_host: false,
             metrics: Arc::default(),
             subscription_refresh: Arc::default(),
+            renew_backoff: Arc::default(),
+            checkin_ledger: Arc::default(),
             auth_flows: Arc::default(),
             login_flows: Arc::default(),
+            loopbacks: Arc::default(),
             // Empty catalogue: these tests exercise the compiled-in preset path,
             // which is the fallback a catalogue-less build uses.
             providers: Arc::new(gateway_plugin_registry::providers::ProviderCatalog::default()),
+            allowances: Arc::default(),
+            routing_cursors: Arc::default(),
         }
     }
 

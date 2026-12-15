@@ -8,7 +8,6 @@ use axum::{
 };
 use gateway_control::{router, GatewayContext};
 use gateway_credentials::Vault;
-use gateway_domain::{AuthKind, Source};
 use gateway_plugin_registry::PluginCatalog;
 use gateway_relay::{OpenAiRelay, SseDecoder};
 use gateway_storage::Store;
@@ -68,6 +67,7 @@ impl Harness {
         let dir = tempfile::tempdir().unwrap();
         let state = GatewayContext {
             store: Arc::new(Store::open(&dir.path().join("db.sqlite")).unwrap()),
+            data_dir: None,
             vault: Arc::new(Vault::open(&dir.path().join("key")).unwrap()),
             relay: OpenAiRelay::new().unwrap(),
             plugins: Arc::new(PluginCatalog::with_builtins()),
@@ -77,31 +77,66 @@ impl Harness {
             trust_forwarded_host: false,
             metrics: Arc::new(gateway_control::metrics::Metrics::new()),
             subscription_refresh: Arc::default(),
+            renew_backoff: Arc::default(),
+            checkin_ledger: Arc::default(),
             auth_flows: Arc::default(),
             login_flows: Arc::default(),
+            loopbacks: Arc::default(),
             // A test context has no catalogue unless the case is about one.
             providers: Arc::new(gateway_plugin_registry::providers::ProviderCatalog::default()),
+            allowances: Arc::default(),
+            routing_cursors: Arc::default(),
         };
         state
             .store
-            .save_source(
-                Source {
-                    id: "local".into(),
-                    name: "local".into(),
-                    base_url,
-                    auth_kind: AuthKind::None,
-                    plugin_id: "openai-compatible".into(),
-                    provider_id: None,
-                    enabled: true,
+            .create_provider_connection(
+                &gateway_domain::ProviderConnection {
+                    id: "pc_local".into(),
+                    provider_id: "demo".into(),
+                    display_name: "local".into(),
+                    site: None,
+                    implementation_kind: "first_party".into(),
+                    implementation_id: Some("openai-compatible".into()),
+                    package_name: None,
+                    package_version: None,
+                    package_sha256: None,
+                    execution_fingerprint: None,
+                    base_url: Some(base_url),
                     allow_private: true,
-                    is_demo: false,
-                    models: vec!["m".into()],
-                    has_secret: false,
-                    status: "untested".into(),
+                    auth_kind: "none".into(),
+                    credential_ref: None,
+                    capabilities: vec!["chat".into(), "models".into()],
+                    enabled: true,
+                    status: "ready".into(),
                     last_error: None,
+                    revision: 1,
+                    created_at: 1,
                     updated_at: 1,
+                    checkin_enabled: true,
                 },
                 None,
+            )
+            .unwrap();
+        state
+            .store
+            .replace_provider_connection_models(
+                "pc_local",
+                &[gateway_domain::ProviderConnectionModel {
+                    model: "m".into(),
+                    display_name: None,
+                    owned_by: None,
+                    context_window: None,
+                    max_output_tokens: None,
+                    modalities: vec!["text".into()],
+                    reasoning: false,
+                    free: false,
+                    rate: 0.0,
+                    cost: None,
+                    status: "available".into(),
+                    fetched_at: Some(1),
+                    first_seen_at: 1,
+                    last_seen_at: 1,
+                }],
             )
             .unwrap();
         Self {
@@ -132,7 +167,7 @@ impl Harness {
     }
 }
 fn request(stream: bool) -> Value {
-    json!({"model":"m@local","stream":stream,"max_tokens":21,"temperature":0.5,
+    json!({"model":"m@pc_local","stream":stream,"max_tokens":21,"temperature":0.5,
         "messages":[{"role":"user","name":"caller","content":"lookup 北京"}],
         "tools":[{"type":"function","function":{"name":"lookup","description":"city","strict":true,"parameters":{"type":"object","properties":{"city":{"type":"string"}},"additionalProperties":false}}}],
         "tool_choice":{"type":"function","function":{"name":"lookup"}}})

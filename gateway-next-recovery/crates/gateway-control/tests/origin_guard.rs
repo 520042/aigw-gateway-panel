@@ -23,6 +23,7 @@ fn context(dir: &Path) -> GatewayContext {
 fn context_with(dir: &Path, trust_forwarded_host: bool) -> GatewayContext {
     GatewayContext {
         store: Arc::new(Store::open(&dir.join("db.sqlite")).unwrap()),
+        data_dir: None,
         vault: Arc::new(gateway_credentials::Vault::open(&dir.join("key")).unwrap()),
         relay: gateway_relay::OpenAiRelay::new().unwrap(),
         plugins: Arc::new(gateway_plugin_registry::PluginCatalog::with_builtins()),
@@ -31,9 +32,14 @@ fn context_with(dir: &Path, trust_forwarded_host: bool) -> GatewayContext {
         trust_forwarded_host,
         metrics: Arc::new(metrics::Metrics::new()),
         subscription_refresh: Arc::default(),
+        renew_backoff: Arc::default(),
+        checkin_ledger: Arc::default(),
         auth_flows: Arc::default(),
         login_flows: Arc::default(),
+        loopbacks: Arc::default(),
         providers: Arc::new(gateway_plugin_registry::providers::ProviderCatalog::default()),
+        allowances: Arc::default(),
+        routing_cursors: Arc::default(),
     }
 }
 

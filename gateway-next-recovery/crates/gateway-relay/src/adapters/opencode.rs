@@ -86,7 +86,7 @@ fn mint_session_id() -> String {
 /// requests keep one lane session instead of minting a new one each time.
 fn canonicalize_session(signal: &str) -> String {
     let mut hasher = Sha256::new();
-    // The reference hashes four literal bytes here: `s`, `e`, `s`, `\`, `0`.
+    // The reference hashes five literal bytes here: `s`, `e`, `s`, `\`, `0`.
     // It is not a NUL escape, and the derived session id binds to these bytes.
     hasher.update(b"ses\0");
     hasher.update(signal.as_bytes());
@@ -359,7 +359,7 @@ mod tests {
 
     #[test]
     fn the_canonical_session_binds_to_the_reference_prefix_bytes() {
-        // The reference hashes `ses ` as five literal bytes; using a NUL escape
+        // The reference hashes the five literal bytes `ses\\0`; using a NUL escape
         // instead would silently derive a different session for every account.
         let expected = {
             let mut hasher = Sha256::new();

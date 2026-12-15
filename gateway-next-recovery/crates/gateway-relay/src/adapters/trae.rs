@@ -250,6 +250,7 @@ impl PlatformAdapter for Trae {
                             input_tokens: input,
                             output_tokens: output,
                             total_tokens: None,
+                            ..Default::default()
                         }),
                         ..Frame::default()
                     }));

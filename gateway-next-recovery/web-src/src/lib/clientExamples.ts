@@ -1,7 +1,6 @@
-import type { Source } from './types';
-
 export interface ClientRoute { id: string; model: string; sourceName: string }
-type RouteSource = Pick<Source, 'id' | 'name' | 'enabled' | 'models'>;
+/** Connection-shaped input; the wire id is the connection id (`pc_...`). */
+type RouteSource = { id: string; name: string; enabled: boolean; models: readonly string[] };
 
 /** Keep selection identity separate from the explicit gateway model string. */
 export function clientRoutes(sources: readonly RouteSource[]): ClientRoute[] {

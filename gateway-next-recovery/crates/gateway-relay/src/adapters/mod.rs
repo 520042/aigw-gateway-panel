@@ -199,6 +199,88 @@ pub struct PrepareRequest {
     pub extract: ExtractRule,
 }
 
+/// How a platform serves its model catalogue.
+///
+/// The shape of a catalogue differs per platform in ways a single generic GET
+/// cannot express: the path, whether it needs a signed request, whether a second
+/// call is needed for enterprise accounts, and how the ids are nested in the
+/// reply. Rather than teach every caller about each platform, the adapter answers
+/// with one of these descriptions and the relay executes it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ModelCatalogRequest {
+    /// Relative path appended to the source's base URL. May contain `{id}`, which
+    /// the relay substitutes with the value read from `identity_path`.
+    pub path: &'static str,
+    /// Query string, without the leading `?`. Literal protocol parameters only.
+    pub query: &'static str,
+    /// A body sent with the GET, in platforms that sign the body and require the
+    /// server to receive exactly what was signed. `None` is the normal case; Qoder's
+    /// model catalogue is the exception (it sends `qoder_encode("{}")`).
+    pub body: Option<CatalogBody>,
+    /// Headers the platform requires on the catalogue call. Values are fixed
+    /// protocol facts (an accept type, a client user agent), never a credential:
+    /// the profile already places the credential, and duplicating it here would
+    /// put a second copy of the secret into a header the vault path never saw.
+    pub headers: &'static [(&'static str, &'static str)],
+    /// A hop that must run first, because the signature covers a value only that
+    /// reply carries (Qoder signs with the account's uid).
+    pub identity: Option<CatalogIdentity>,
+    /// How to read the model ids out of the reply.
+    pub shape: CatalogShape,
+    /// This platform's entries carry the model name under a key other than `id`
+    /// (a display name, an alias, an upstream key), so a missing `id` is normal
+    /// rather than a malformed reply. Declared here because the adapter is the only
+    /// thing that knows its own catalogue's conventions.
+    pub tolerant: bool,
+}
+
+/// The body a catalogue GET must carry, and how to build it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CatalogBody {
+    /// Qoder's custom Base64 of the literal `{}`; its signature covers these bytes.
+    QoderEmptyJson,
+}
+
+/// The identity hop a signed catalogue call needs.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CatalogIdentity {
+    /// Path of the identity call. Normally relative to the source's base URL, but
+    /// a platform may serve it from a different host — Qoder's userinfo lives on
+    /// `openapi.qoder.sh` while chat and the catalogue live on `api1.qoder.sh`.
+    pub path: &'static str,
+    /// An optional host override, with scheme and host only. The host is still
+    /// checked by the same SSRF guard as the source's own base URL; it is a
+    /// compiled-in protocol fact, never taken from a request or a manifest.
+    pub host: Option<&'static str>,
+    /// JSON paths to the value the signature covers, tried in order.
+    ///
+    /// Qoder's userinfo returns the account id as `id`, while its login response
+    /// calls the same value `user_id`; older builds exposed `uid`. Trying all three
+    /// in order keeps the identity stable across those shapes.
+    pub value_paths: &'static [&'static str],
+}
+
+/// Where the ids live in a catalogue reply.
+///
+/// This is the transport-side copy of the plugin contract's enum: the relay must
+/// not depend on the plugin crates, so the two are kept in step by hand and by a
+/// test that reads one through the other.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CatalogShape {
+    /// `data[].id` — the OpenAI shape.
+    #[default]
+    OpenAiData,
+    /// `data.models[].id`, chat-capable entries only.
+    WorkBuddyModels,
+    /// `data[]`, each with `id`.
+    EnterpriseArray,
+    /// `chat[]` with `key` + `display_name`; the id is the display name with
+    /// whitespace removed.
+    QoderChat,
+    /// `data.categories[].models[]`, where `name` is the id.
+    RaccoonCatalog,
+}
+
 pub trait PlatformAdapter: Send + Sync {
     /// Stable id a manifest refers to.
     fn id(&self) -> &'static str;
@@ -215,6 +297,17 @@ pub trait PlatformAdapter: Send + Sync {
     /// Whether the response is newline-delimited JSON instead of SSE.
     /// Each non-empty line is one JSON value handed straight to the adapter.
     fn is_ndjson(&self) -> bool {
+        false
+    }
+
+    /// Whether this platform's wire format can carry an image part.
+    ///
+    /// Defaults to `false`, which is the honest answer for every adapter that
+    /// rebuilds the body from text: it would drop the image, and the caller
+    /// would get an answer to a different question. Such a request is refused
+    /// *before* it leaves, with `image_not_supported_by_platform`, instead of
+    /// letting the upstream answer 400 about a field it never saw.
+    fn accepts_images(&self) -> bool {
         false
     }
 
@@ -330,6 +423,24 @@ pub trait PlatformAdapter: Send + Sync {
     /// `None` for platforms with a one-shot endpoint, which is the common case.
     /// The host executes it and passes the returned id back to [`Self::build`].
     fn prepare(&self, _request: &CanonicalRequest) -> Option<PrepareRequest> {
+        None
+    }
+
+    /// Where this platform publishes its model catalogue, when this build knows.
+    ///
+    /// The generic path (`GET {base_url}/{models_path}`, reading `data[].id`) fits
+    /// OpenAI-shaped endpoints only. Several supported platforms answer a different
+    /// shape at a different path, so they say so here.
+    ///
+    /// `None` is **not** a claim that the platform has no catalogue; it means this
+    /// build has no implementation for it. The sync handler then keeps the generic
+    /// path instead of refusing: a wrong path costs one readable 404, while a
+    /// refusal would assert something about the platform that was never checked.
+    ///
+    /// Returning `Some` makes this authoritative — only the ids produced are
+    /// stored, so the adapter also owns filtering, because a raw catalogue
+    /// routinely carries embedding and image models that cannot serve a chat call.
+    fn model_catalog(&self) -> Option<ModelCatalogRequest> {
         None
     }
 

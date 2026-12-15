@@ -7,7 +7,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { PreferencesProvider } from '../src/components/Preferences';
-import { LoginDrawer } from '../src/pages/sources/LoginDrawer';
+import { LoginDrawer } from '../src/pages/providers/LoginDrawer';
 import { api, ApiError } from '../src/lib/api';
 import type { Provider } from '../src/lib/types';
 
@@ -130,5 +130,120 @@ describe('login drawer', () => {
     // platform by the browser.
     expect(image.getAttribute('src')).toBe('data:image/png;base64,iVBORw0KGgo=');
     expect(screen.queryByTestId('login-authorize')).toBeNull();
+  });
+
+  it('says a loopback login needs the gateway on this machine', async () => {
+    // Trae and the Google-based lanes declare a loopback callback, so the login can
+    // only finish when the browser and the gateway are the same computer. Without
+    // saying so, the operator opens the page on a phone and watches a login that
+    // cannot work fail with no explanation.
+    vi.spyOn(api, 'startPlatformLogin').mockResolvedValue({
+      login_id: 'l3', platform: 'apk-trae', authorize_url: 'https://www.trae.cn/authorization?state=s',
+      detail: { loopback: true, redirect_uri: 'http://127.0.0.1:51234/authorize' },
+    });
+    vi.spyOn(api, 'pollPlatformLogin').mockResolvedValue({ status: 'pending' });
+    mount();
+    await waitFor(() => expect(screen.getByTestId('login-loopback')).toBeTruthy());
+    // The declared callback is shown verbatim: it is the address the platform will
+    // send the browser to, and the one thing the operator can check.
+    expect(screen.getByTestId('login-loopback').textContent).toContain('127.0.0.1:51234/authorize');
+    // The waiting line must describe what is actually happening.
+    expect(screen.getByTestId('login-status').textContent).toContain('监听');
+  });
+
+  it('does not warn about loopback for an ordinary device flow', async () => {
+    vi.spyOn(api, 'startPlatformLogin').mockResolvedValue({
+      login_id: 'l4', platform: 'wb-gateway', authorize_url: 'https://copilot.tencent.com/login',
+      detail: { user_code: 'ABCD-1234' },
+    });
+    vi.spyOn(api, 'pollPlatformLogin').mockResolvedValue({ status: 'pending' });
+    mount();
+    await waitFor(() => expect(screen.getByTestId('login-user-code')).toBeTruthy());
+    expect(screen.queryByTestId('login-loopback')).toBeNull();
+  });
+
+  it('offers a paste field so a loopback login can finish from another machine', async () => {
+    // The redirect goes to 127.0.0.1:<port>, which only reaches the gateway when the
+    // browser is on the same machine. On a server the operator's address bar still
+    // holds the callback, so the drawer must offer a way to hand it over — otherwise
+    // the only honest advice is "paste a credential instead".
+    vi.spyOn(api, 'startPlatformLogin').mockResolvedValue({
+      login_id: 'l5', platform: 'apk-trae', authorize_url: 'https://www.trae.cn/authorization?state=s',
+      detail: { loopback: true, redirect_uri: 'http://127.0.0.1:51234/authorize' },
+    });
+    vi.spyOn(api, 'pollPlatformLogin').mockResolvedValue({ status: 'pending' });
+    const submit = vi.spyOn(api, 'submitLoginCallback').mockResolvedValue({ status: 'received', poll_after_ms: 0 });
+    mount();
+    await waitFor(() => expect(screen.getByTestId('login-paste-form')).toBeTruthy());
+
+    fireEvent.change(screen.getByTestId('login-callback-url'), {
+      target: { value: 'http://127.0.0.1:51234/authorize?refreshToken=t&state=s' },
+    });
+    fireEvent.click(screen.getByTestId('login-paste-submit'));
+    await waitFor(() => expect(submit).toHaveBeenCalledWith('l5', 'http://127.0.0.1:51234/authorize?refreshToken=t&state=s'));
+    // Delivering the callback is not the login: the poll still has to exchange it, so
+    // the drawer must say it is finishing rather than claim success.
+    await waitFor(() => expect(screen.getByTestId('login-paste-note')).toBeTruthy());
+    expect(screen.getByTestId('login-paste-note').textContent).toContain('正在换取凭据');
+  });
+
+  it('reports an ignored paste instead of pretending it replaced the callback', async () => {
+    vi.spyOn(api, 'startPlatformLogin').mockResolvedValue({
+      login_id: 'l6', platform: 'apk-trae', authorize_url: 'https://www.trae.cn/authorization?state=s',
+      detail: { loopback: true, redirect_uri: 'http://127.0.0.1:51234/authorize' },
+    });
+    vi.spyOn(api, 'pollPlatformLogin').mockResolvedValue({ status: 'pending' });
+    vi.spyOn(api, 'submitLoginCallback').mockResolvedValue({ status: 'already_received' });
+    mount();
+    await waitFor(() => expect(screen.getByTestId('login-paste-form')).toBeTruthy());
+    fireEvent.change(screen.getByTestId('login-callback-url'), {
+      target: { value: 'http://127.0.0.1:51234/authorize?code=second&state=s' },
+    });
+    fireEvent.click(screen.getByTestId('login-paste-submit'));
+    await waitFor(() => expect(screen.getByTestId('login-paste-note')).toBeTruthy());
+    expect(screen.getByTestId('login-paste-note').textContent).toContain('不会覆盖');
+  });
+
+  it('does not offer a paste field for a login with no loopback redirect', async () => {
+    vi.spyOn(api, 'startPlatformLogin').mockResolvedValue({
+      login_id: 'l7', platform: 'wb-gateway', authorize_url: 'https://copilot.tencent.com/login',
+      detail: { user_code: 'ABCD-1234' },
+    });
+    vi.spyOn(api, 'pollPlatformLogin').mockResolvedValue({ status: 'pending' });
+    mount();
+    await waitFor(() => expect(screen.getByTestId('login-user-code')).toBeTruthy());
+    // There is no local redirect to paste, so the field would be a dead end.
+    expect(screen.queryByTestId('login-paste-form')).toBeNull();
+  });
+
+  it('collects a method\'s prompts before starting, and sends the answers as inputs', async () => {
+    // An enterprise sign-in asks for the instance host first (magpie's prompts).
+    // The flow must not start until the operator answers; the answer rides on the
+    // start request as inputs, exactly as magpie hands it to authorize(inputs).
+    const start = vi.spyOn(api, 'startPlatformLogin').mockResolvedValue({
+      login_id: 'l8', platform: 'qoder-cn', authorize_url: 'https://acme.vpc.qoder.com.cn/device/selectAccounts',
+    });
+    vi.spyOn(api, 'pollPlatformLogin').mockResolvedValue({ status: 'pending' });
+    const enterprise: Provider = {
+      ...provider, id: 'qoder-cn', plugin_id: 'qoder',
+      methods: [{
+        id: 'vpc', kind: 'device', available: true,
+        label: { default: 'VPC' },
+        prompts: [{ key: 'vpc', kind: 'text', label: { default: 'Enterprise VPC instance' }, placeholder: 'acme' }],
+      }],
+    };
+    render(<PreferencesProvider>
+      <LoginDrawer provider={enterprise} method="vpc" name="acct" onClose={vi.fn()} onAuthorized={vi.fn()} />
+    </PreferencesProvider>);
+    // The prompt form is up and the flow has NOT started.
+    await waitFor(() => expect(screen.getByTestId('login-prompt-form')).toBeTruthy());
+    expect(start).not.toHaveBeenCalled();
+    const submit = screen.getByTestId('login-prompt-submit') as HTMLButtonElement;
+    expect(submit.disabled).toBe(true);
+    fireEvent.change(screen.getByTestId('login-prompt-vpc'), { target: { value: 'acme' } });
+    expect((screen.getByTestId('login-prompt-submit') as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(screen.getByTestId('login-prompt-submit'));
+    await waitFor(() => expect(start).toHaveBeenCalled());
+    expect(start.mock.calls[0][0]).toMatchObject({ platform: 'qoder-cn', method: 'vpc', inputs: { vpc: 'acme' } });
   });
 });

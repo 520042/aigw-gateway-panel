@@ -1,0 +1,104 @@
+# Qoder Teams（团队版）—— 与 qoder-cn 同一组账号/主机/client id，但授权页走
+# 组织管理域 qoder.com.cn（邀请与 SSO 指向那里）。包源码 SITES["qoder-team"]：
+# orgLabel:true —— 账号按 userinfo 的 organization 加后缀，与同人的个人账号分开。
+# 登录方法与包一致：设备 / PAT / 企业 VPC / 企业专属域（vpcDomain 分支同样生效）。
+id = "qoder-team"
+name = { default = "Qoder Teams（团队版）" }
+group = "client"
+login = "device"
+base_url = "https://gateway.qoder.com.cn"
+login_url = "https://qoder.com.cn/"
+plugin_id = "qoder"
+models_identity_host = "https://openapi.qoder.com.cn"
+
+models = [
+  "ultimate",
+  "performance",
+  "efficient",
+  "lite",
+]
+static_models = true
+
+[login_params]
+authorize_endpoint = "https://qoder.com.cn/device/selectAccounts"
+client_id = "e883ade2-e6e3-4d6d-adf7-f92ceff5fdcb"
+token_endpoint = "https://openapi.qoder.com.cn/api/v1/deviceToken/poll"
+body_encoding = "query"
+pending = "status404"
+pkce = true
+poll_method = "get"
+poll_field = ""
+job_token_endpoint = "https://openapi.qoder.com.cn/api/v1/me/jobToken"
+refresh_endpoint = "https://openapi.qoder.com.cn/api/v1/jobToken/refresh"
+pat_exchange_endpoint = "https://openapi.qoder.com.cn/api/v1/jobToken/exchange"
+device_refresh_endpoint = "https://openapi.qoder.com.cn/api/v1/deviceToken/refresh"
+device_chat_fallback = true
+
+[[methods]]
+id = "device"
+kind = "device"
+label = { default = "Sign in with Qoder Teams", translations = { "zh-CN" = "使用 Qoder Teams 登录" } }
+
+[[methods]]
+id = "pat"
+kind = "password"
+label = { default = "Sign in with Qoder Teams PAT", translations = { "zh-CN" = "使用 Qoder Teams PAT 登录" } }
+
+[methods.params]
+pat_exchange_endpoint = "https://openapi.qoder.com.cn/api/v1/jobToken/exchange"
+refresh_endpoint = "https://openapi.qoder.com.cn/api/v1/jobToken/refresh"
+client_id = "e883ade2-e6e3-4d6d-adf7-f92ceff5fdcb"
+
+[[methods]]
+id = "vpc"
+kind = "device"
+label = { default = "Sign in with Qoder Teams Enterprise (VPC)", translations = { "zh-CN" = "使用 Qoder Teams 企业版（VPC 实例）登录" } }
+
+[[methods.prompts]]
+key = "vpc"
+kind = "text"
+label = { default = "Enterprise VPC instance: its name or address", translations = { "zh-CN" = "企业 VPC 实例：实例名或地址（<实例>.vpc.qoder.com.cn）" } }
+placeholder = "acme 或 acme.vpc.qoder.com.cn"
+
+[methods.params]
+authorize_endpoint = "https://qoder.com.cn/device/selectAccounts"
+client_id = "e883ade2-e6e3-4d6d-adf7-f92ceff5fdcb"
+token_endpoint = "https://openapi.qoder.com.cn/api/v1/deviceToken/poll"
+body_encoding = "query"
+pending = "status404"
+pkce = true
+poll_method = "get"
+poll_field = ""
+job_token_endpoint = "https://openapi.qoder.com.cn/api/v1/me/jobToken"
+refresh_endpoint = "https://openapi.qoder.com.cn/api/v1/jobToken/refresh"
+device_refresh_endpoint = "https://openapi.qoder.com.cn/api/v1/deviceToken/refresh"
+device_chat_fallback = true
+host_rule = "vpc"
+host_rule_domain = "vpc.qoder.com.cn"
+
+[[methods]]
+id = "dedicated"
+kind = "device"
+label = { default = "Sign in with Qoder Teams Enterprise dedicated domain", translations = { "zh-CN" = "使用 Qoder Teams 企业版专属域登录" } }
+
+[[methods.prompts]]
+key = "dedicated"
+kind = "text"
+label = { default = "Enterprise dedicated domain (as set in Qoder IDE)", translations = { "zh-CN" = "企业版专属域地址（Qoder IDE 设置里的那个）" } }
+placeholder = "your-corp.rdc.aliyuncs.com 或 https://your-corp.rdc.aliyuncs.com"
+
+[methods.params]
+authorize_endpoint = "https://qoder.com.cn/device/selectAccounts"
+client_id = "e883ade2-e6e3-4d6d-adf7-f92ceff5fdcb"
+token_endpoint = "https://openapi.qoder.com.cn/api/v1/deviceToken/poll"
+body_encoding = "query"
+pending = "status404"
+pkce = true
+poll_method = "get"
+poll_field = ""
+job_token_endpoint = "https://openapi.qoder.com.cn/api/v1/me/jobToken"
+refresh_endpoint = "https://openapi.qoder.com.cn/api/v1/jobToken/refresh"
+device_refresh_endpoint = "https://openapi.qoder.com.cn/api/v1/deviceToken/refresh"
+device_chat_fallback = true
+host_rule = "dedicated"
+host_rule_client_id = "f5a7f67c-11a8-491e-8b8e-a07f2d0df4b7"

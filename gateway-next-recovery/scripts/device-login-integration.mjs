@@ -15,7 +15,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -23,6 +23,10 @@ import { randomBytes } from 'node:crypto';
 const exe = process.argv[2];
 assert.ok(exe, 'Pass the freshly built gatewayd executable');
 const dir = await mkdtemp(join(tmpdir(), 'gateway-login-'));
+// An explicit empty catalogue keeps the post-login attach deterministic: no
+// provider entry means no source, and no sync request can leave the machine.
+const providerDir = join(dir, 'providers');
+await mkdir(providerDir, { recursive: true });
 const adminToken = randomBytes(32).toString('hex');
 const children = new Set();
 let checks = 0;
@@ -144,6 +148,20 @@ const platform = createServer((req, res) => {
     res.setHeader('content-type', 'application/json');
     return res.end(JSON.stringify({ data: { accessToken: token, domain: 'www.workbuddy.cn' } }));
   }
+  // The same simulated platform also serves a catalogue and one completion, so
+  // a login can be followed through to a real gateway call in this one run.
+  if (url.pathname === '/v1/models' && req.method === 'GET') {
+    res.setHeader('content-type', 'application/json');
+    return res.end(JSON.stringify({ object: 'list', data: [{ id: 'sim-model', object: 'model' }] }));
+  }
+  if (url.pathname === '/v1/chat/completions' && req.method === 'POST') {
+    res.setHeader('content-type', 'application/json');
+    return res.end(JSON.stringify({
+      id: 'chatcmpl-sim', object: 'chat.completion', created: 1, model: 'sim-model',
+      choices: [{ index: 0, message: { role: 'assistant', content: 'sim-ok' }, finish_reason: 'stop' }],
+      usage: { prompt_tokens: 2, completion_tokens: 2, total_tokens: 4 },
+    }));
+  }
   res.statusCode = 404;
   res.end('{}');
   });
@@ -159,27 +177,32 @@ try {
   // Point the connector at the simulated platform by overriding DNS-free config:
   // the gateway reads the endpoints from the connector constants, so the test
   // reaches the real flow through the same code path and only the host differs.
-  const child = spawn(exe, [
+  const gatewayArgs = [
     '--port', String(port), '--data-dir', join(dir, 'data'), '--key-file', join(dir, 'key'),
-  ], {
-    env: {
-      ...process.env,
-      GATEWAY_ADMIN_TOKEN: adminToken,
-      // Test hook: the connector's endpoints are constants, so the simulated
-      // platform is reached by overriding the two base URLs.
-      GATEWAY_LOGIN_PLATFORM_BASE: `http://127.0.0.1:${platformPort}`,
-    },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  children.add(child);
-  let output = '';
-  child.stdout.on('data', b => (output += b));
-  child.stderr.on('data', b => (output += b));
-  for (let i = 0; i < 200; i++) {
-    if (child.exitCode !== null) throw new Error(output);
-    try { if ((await fetch(base + '/healthz')).ok) break; } catch { /* wait */ }
-    await new Promise(r => setTimeout(r, 80));
+    '--provider-dir', providerDir,
+  ];
+  const gatewayEnv = {
+    ...process.env,
+    GATEWAY_ADMIN_TOKEN: adminToken,
+    // Test hook: the connector's endpoints are constants, so the simulated
+    // platform is reached by overriding the two base URLs.
+    GATEWAY_LOGIN_PLATFORM_BASE: `http://127.0.0.1:${platformPort}`,
+  };
+  let child;
+  async function launch() {
+    const next = spawn(exe, gatewayArgs, { env: gatewayEnv, stdio: ['ignore', 'pipe', 'pipe'] });
+    children.add(next);
+    let output = '';
+    next.stdout.on('data', b => (output += b));
+    next.stderr.on('data', b => (output += b));
+    for (let i = 0; i < 200; i++) {
+      if (next.exitCode !== null) throw new Error(output);
+      try { if ((await fetch(base + '/healthz')).ok) return next; } catch { /* wait */ }
+      await new Promise(r => setTimeout(r, 80));
+    }
+    throw new Error(output);
   }
+  child = await launch();
   const admin = { 'x-gateway-admin': adminToken, 'content-type': 'application/json' };
   const api = async (path, method = 'GET', body) => {
     const response = await fetch(base + '/api/v1' + path, {
@@ -200,7 +223,17 @@ try {
 
   // 2. Starting the flow returns a URL on the platform's own origin. The gateway
   //    never drives a browser, so the URL is the operator's to open.
-  const started = await api('/subscriptions/login', 'POST', { platform: 'workbuddy', name: 'WorkBuddy 账号' });
+  // A named method that does not exist is refused, not silently mapped to the
+  // primary one. The connector exposes the stable method id `device`.
+  const badMethod = await api('/subscriptions/login', 'POST', {
+    platform: 'workbuddy', name: 'wrong method', method: 'no-such-method',
+  });
+  assert.equal(badMethod.status, 400, JSON.stringify(badMethod.value));
+  assert.equal(badMethod.value.error.code, 'LOGIN_METHOD_UNSUPPORTED');
+  pass('an unknown login method is refused');
+  const started = await api('/subscriptions/login', 'POST', {
+    platform: 'workbuddy', name: 'WorkBuddy 账号', method: 'device',
+  });
   assert.equal(started.status, 200, JSON.stringify(started.value));
   assert.equal(started.value.platform, 'workbuddy');
   assert.ok(
@@ -237,7 +270,15 @@ try {
   assert.equal(accounts.length, 1, JSON.stringify(accounts));
   assert.equal(accounts[0].platform, 'workbuddy');
   assert.equal(accounts[0].name, 'WorkBuddy 账号');
-  pass('the finished login becomes exactly one account');
+  // The login succeeded, but with no provider entry there is nothing to attach
+  // the account to. That must be a named outcome, not `null` and not a fake
+  // "synced": the operator needs to know the account is saved but unusable.
+  const sync = authorized.value.account?.model_sync;
+  assert.ok(sync, 'model_sync must never be null');
+  assert.equal(sync.status, 'unavailable', JSON.stringify(sync));
+  assert.equal(sync.error_code, 'SOURCE_ATTACH_UNAVAILABLE', JSON.stringify(sync));
+  assert.equal((await api('/sources')).value.length, 0, 'no provider entry means no source');
+  pass('a successful login reports an un-attachable account instead of a null sync');
 
   // 6. The grant is consumed: a replayed poll cannot mint a second account.
   const replay = await api(`/subscriptions/login/${started.value.login_id}`);
@@ -245,11 +286,15 @@ try {
   assert.equal((await api('/subscriptions')).value.length, 1);
   pass('a replayed poll is refused instead of minting a second account');
 
-  // 7. The account is usable as a pool member like any other, which is the whole
-  //    point of storing it here rather than hand-copying a token.
+  // 7. The account backs a local source. The same simulated platform serves a
+  //    catalogue and one completion, so this run covers the whole closed loop:
+  //    login → account → source → catalogue → /v1/models → chat → restart.
+  //    `allow_private` is an explicit test-fixture choice, not a product default:
+  //    a real provider is public and the login-created source keeps it false.
+  const platformBase = `http://127.0.0.1:${platformPort}`;
   const source = await api('/sources', 'POST', {
-    name: 'workbuddy via login', base_url: 'https://copilot.tencent.com',
-    auth_kind: 'none', enabled: true, allow_private: false, models: ['auto'],
+    name: 'workbuddy via login', base_url: `${platformBase}/v1`,
+    auth_kind: 'none', enabled: true, allow_private: true, models: ['auto'],
     plugin_id: 'openai-compatible',
   });
   assert.equal(source.status, 201, JSON.stringify(source.value));
@@ -258,9 +303,47 @@ try {
   });
   assert.equal(linked.status, 200, JSON.stringify(linked.value));
   assert.equal(linked.value.auth_kind, 'bearer', 'the account supplies the credential');
-  pass('the account obtained by logging in can back a source');
+  const synced = await api(`/sources/${source.value.id}/sync`, 'POST', {});
+  assert.equal(synced.status, 200, JSON.stringify(synced.value));
+  assert.ok(synced.value.models.includes('sim-model'), JSON.stringify(synced.value));
+  pass('the account obtained by logging in backs a source and syncs its catalogue');
 
-  // 8. A login flow can be abandoned without creating anything.
+  const key = await api('/keys', 'POST', { label: 'login loop' });
+  assert.equal(key.status, 201, JSON.stringify(key.value));
+  const gatewayKey = key.value.token;
+  const client = async (path, body, method = 'POST') => {
+    const response = await fetch(base + path, {
+      method,
+      headers: { authorization: `Bearer ${gatewayKey}`, 'content-type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const text = await response.text();
+    return { status: response.status, value: text ? JSON.parse(text) : null };
+  };
+  const callThroughGateway = async () => {
+    const models = await client('/v1/models', undefined, 'GET');
+    assert.equal(models.status, 200, JSON.stringify(models.value));
+    assert.ok(models.value.data.some(model => model.id === `sim-model@${source.value.id}`), JSON.stringify(models.value));
+    const chat = await client('/v1/chat/completions', {
+      model: `sim-model@${source.value.id}`,
+      messages: [{ role: 'user', content: 'loop' }],
+    });
+    assert.equal(chat.status, 200, JSON.stringify(chat.value));
+    assert.equal(chat.value.choices[0].message.content, 'sim-ok');
+  };
+  await callThroughGateway();
+  pass('login → source → catalogue → /v1/models → chat runs end to end');
+
+  // 8. Restart on the same data directory: the account, source, key and catalogue
+  //    must survive, and the same call must still work.
+  child.kill();
+  await new Promise(resolve => child.once('exit', resolve));
+  child = await launch();
+  await callThroughGateway();
+  pass('the same closed loop survives a restart');
+
+  // 9. A login flow can be abandoned without creating anything.
+  // 9. A login flow can be abandoned without creating anything.
   const second = await api('/subscriptions/login', 'POST', { platform: 'workbuddy', name: 'abandoned' });
   assert.equal(second.status, 200);
   assert.equal((await api(`/subscriptions/login/${second.value.login_id}`, 'DELETE')).status, 200);
@@ -268,7 +351,7 @@ try {
   assert.equal((await api('/subscriptions')).value.length, 1, 'cancelling must not create an account');
   pass('an abandoned login can be cancelled and leaves no account');
 
-  // 9. Cline uses the standard device flow but needs a second exchange: its API
+  // 10. Cline uses the standard device flow but needs a second exchange: its API
   //    rejects a WorkOS token, so the gateway registers the pair at Cline's own
   //    endpoint during the login rather than leaving it as a later fix-up.
   const clineStart = await api('/subscriptions/login', 'POST', { platform: 'cline', name: 'Cline 账号' });
@@ -300,7 +383,7 @@ try {
   assert.ok(clineAccount, JSON.stringify(afterCline));
   pass('a finished Cline login creates an account of its own platform');
 
-  // 10. A platform this build does not implement is still refused.
+  // 11. A platform this build does not implement is still refused.
   const other = await api('/subscriptions/login', 'POST', { platform: 'some_future_platform', name: 'x' });
   assert.equal(other.status, 400);
   assert.equal(other.value.error.code, 'PLATFORM_UNSUPPORTED');

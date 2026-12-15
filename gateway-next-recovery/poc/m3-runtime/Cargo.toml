@@ -1,0 +1,15 @@
+[package]
+name = "m3-runtime-poc"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# This is a standalone spike. It deliberately opts out of the product workspace
+# so QuickJS is not a release dependency of gatewayd.
+[workspace]
+
+[dependencies]
+rquickjs = "0.14"
+serde_json = "1"
+flate2 = "1"
+tar = "0.4"

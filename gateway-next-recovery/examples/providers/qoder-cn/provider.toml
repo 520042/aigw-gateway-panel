@@ -1,0 +1,125 @@
+# Qoder 国内版（qoder.cn）—— 与国际版是两套账号和端点，绝不通用。
+#
+# 依据 opencode-qoder-auth 0.2.84 SITES["qoder-cn"]（逐行读包源码，见
+# QODER-PLUGIN-MATRIX.md）：
+#   web        https://qoder.cn          （CLI @qodercn-ai/qoderclicn 的授权页）
+#   openapi    https://openapi.qoder.com.cn
+#   gateway    https://gateway.qoder.com.cn
+#   client_id  e883ade2-e6e3-4d6d-adf7-f92ceff5fdcb（CN CLI 生产值）
+#   redirect   空 —— CN 的 CLI 不带 redirect_uri（旧稿的 qoder-work-cn:// 已废）
+#   deviceChat true —— job 交换 4xx 是正常分支：设备令牌直接当 chat 令牌
+# 四个登录方法与包一致：设备 / PAT / 企业 VPC 实例 / 企业专属域。
+id = "qoder-cn"
+name = { default = "Qoder 国内版（qoder.cn）" }
+group = "client"
+login = "device"
+base_url = "https://gateway.qoder.com.cn"
+login_url = "https://qoder.cn/"
+plugin_id = "qoder"
+models_identity_host = "https://openapi.qoder.com.cn"
+
+# Model ids as the vendor serves them (reference `plugin-providers.json`:
+# qoder-cn has 14). The plan tiers' display names are not ids.
+models = [
+  "fast",
+  "qmodel_latest",
+  "qmodel_38max",
+  "qfmodel",
+  "mmodel_latest",
+  "jmodel",
+  "dmodel",
+  "dfmodel",
+  "gmodel_latest",
+  "gmodel",
+  "gfmodel",
+  "kmodel_latest",
+  "kmodel",
+  "mmodel",
+]
+static_models = true
+
+[login_params]
+authorize_endpoint = "https://qoder.cn/device/selectAccounts"
+client_id = "e883ade2-e6e3-4d6d-adf7-f92ceff5fdcb"
+token_endpoint = "https://openapi.qoder.com.cn/api/v1/deviceToken/poll"
+body_encoding = "query"
+pending = "status404"
+pkce = true
+poll_method = "get"
+poll_field = ""
+job_token_endpoint = "https://openapi.qoder.com.cn/api/v1/me/jobToken"
+refresh_endpoint = "https://openapi.qoder.com.cn/api/v1/jobToken/refresh"
+pat_exchange_endpoint = "https://openapi.qoder.com.cn/api/v1/jobToken/exchange"
+device_refresh_endpoint = "https://openapi.qoder.com.cn/api/v1/deviceToken/refresh"
+# CN 的 CLI 从不换 job token：交换被拒（4xx）时设备令牌就是 chat 令牌。
+device_chat_fallback = true
+
+[[methods]]
+id = "device"
+kind = "device"
+label = { default = "Sign in with Qoder CN", translations = { "zh-CN" = "使用 Qoder CN 登录" } }
+
+[[methods]]
+id = "pat"
+kind = "password"
+label = { default = "Sign in with Qoder CN PAT", translations = { "zh-CN" = "使用 Qoder CN PAT 登录" } }
+
+[methods.params]
+pat_exchange_endpoint = "https://openapi.qoder.com.cn/api/v1/jobToken/exchange"
+refresh_endpoint = "https://openapi.qoder.com.cn/api/v1/jobToken/refresh"
+client_id = "e883ade2-e6e3-4d6d-adf7-f92ceff5fdcb"
+
+[[methods]]
+id = "vpc"
+kind = "device"
+label = { default = "Sign in with Qoder CN Enterprise (VPC)", translations = { "zh-CN" = "使用 Qoder CN 企业版（VPC 实例）登录" } }
+
+[[methods.prompts]]
+key = "vpc"
+kind = "text"
+label = { default = "Enterprise VPC instance: its name or address", translations = { "zh-CN" = "企业 VPC 实例：实例名或地址（<实例>.vpc.qoder.com.cn）" } }
+placeholder = "acme 或 acme.vpc.qoder.com.cn"
+
+[methods.params]
+authorize_endpoint = "https://qoder.cn/device/selectAccounts"
+client_id = "e883ade2-e6e3-4d6d-adf7-f92ceff5fdcb"
+token_endpoint = "https://openapi.qoder.com.cn/api/v1/deviceToken/poll"
+body_encoding = "query"
+pending = "status404"
+pkce = true
+poll_method = "get"
+poll_field = ""
+job_token_endpoint = "https://openapi.qoder.com.cn/api/v1/me/jobToken"
+refresh_endpoint = "https://openapi.qoder.com.cn/api/v1/jobToken/refresh"
+device_refresh_endpoint = "https://openapi.qoder.com.cn/api/v1/deviceToken/refresh"
+device_chat_fallback = true
+host_rule = "vpc"
+host_rule_domain = "vpc.qoder.com.cn"
+
+[[methods]]
+id = "dedicated"
+kind = "device"
+label = { default = "Sign in with Qoder CN Enterprise dedicated domain", translations = { "zh-CN" = "使用 Qoder CN 企业版专属域登录" } }
+
+[[methods.prompts]]
+key = "dedicated"
+kind = "text"
+label = { default = "Enterprise dedicated domain (as set in Qoder IDE)", translations = { "zh-CN" = "企业版专属域地址（Qoder IDE 设置里的那个）" } }
+placeholder = "your-corp.rdc.aliyuncs.com 或 https://your-corp.rdc.aliyuncs.com"
+
+[methods.params]
+authorize_endpoint = "https://qoder.cn/device/selectAccounts"
+client_id = "e883ade2-e6e3-4d6d-adf7-f92ceff5fdcb"
+token_endpoint = "https://openapi.qoder.com.cn/api/v1/deviceToken/poll"
+body_encoding = "query"
+pending = "status404"
+pkce = true
+poll_method = "get"
+poll_field = ""
+job_token_endpoint = "https://openapi.qoder.com.cn/api/v1/me/jobToken"
+refresh_endpoint = "https://openapi.qoder.com.cn/api/v1/jobToken/refresh"
+device_refresh_endpoint = "https://openapi.qoder.com.cn/api/v1/deviceToken/refresh"
+device_chat_fallback = true
+host_rule = "dedicated"
+# 专属域用 IDE 的生产 client id（包源码 DEDICATED_CLIENT）。
+host_rule_client_id = "f5a7f67c-11a8-491e-8b8e-a07f2d0df4b7"

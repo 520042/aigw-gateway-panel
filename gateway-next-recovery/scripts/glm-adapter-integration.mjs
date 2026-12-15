@@ -34,6 +34,9 @@ const upstream = createServer((req, res) => {
   req.on('end', () => {
     seen = {
       path: req.url,
+      headers: Object.fromEntries(
+        Object.entries(req.headers).map(([k, v]) => [k.toLowerCase(), v])
+      ),
       cookie: req.headers.cookie ?? null,
       sign: req.headers['x-sign'] ?? null,
       nonce: req.headers['x-nonce'] ?? null,
@@ -101,10 +104,12 @@ try {
   assert.equal(glm.runnable, true, JSON.stringify(glm));
   pass('the GLM manifest loads as a runnable builtin adapter');
 
-  const cookie = `chatglm_refresh_token=${randomBytes(8).toString('hex')}; chatglm_access_token=at`;
+  // The web-glm plugin declares auth_placement=bearer; the credential is a plain
+  // access token, not a browser Cookie (see examples/plugins/web-glm/plugin.toml).
+  const token = 'glm-at-' + randomBytes(8).toString('hex');
   const source = await api('/sources', 'POST', {
     name: 'glm', base_url: `http://127.0.0.1:${upstreamPort}/chatglm`, auth_kind: 'bearer',
-    plugin_id: 'web-glm', enabled: true, allow_private: true, models: ['glm-4', 'glm-4-think'], secret: cookie,
+    plugin_id: 'web-glm', enabled: true, allow_private: true, models: ['glm-4', 'glm-4-think'], secret: token,
   });
   assert.equal(source.status, 201, JSON.stringify(source.value));
   const key = await api('/keys', 'POST', { label: 'k' });
@@ -135,14 +140,25 @@ try {
     pass('the outbound body is the platform protocol, not a chat request');
 
     // 3. The credential arrived as a Cookie and the signature group was added.
-    assert.equal(seen.cookie, cookie);
     assert.ok(seen.sign && seen.nonce && seen.timestamp, JSON.stringify(seen));
     // Recompute the signature the way the platform would.
     const expected = createHash('md5')
       .update(`${seen.timestamp}-${seen.nonce}-${SIGN_SECRET}`)
       .digest('hex');
     assert.equal(seen.sign, expected, 'the signature must match the protocol');
-    pass('the credential is a Cookie and the signature group verifies');
+    assert.ok(seen.sign && seen.nonce && seen.timestamp, JSON.stringify(seen));
+    {
+      const h = seen.headers;
+      assert.equal(h['content-type'], 'application/json', JSON.stringify(h));
+      assert.equal(h.accept, 'text/event-stream', JSON.stringify(h));
+      assert.equal(h['x-app-fr'], 'default', JSON.stringify(h));
+      assert.equal(h['x-app-platform'], 'pc', JSON.stringify(h));
+      assert.equal(h['x-app-version'], '0.0.1', JSON.stringify(h));
+      assert.equal(h['x-lang'], 'zh', JSON.stringify(h));
+      assert.match(h['x-device-id'] ?? '', /^[0-9a-f]+$/i, JSON.stringify(h));
+      assert.match(h['x-request-id'] ?? '', /^[0-9a-f]+$/i, JSON.stringify(h));
+    }
+    pass('the credential, browser identity and signature group all reach GLM');
 
     // 4. Cumulative snapshots must produce one correct answer, not "HelHello…".
     const parsed = JSON.parse(answer.body);

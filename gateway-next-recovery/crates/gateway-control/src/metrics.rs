@@ -46,6 +46,28 @@ pub struct Metrics {
     /// Correctness here is worth more than shaving a lock, because a wrong
     /// in-flight count is invisible to the operator until it misleads them.
     models: Mutex<std::collections::HashMap<String, ModelLoad>>,
+    /// Vendor-reported load per model, as `(percent, reported_at)`.
+    ///
+    /// A plugin reports it through `input.magpie.load`; a report older than
+    /// [`LOAD_FRESH_MS`] is unknown again, which is magpie's own rule and stops a
+    /// stopped plugin from pinning a model behind the busy threshold forever.
+    reported: Mutex<std::collections::HashMap<String, (u16, u64)>>,
+}
+
+/// How long a reported load counts, matching magpie's five minutes.
+pub const LOAD_FRESH_MS: u64 = 5 * 60 * 1000;
+
+/// The percent at which a reported load counts as busy. `0` disables the rule,
+/// which is the default: a gateway without reports behaves exactly as before.
+///
+/// Read per call rather than cached so an operator can change it without a
+/// rebuild, and because a plan runs once per request, not once per member.
+pub fn busy_threshold() -> u16 {
+    std::env::var("GATEWAY_BUSY_LOAD_PERCENT")
+        .ok()
+        .and_then(|value| value.trim().parse::<u32>().ok())
+        // Anything past the sanity cap is the cap, not an invalid value.
+        .map_or(0, |value| value.min(10_000) as u16)
 }
 
 impl Default for Metrics {
@@ -80,7 +102,63 @@ impl Metrics {
             requests_cancelled: AtomicU64::new(0),
             plugin_unavailable: AtomicU64::new(0),
             models: Mutex::new(std::collections::HashMap::new()),
+            reported: Mutex::new(std::collections::HashMap::new()),
         }
+    }
+
+    /// Record what a plugin says about a model's vendor-side load.
+    ///
+    /// The value is a percent of what the vendor serves at once; a vendor that
+    /// queues reports past 100 (200 is twice that). Clamped to 0..=10000, the
+    /// same sanity cap magpie applies.
+    pub fn report_load(&self, model: &str, percent: i64) {
+        let clamped = percent.clamp(0, 10_000) as u16;
+        let mut reported = self.reported.lock().unwrap_or_else(PoisonError::into_inner);
+        reported.insert(
+            model.to_ascii_lowercase(),
+            (clamped, gateway_domain::now_ms()),
+        );
+    }
+
+    /// Forget a model's load: the vendor said it is unknown again.
+    pub fn clear_load(&self, model: &str) {
+        let mut reported = self.reported.lock().unwrap_or_else(PoisonError::into_inner);
+        reported.remove(&model.to_ascii_lowercase());
+    }
+
+    /// Apply one `input.magpie.load` report: `{loads: {model: percent|null}}`.
+    ///
+    /// The provider and account fields are accepted and ignored: our seat is one
+    /// account already, so a provider-level report is the right granularity.
+    /// Anything malformed is dropped — a report is observability, never a reason
+    /// to fail a request.
+    pub fn apply_report(&self, report: &serde_json::Value) {
+        let Some(loads) = report.get("loads").and_then(serde_json::Value::as_object) else {
+            return;
+        };
+        for (model, value) in loads {
+            match value {
+                serde_json::Value::Null => self.clear_load(model),
+                serde_json::Value::Number(number) => {
+                    if let Some(percent) = number.as_i64() {
+                        self.report_load(model, percent);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// A model's load, when a report is fresh. Unknown is `None`, never 0.
+    ///
+    /// `model@256k` goes by its model's report unless it has one of its own,
+    /// which is how magpie treats context-suffixed names.
+    pub fn load_of(&self, model: &str, now: u64) -> Option<u16> {
+        let key = model.to_ascii_lowercase();
+        let base = key.split('@').next().unwrap_or(&key).to_owned();
+        let reported = self.reported.lock().unwrap_or_else(PoisonError::into_inner);
+        let (percent, at) = reported.get(&key).or_else(|| reported.get(&base))?;
+        (now.saturating_sub(*at) <= LOAD_FRESH_MS).then_some(*percent)
     }
 
     fn bump(counter: &AtomicU64) {
@@ -201,7 +279,7 @@ pub fn escape_label(value: &str) -> String {
 ///
 /// The only labels are model names, which the operator chose. No key, prompt,
 /// upstream body or credential can reach this output.
-pub fn render(metrics: &Metrics, sources: usize, enabled: usize) -> String {
+pub fn render(metrics: &Metrics, connections: usize, enabled: usize) -> String {
     let mut out = String::with_capacity(1536);
     out.push_str("# HELP gateway_uptime_seconds Seconds since this process started.\n");
     out.push_str("# TYPE gateway_uptime_seconds gauge\n");
@@ -235,12 +313,12 @@ pub fn render(metrics: &Metrics, sources: usize, enabled: usize) -> String {
         "gateway_plugin_unavailable {}\n",
         metrics.plugin_unavailable.load(Ordering::Relaxed)
     ));
-    out.push_str("# HELP gateway_sources Configured upstream sources.\n");
-    out.push_str("# TYPE gateway_sources gauge\n");
-    out.push_str(&format!("gateway_sources {sources}\n"));
-    out.push_str("# HELP gateway_sources_enabled Enabled upstream sources.\n");
-    out.push_str("# TYPE gateway_sources_enabled gauge\n");
-    out.push_str(&format!("gateway_sources_enabled {enabled}\n"));
+    out.push_str("# HELP gateway_connections Configured Provider connections.\n");
+    out.push_str("# TYPE gateway_connections gauge\n");
+    out.push_str(&format!("gateway_connections {connections}\n"));
+    out.push_str("# HELP gateway_connections_enabled Enabled Provider connections.\n");
+    out.push_str("# TYPE gateway_connections_enabled gauge\n");
+    out.push_str(&format!("gateway_connections_enabled {enabled}\n"));
     out.push_str("# HELP gateway_model_in_flight Requests currently running per model.\n");
     out.push_str("# TYPE gateway_model_in_flight gauge\n");
     out.push_str(
@@ -276,8 +354,8 @@ mod tests {
         assert!(text.contains("gateway_requests_failed 1"));
         assert!(text.contains("gateway_requests_cancelled 1"));
         assert!(text.contains("gateway_plugin_unavailable 1"));
-        assert!(text.contains("gateway_sources 2"));
-        assert!(text.contains("gateway_sources_enabled 1"));
+        assert!(text.contains("gateway_connections 2"));
+        assert!(text.contains("gateway_connections_enabled 1"));
         // With no model seen yet no labeled line is emitted at all, so the
         // original "no label carries user data" property still holds trivially.
         for line in text.lines().filter(|line| !line.starts_with('#')) {
@@ -354,6 +432,45 @@ mod tests {
             "label injection created extra lines: {metric_lines:?}"
         );
         assert!(text.contains(r#"model="evil\"} 1 gateway_requests_total""#));
+    }
+
+    #[test]
+    fn a_reported_load_is_fresh_for_five_minutes_and_unknown_otherwise() {
+        let metrics = Metrics::new();
+        // No report is unknown, never zero.
+        assert_eq!(metrics.load_of("model-a", gateway_domain::now_ms()), None);
+        metrics.report_load("Model-A", 150);
+        // Read the clock *after* the report: the entry's timestamp is at least
+        // this, so the expiry assertions below cannot be off by scheduling.
+        let now = gateway_domain::now_ms();
+        // Names match whatever their case; the value is a percent, not a unit.
+        assert_eq!(metrics.load_of("model-a", now), Some(150));
+        // A context-suffixed name goes by its model's report.
+        assert_eq!(metrics.load_of("MODEL-A@256k", now), Some(150));
+        // Past the freshness window it is unknown again, not the stale number.
+        assert_eq!(metrics.load_of("model-a", now + LOAD_FRESH_MS + 1000), None);
+        // The sanity cap and the floor.
+        metrics.report_load("model-a", 30_000);
+        assert_eq!(metrics.load_of("model-a", now), Some(10_000));
+        metrics.report_load("model-a", -5);
+        assert_eq!(metrics.load_of("model-a", now), Some(0));
+        metrics.clear_load("model-a");
+        assert_eq!(metrics.load_of("model-a", now), None);
+    }
+
+    #[test]
+    fn the_busy_threshold_is_a_reader_of_the_environment() {
+        // Written as a documented knob; the routing tests set `Seat.busy`
+        // directly, so this only pins the "off when unset/invalid" contract.
+        std::env::remove_var("GATEWAY_BUSY_LOAD_PERCENT");
+        assert_eq!(busy_threshold(), 0);
+        std::env::set_var("GATEWAY_BUSY_LOAD_PERCENT", "not-a-number");
+        assert_eq!(busy_threshold(), 0);
+        std::env::set_var("GATEWAY_BUSY_LOAD_PERCENT", "80");
+        assert_eq!(busy_threshold(), 80);
+        std::env::set_var("GATEWAY_BUSY_LOAD_PERCENT", "99999");
+        assert_eq!(busy_threshold(), 10_000);
+        std::env::remove_var("GATEWAY_BUSY_LOAD_PERCENT");
     }
 
     #[test]

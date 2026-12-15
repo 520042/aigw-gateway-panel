@@ -19,6 +19,44 @@ use axum::{
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClientIdentity {
     pub key_id: String,
+    /// The key's label, for `ctx.key.name` in a request hook. Never the token.
+    pub key_name: String,
+}
+
+/// The caller's own labels for one request: `X-Magpie-Agent` and
+/// `X-Magpie-Purpose`.
+///
+/// Magpie's agents send the first and some tools the second (a cache keep-alive,
+/// a probe). They are recorded as-is after bounds, never parsed into behaviour.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RequestLabels {
+    pub agent: Option<String>,
+    pub purpose: Option<String>,
+}
+
+impl RequestLabels {
+    pub fn from_headers(headers: &axum::http::HeaderMap) -> Self {
+        Self {
+            agent: header_label(headers, "x-magpie-agent"),
+            purpose: header_label(headers, "x-magpie-purpose"),
+        }
+    }
+}
+
+/// A label a caller supplied, bounded and stripped.
+///
+/// 64 bytes, no control characters, non-empty: a value that is not a label is
+/// dropped rather than stored, because the console renders these next to every
+/// model and a newline would break the row.
+fn header_label(headers: &axum::http::HeaderMap, name: &str) -> Option<String> {
+    headers
+        .get(name)
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|value| {
+            !value.is_empty() && value.len() <= 64 && value.chars().all(|ch| !ch.is_control())
+        })
+        .map(str::to_owned)
 }
 
 pub async fn attribute(
@@ -35,8 +73,10 @@ pub async fn attribute(
             .unwrap_or("");
         // Authentication already ran; a lookup failure here only means we cannot
         // attribute the call, which must not block an authorized request.
-        if let Ok(Some(key_id)) = state.store.key_id_for_token(raw) {
-            request.extensions_mut().insert(ClientIdentity { key_id });
+        if let Ok(Some((key_id, key_name))) = state.store.key_identity_for_token(raw) {
+            request
+                .extensions_mut()
+                .insert(ClientIdentity { key_id, key_name });
         }
     }
     next.run(request).await

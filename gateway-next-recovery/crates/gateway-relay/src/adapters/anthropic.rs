@@ -58,6 +58,26 @@ fn text_block(text: &str) -> Value {
     json!({ "type": "text", "text": text })
 }
 
+/// One image part, as an Anthropic `image` block.
+///
+/// An inline `data:` URL becomes a `base64` source; anything else is passed as a
+/// `url` source and fetched by the vendor, never by the gateway. The host has
+/// already rejected malformed data URLs, so a failed split here can only be a
+/// remote URL.
+fn image_block(url: &str) -> Value {
+    match gateway_domain::ContentPart::split_data_url(url) {
+        Some((media_type, data)) => json!({
+            "type": "image",
+            "source": {
+                "type": "base64",
+                "media_type": media_type,
+                "data": data,
+            },
+        }),
+        None => json!({ "type": "image", "source": { "type": "url", "url": url } }),
+    }
+}
+
 /// A tool call the assistant made, as an Anthropic `tool_use` block.
 fn tool_use_block(call: &gateway_domain::ToolCall) -> Value {
     // `arguments` is a JSON *string* in the OpenAI shape and an *object* here.
@@ -80,10 +100,27 @@ fn tool_use_block(call: &gateway_domain::ToolCall) -> Value {
 /// the vendor would reject as empty; the caller drops it instead.
 fn blocks_for(message: &ChatMessage) -> Option<Vec<Value>> {
     let mut blocks = Vec::new();
-    if let MessageContent::Text(text) = &message.content {
-        if !text.is_empty() {
-            blocks.push(text_block(text));
+    match &message.content {
+        MessageContent::Text(text) => {
+            if !text.is_empty() {
+                blocks.push(text_block(text));
+            }
         }
+        MessageContent::Parts(parts) => {
+            for part in parts {
+                match part {
+                    gateway_domain::ContentPart::Text(text) => {
+                        if !text.is_empty() {
+                            blocks.push(text_block(text));
+                        }
+                    }
+                    // The host refuses an image for an adapter that cannot carry
+                    // one, so reaching here means this protocol does support it.
+                    gateway_domain::ContentPart::Image { url, .. } => blocks.push(image_block(url)),
+                }
+            }
+        }
+        MessageContent::Absent | MessageContent::Null => {}
     }
     // A `role: "tool"` message in the OpenAI shape is a tool *result*. Anthropic
     // models them as `tool_result` blocks inside a user turn, so they are handled
@@ -127,13 +164,14 @@ fn build_messages(request: &CanonicalRequest) -> (Option<String>, Vec<Value>) {
                 // Multiple system messages are legal in the OpenAI shape and the
                 // vendor has one slot: join them in order rather than dropping all
                 // but the last.
-                if let MessageContent::Text(text) = &message.content {
-                    if !text.is_empty() {
-                        if !system.is_empty() {
-                            system.push_str("\n\n");
-                        }
-                        system.push_str(text);
+                // A system turn is text by validation; `joined_text` keeps this
+                // honest even if that rule ever widens.
+                let text = message.content.joined_text();
+                if !text.is_empty() {
+                    if !system.is_empty() {
+                        system.push_str("\n\n");
                     }
+                    system.push_str(&text);
                 }
                 continue;
             }
@@ -218,6 +256,13 @@ fn build_tools(tools: &[ToolDefinition]) -> Vec<Value> {
 impl PlatformAdapter for Anthropic {
     fn id(&self) -> &'static str {
         "anthropic"
+    }
+
+    // The Messages API carries images natively, as `image` blocks of a user
+    // turn. Without this a picture request would be refused by the host as
+    // text-only even though the vendor could answer it.
+    fn accepts_images(&self) -> bool {
+        true
     }
 
     fn build(
@@ -397,6 +442,10 @@ impl PlatformAdapter for Anthropic {
 }
 
 /// Anthropic's `usage` object maps onto the canonical one.
+///
+/// `input_tokens` counts only *uncached* prompt tokens; the cache counters are
+/// separate. `prompt_includes_cache` stays false so an aggregate adds them back
+/// instead of double-counting.
 fn read_usage(usage: &Value) -> Option<gateway_domain::Usage> {
     let input = usage.get("input_tokens").and_then(Value::as_u64);
     let output = usage.get("output_tokens").and_then(Value::as_u64);
@@ -410,6 +459,11 @@ fn read_usage(usage: &Value) -> Option<gateway_domain::Usage> {
             (Some(input), Some(output)) => Some(input + output),
             _ => None,
         },
+        cache_read_tokens: usage.get("cache_read_input_tokens").and_then(Value::as_u64),
+        cache_write_tokens: usage
+            .get("cache_creation_input_tokens")
+            .and_then(Value::as_u64),
+        prompt_includes_cache: false,
     })
 }
 
@@ -450,6 +504,63 @@ mod tests {
             role: role.into(),
             content: MessageContent::Text(content.into()),
             ..Default::default()
+        }
+    }
+
+    /// An image part keeps its order inside the turn and becomes the vendor's
+    /// own block: inline bytes as `base64`, a remote location as `url`.
+    #[test]
+    fn an_image_part_becomes_the_vendors_own_block() {
+        let body = Anthropic
+            .build(
+                &request(vec![ChatMessage {
+                    role: "user".into(),
+                    content: MessageContent::Parts(vec![
+                        gateway_domain::ContentPart::Text("what is this?".into()),
+                        gateway_domain::ContentPart::Image {
+                            url: "data:image/png;base64,AAAA".into(),
+                            detail: Some("low".into()),
+                        },
+                        gateway_domain::ContentPart::Image {
+                            url: "https://example.invalid/cat.jpg".into(),
+                            detail: None,
+                        },
+                    ]),
+                    ..Default::default()
+                }]),
+                None,
+                None,
+            )
+            .unwrap();
+        let blocks = body["messages"][0]["content"].as_array().unwrap();
+        assert_eq!(blocks[0], json!({"type": "text", "text": "what is this?"}));
+        assert_eq!(
+            blocks[1],
+            json!({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "AAAA"}})
+        );
+        assert_eq!(
+            blocks[2],
+            json!({"type": "image", "source": {"type": "url", "url": "https://example.invalid/cat.jpg"}})
+        );
+        // OpenAI's `detail` hint has no Anthropic equivalent; it is not invented
+        // into a vendor field.
+        assert!(blocks[1]["source"].get("detail").is_none());
+    }
+
+    #[test]
+    fn this_adapter_claims_image_support_so_the_host_lets_pictures_through() {
+        assert!(Anthropic.accepts_images());
+        // Every other built-in adapter rebuilds the body from text, so the host
+        // refuses an image instead of silently dropping it.
+        assert!(!gateway_relay_adapters_text_only_guard());
+    }
+
+    /// A helper that keeps the assertion above honest without reaching into
+    /// another adapter's private state.
+    fn gateway_relay_adapters_text_only_guard() -> bool {
+        match super::super::builtin("accio") {
+            Some(adapter) => adapter.accepts_images(),
+            None => true,
         }
     }
 
@@ -733,6 +844,22 @@ mod tests {
         });
         let usage = Anthropic.read(&delta).unwrap().unwrap().usage.unwrap();
         assert_eq!(usage.output_tokens, Some(34));
+
+        // Anthropic's input_tokens excludes cached prompt tokens, and the cache
+        // counters come through under their own names.
+        let cached = json!({
+            "type": "message_start",
+            "message": {"usage": {
+                "input_tokens": 12,
+                "cache_read_input_tokens": 300,
+                "cache_creation_input_tokens": 50
+            }}
+        });
+        let usage = Anthropic.read(&cached).unwrap().unwrap().usage.unwrap();
+        assert_eq!(usage.input_tokens, Some(12));
+        assert_eq!(usage.cache_read_tokens, Some(300));
+        assert_eq!(usage.cache_write_tokens, Some(50));
+        assert!(!usage.prompt_includes_cache);
     }
 
     #[test]

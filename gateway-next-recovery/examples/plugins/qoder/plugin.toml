@@ -64,7 +64,9 @@ models = []
 
 [protocol_profile]
 builtin_id = "qoder"
-# Both the identity hop and the signed chat path are constants in the runner.
+# Both the identity hop and the signed chat path are constants in the runner. The
+# catalogue is a third constant (`GET algo/api/v2/model/list?Encode=1`, COSY-signed
+# with the account uid) and is declared by the adapter, not here.
 chat_path = "algo/api/v2/service/pro/sse/agent_chat_generation"
 models_path = "api/v1/userinfo"
 auth_placement = "none"

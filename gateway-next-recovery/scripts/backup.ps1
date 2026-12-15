@@ -259,7 +259,13 @@ function Get-RequiredSchemaVersion {
   # The schema version this build writes. Kept explicit so a database from a
   # different generation is never mistaken for a current one. Must match
   # MIGRATIONS.len() in crates/gateway-storage/src/migrations.rs.
-  return 13
+  #
+  # This number drifted: it stayed 13 after 014_source_provider and
+  # 015_route_groups shipped, so every backup of a current database was refused
+  # by `-Task restore` as "newer than this build". A recovery path that cannot
+  # restore its own backup is worse than no recovery path; the restore exercise
+  # in T0 is what caught it.
+  return 44
 }
 
 function Get-DatabaseSchemaVersion {

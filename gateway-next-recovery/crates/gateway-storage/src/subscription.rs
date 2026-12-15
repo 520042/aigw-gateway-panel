@@ -1,6 +1,6 @@
 use crate::Store;
 use anyhow::{anyhow, Result};
-use gateway_domain::{now_ms, SubscriptionAccount};
+use gateway_domain::{now_ms, SourceAccountView, SubscriptionAccount};
 use rusqlite::{params, OptionalExtension};
 
 // `encrypted_credential` is appended last so adding it did not renumber any
@@ -14,7 +14,8 @@ impl Store {
     fn linked_ids(&self, connection: &rusqlite::Connection, id: &str) -> Result<Vec<String>> {
         let mut statement = connection
             .prepare(
-                "SELECT source_id FROM source_account WHERE account_id = ?1 ORDER BY source_id",
+                "SELECT id FROM provider_connections
+                 WHERE credential_ref = ?1 AND enabled = 1 ORDER BY id",
             )
             .map_err(|_| anyhow!("subscription query failed"))?;
         let rows = statement
@@ -30,11 +31,12 @@ impl Store {
         let mut statement = connection
             .prepare(&format!(
                 "SELECT {SUBSCRIPTION_COLUMNS},
-                    (SELECT COUNT(*) FROM source_account m
-                     JOIN sources s ON s.id = m.source_id AND s.enabled
-                     WHERE m.account_id = subscription_accounts.id),
-                    (SELECT COALESCE(GROUP_CONCAT(source_id), '') FROM source_account m
-                     WHERE m.account_id = subscription_accounts.id)
+                    (SELECT COUNT(*) FROM provider_connections c
+                     WHERE c.credential_ref = subscription_accounts.id AND c.enabled = 1),
+                    (SELECT COALESCE(GROUP_CONCAT(id), '') FROM (
+                        SELECT id FROM provider_connections
+                        WHERE credential_ref = subscription_accounts.id AND enabled = 1
+                        ORDER BY id))
                  FROM subscription_accounts ORDER BY created_at DESC, id"
             ))
             .map_err(|_| anyhow!("subscription query failed"))?;
@@ -61,9 +63,8 @@ impl Store {
             .query_row(
                 &format!(
                     "SELECT {SUBSCRIPTION_COLUMNS},
-                        (SELECT COUNT(*) FROM source_account m
-                         JOIN sources s ON s.id = m.source_id AND s.enabled
-                         WHERE m.account_id = subscription_accounts.id)
+                        (SELECT COUNT(*) FROM provider_connections c
+                         WHERE c.credential_ref = subscription_accounts.id AND c.enabled = 1)
                      FROM subscription_accounts WHERE id = ?1"
                 ),
                 [id],
@@ -107,14 +108,39 @@ impl Store {
         Ok(())
     }
 
-    /// Deleting an account that still backs enabled sources would silently
-    /// break those sources' credentials, so the caller must check first.
+    /// Replace an account's credential with a newly imported one, keeping the
+    /// id so bound connections do not break. Status returns to `unknown`
+    /// because imported material has not been proven by a request yet; the
+    /// last-refresh timestamp is left alone (this was not a refresh).
+    pub fn replace_subscription_credential(
+        &self,
+        id: &str,
+        encrypted_credential: String,
+        expires_at: Option<u64>,
+    ) -> Result<bool> {
+        let connection = self.connection()?;
+        let changed = connection
+            .execute(
+                "UPDATE subscription_accounts SET encrypted_credential = ?1, expires_at = ?2,
+                    status = 'unknown', last_refresh_error = NULL, updated_at = ?3
+                 WHERE id = ?4",
+                params![encrypted_credential, expires_at, now_ms(), id],
+            )
+            .map_err(|_| anyhow!("subscription import replace failed"))?;
+        Ok(changed > 0)
+    }
+
+    /// Connections that would lose their credential if this account were deleted.
+    ///
+    /// G6: the binding moved from the legacy source pool to
+    /// `provider_connections.credential_ref`; legacy `source_account` rows are
+    /// retained as audit data and no longer block account management.
     pub fn subscription_linked_sources(&self, id: &str) -> Result<Vec<String>> {
         let connection = self.connection()?;
         let mut statement = connection
             .prepare(
-                "SELECT m.source_id FROM source_account m
-                 JOIN sources s ON s.id = m.source_id AND s.enabled WHERE m.account_id = ?1",
+                "SELECT id FROM provider_connections
+                 WHERE credential_ref = ?1 AND enabled = 1 ORDER BY id",
             )
             .map_err(|_| anyhow!("subscription query failed"))?;
         let rows = statement
@@ -130,6 +156,13 @@ impl Store {
         let transaction = connection
             .transaction()
             .map_err(|_| anyhow!("subscription transaction failed"))?;
+        transaction
+            .execute(
+                "UPDATE provider_connections SET credential_ref = NULL, revision = revision + 1
+                 WHERE credential_ref = ?1",
+                [id],
+            )
+            .map_err(|_| anyhow!("subscription connection unlink failed"))?;
         transaction
             .execute("DELETE FROM source_account WHERE account_id = ?1", [id])
             .map_err(|_| anyhow!("subscription unlink failed"))?;
@@ -151,9 +184,8 @@ impl Store {
             .query_row(
                 &format!(
                     "SELECT {SUBSCRIPTION_COLUMNS}, encrypted_credential,
-                        (SELECT COUNT(*) FROM source_account m
-                         JOIN sources s ON s.id = m.source_id AND s.enabled
-                         WHERE m.account_id = subscription_accounts.id)
+                        (SELECT COUNT(*) FROM provider_connections c
+                         WHERE c.credential_ref = subscription_accounts.id AND c.enabled = 1)
                      FROM subscription_accounts WHERE id = ?1"
                 ),
                 [id],
@@ -203,6 +235,28 @@ impl Store {
             )
             .map_err(|_| anyhow!("subscription renewal failed"))?;
         Ok(())
+    }
+
+    /// Store a package's rotation only if the credential it used is still current.
+    pub fn save_package_rotation(
+        &self,
+        id: &str,
+        previous: &str,
+        encrypted: &str,
+        expires_at: Option<u64>,
+    ) -> Result<bool> {
+        let now = now_ms();
+        let changed = self
+            .connection()?
+            .execute(
+                "UPDATE subscription_accounts SET encrypted_credential = ?3, expires_at = ?4,
+                status = 'active', last_refresh_at = ?5, last_refresh_error = NULL,
+                updated_at = MAX(updated_at + 1, ?5)
+             WHERE id = ?1 AND encrypted_credential = ?2",
+                params![id, previous, encrypted, expires_at, now],
+            )
+            .map_err(|_| anyhow!("package rotation write failed"))?;
+        Ok(changed == 1)
     }
 
     /// Record a refresh failure. Deliberately does NOT touch `updated_at`:
@@ -291,6 +345,61 @@ impl Store {
         Ok(())
     }
 
+    /// Append one account to a source pool without rewriting the rest.
+    ///
+    /// A login used to read the pool, push the new id and write the whole list
+    /// back. Two logins racing could each read the same list and the second write
+    /// silently dropped the first account. `BEGIN IMMEDIATE` plus
+    /// `INSERT OR IGNORE` makes the append a single serialized decision, and the
+    /// position is allocated inside the same transaction. Returns whether a row
+    /// was actually added (false when the account was already bound).
+    pub fn append_source_account(&self, source_id: &str, account_id: &str) -> Result<bool> {
+        let mut connection = self.connection()?;
+        let transaction = connection
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(|_| anyhow!("subscription append transaction failed"))?;
+        let exists: i64 = transaction
+            .query_row(
+                "SELECT COUNT(*) FROM source_account WHERE source_id = ?1 AND account_id = ?2",
+                params![source_id, account_id],
+                |row| row.get(0),
+            )
+            .map_err(|_| anyhow!("subscription append query failed"))?;
+        if exists > 0 {
+            transaction
+                .commit()
+                .map_err(|_| anyhow!("subscription append commit failed"))?;
+            return Ok(false);
+        }
+        let position: i64 = transaction
+            .query_row(
+                "SELECT COALESCE(MAX(position) + 1, 0) FROM source_account WHERE source_id = ?1",
+                params![source_id],
+                |row| row.get(0),
+            )
+            .map_err(|_| anyhow!("subscription append position failed"))?;
+        transaction
+            .execute(
+                "INSERT INTO source_account (source_id, account_id, position, created_at)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![source_id, account_id, position, now_ms()],
+            )
+            .map_err(|_| anyhow!("subscription append failed"))?;
+        // An account-backed source presents a bearer credential at call time.
+        // A source with its own encrypted secret keeps its original auth kind.
+        transaction
+            .execute(
+                "UPDATE sources SET auth_kind = 'bearer'
+                 WHERE id = ?1 AND encrypted_secret IS NULL",
+                params![source_id],
+            )
+            .map_err(|_| anyhow!("subscription auth update failed"))?;
+        transaction
+            .commit()
+            .map_err(|_| anyhow!("subscription append commit failed"))?;
+        Ok(true)
+    }
+
     /// First account of a source in pool order. Kept for callers that only need
     /// "is this source account-backed, and by whom".
     pub fn subscription_for_source(&self, source_id: &str) -> Result<Option<String>> {
@@ -311,6 +420,39 @@ impl Store {
             .map_err(|_| anyhow!("subscription pool query failed"))?;
         rows.collect::<rusqlite::Result<Vec<_>>>()
             .map_err(|_| anyhow!("subscription pool query failed"))
+    }
+
+    /// The source's pool in attempt order, with cooldown state for the console.
+    pub fn source_account_views(&self, source_id: &str) -> Result<Vec<SourceAccountView>> {
+        let connection = self.connection()?;
+        let mut statement = connection
+            .prepare(
+                "SELECT sa.account_id, a.name, a.platform, a.status, a.expires_at,
+                        sa.cooldown_until, sa.cooldown_reason,
+                        (SELECT NULLIF(COUNT(*), 0) FROM source_account_models m
+                         WHERE m.source_id = sa.source_id AND m.account_id = sa.account_id)
+                 FROM source_account sa
+                 JOIN subscription_accounts a ON a.id = sa.account_id
+                 WHERE sa.source_id = ?1 ORDER BY sa.position",
+            )
+            .map_err(|_| anyhow!("source account view query failed"))?;
+        let rows = statement
+            .query_map([source_id], |row| {
+                Ok(SourceAccountView {
+                    account_id: row.get(0)?,
+                    name: row.get(1)?,
+                    platform: row.get(2)?,
+                    status: row.get(3)?,
+                    expires_at: row.get(4)?,
+                    cooldown_until: row.get(5)?,
+                    cooldown_reason: row.get(6)?,
+                    model_count: row.get::<_, Option<i64>>(7)?.map(|count| count as u64),
+                })
+            })
+            .map_err(|_| anyhow!("source account view query failed"))?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|_| anyhow!("source account view invalid"))?;
+        Ok(rows)
     }
 
     /// Whether an account is cooling down for this source, and why.

@@ -86,7 +86,11 @@ models = [
 
 [protocol_profile]
 chat_path = "v2/chat/completions"
-models_path = "v2/user_info"
+# Same catalogue endpoint as the domestic site (a separate list per site, per
+# Agent2API's per-region catalog handle). `/v2/models` 404s because it is not the
+# catalogue path — `/v3/config` is.
+models_path = "v3/config"
+models_shape = "models_array"
 auth_placement = "bearer"
 
 [protocol_profile.fixed_headers]

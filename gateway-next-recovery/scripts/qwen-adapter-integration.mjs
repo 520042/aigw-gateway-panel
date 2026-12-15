@@ -1,4 +1,5 @@
-// OrcaTerm: preparation request creates a conversation, then the chat request uses its id.
+// Qwen: preparation request creates a conversation, then the chat request uses its id.
+// The gatewayd executable must be passed as argv[2] so this tests the real binary.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
@@ -27,7 +28,15 @@ const upstream = createServer((req, res) => {
   let raw = '';
   req.on('data', chunk => (raw += chunk));
   req.on('end', () => {
-    seen.push({ path: req.url, auth: req.headers.authorization ?? null, body: raw ? JSON.parse(raw) : null });
+    // Capture the full header set, not just `authorization`. Earlier versions only
+    // recorded auth, so a request missing every one of the platform's identity headers
+    // passed the integration test. The reference list is in HEADER-ASSERTION-AUDIT-
+    // 2026-11-24.md (aigw2/crates/aigw-relay/src/qwen.rs:110-138).
+    seen.push({
+      path: req.url,
+      headers: Object.fromEntries(Object.entries(req.headers).map(([k, v]) => [k.toLowerCase(), v])),
+      body: raw ? JSON.parse(raw) : null,
+    });
     if (req.url.includes('/api/v2/chats/new')) {
       res.setHeader('content-type', 'application/json');
       return res.end(JSON.stringify({ code: 0, data: { data: { id: CHAT_ID } } }));
@@ -115,6 +124,37 @@ try {
   assert.equal(seen[1].body.messages[0].content, 'hello');
   assert.equal(seen[1].body.cookies, COOKIES);
   pass('the prepared chat id and split credential reach the envelope');
+
+  // Header gate. `authorization` alone is not enough: Qwen identifies the client by a
+  // whole fingerprint, and the reference adapter sends every one of these. Asserting
+  // only auth is how "a request missing 14 required headers" used to pass as green.
+  const h = seen[1].headers;
+  const required = {
+    accept: 'application/json',
+    'accept-language': 'zh-CN,zh;q=0.9',
+    'content-type': 'application/json',
+    source: 'web',
+    'sec-ch-ua-mobile': '?0',
+    'sec-ch-ua-platform': '"macOS"',
+    'sec-fetch-dest': 'empty',
+    'sec-fetch-mode': 'cors',
+    'sec-fetch-site': 'same-origin',
+    'bx-v': '2.5.36',
+    version: '0.2.7',
+    origin: 'https://chat.qwen.ai',
+  };
+  for (const [name, expected] of Object.entries(required)) {
+    assert.equal(h[name], expected, `qwen chat header ${name}: ${JSON.stringify(h)}`);
+  }
+  // Values that vary per request are checked by shape, not by a guessed constant.
+  assert.match(h['user-agent'] ?? '', /Mozilla\/5\.0 .*Chrome\/145/, JSON.stringify(h));
+  assert.match(h['sec-ch-ua'] ?? '', /"Google Chrome";v="145"/, JSON.stringify(h));
+  assert.match(h['x-request-id'] ?? '', /^[0-9a-f-]{20,}$/i, JSON.stringify(h));
+  assert.equal(h.authorization, `Bearer ${TOKEN_VALUE}`, JSON.stringify(h));
+  assert.match(h.cookie ?? '', /^a=1; b=2(?:;|$)/, JSON.stringify(h));
+  // `x-accel-buffering: no` belongs on the gateway's *response* to its client, not
+  // on the outbound request to Qwen — asserting it upstream was my mistake.
+  pass('every qwen identity header is present, not just authorization');
 
   const parsed = JSON.parse(body);
   assert.equal(parsed.choices[0].message.content, 'Hello', body);
