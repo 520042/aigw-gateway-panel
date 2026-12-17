@@ -320,14 +320,12 @@ impl PlatformAdapter for Anthropic {
     ///
     /// Text deltas are incremental (never cumulative), so `cumulative` stays false.
     /// `input_json_delta` carries a *fragment* of the tool arguments across several
-    /// events; assembling those needs state a stateless `read` does not have, so
-    /// the tool call is reported from `content_block_start` (which carries the id
-    /// and name) with the arguments it has, and a `message_delta` with
-    /// `stop_reason` ends the turn. Callers see the call's name and id reliably;
-    /// a caller that needs the full argument JSON should ask for a non-streaming
-    /// reply. This limitation is stated in `REQUIREMENTS-LEDGER.md` R5 rather than
-    /// papered over: reporting invented arguments would be worse than reporting
-    /// none.
+    /// events, which a stateless `read` cannot join: it reports the call from
+    /// `content_block_start` (id, name) with whatever `input` that frame carried,
+    /// and a `message_delta` with `stop_reason` ends the turn. Streaming callers
+    /// use [`Self::read_stream`] instead, which accumulates the fragments and
+    /// forwards them as OpenAI tool-call argument deltas; the aggregator joins
+    /// them into the complete call.
     fn read(&self, frame: &Value) -> Result<Option<Frame>, String> {
         // The event name arrives under a reserved key from the aggregator; the same
         // value is also in the JSON's `type`, and the two agree. Prefer the JSON
@@ -437,6 +435,103 @@ impl PlatformAdapter for Anthropic {
             }
             // `message_stop`, `ping`, and any future event: no assistant output.
             _ => Ok(None),
+        }
+    }
+
+    /// Read one frame with per-stream state: assembles streamed tool arguments.
+    ///
+    /// Anthropic announces a `tool_use` block in `content_block_start` with an
+    /// empty `input`, then sends the arguments as `input_json_delta` fragments
+    /// keyed by the vendor's content-block index. This method opens a
+    /// [`super::ToolBlock`] on the start frame and forwards every non-empty
+    /// `partial_json` fragment as an OpenAI tool-call delta
+    /// (`{index, function: {arguments}}`), which the client or the aggregator
+    /// concatenates. Everything else is delegated to [`Self::read`].
+    fn read_stream(
+        &self,
+        frame: &Value,
+        state: &mut super::StreamState,
+    ) -> Result<Option<Frame>, String> {
+        let kind = frame.get("type").and_then(Value::as_str).unwrap_or("");
+        match kind {
+            "content_block_start" => {
+                let block = frame
+                    .get("content_block")
+                    .ok_or_else(|| "NO_BLOCK".to_owned())?;
+                if block.get("type").and_then(Value::as_str) != Some("tool_use") {
+                    return self.read(frame);
+                }
+                let name = block
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| "TOOL_WITHOUT_NAME".to_owned())?;
+                let id = block.get("id").and_then(Value::as_str).unwrap_or("");
+                let block_index = frame.get("index").and_then(Value::as_u64).unwrap_or(0);
+                let openai_index = state.tool_blocks.len() as u64;
+                // A start frame normally carries an empty `input` (`{}`). If a
+                // vendor pre-filled it, keep that text as the first arguments so
+                // the assembled JSON does not lose it.
+                let seeded = block
+                    .get("input")
+                    .filter(|input| input.as_object().is_some_and(|map| !map.is_empty()))
+                    .map(Value::to_string)
+                    .unwrap_or_default();
+                state.tool_blocks.push(super::ToolBlock {
+                    block: block_index,
+                    index: openai_index,
+                    id: id.to_owned(),
+                    name: name.to_owned(),
+                    arguments: seeded.clone(),
+                });
+                Ok(Some(Frame {
+                    text: None,
+                    cumulative: false,
+                    tool_calls: vec![json!({
+                        "index": openai_index,
+                        "id": id,
+                        "type": "function",
+                        "function": {"name": name, "arguments": seeded},
+                    })],
+                    finish_reason: None,
+                    usage: None,
+                }))
+            }
+            "content_block_delta" => {
+                let delta = frame.get("delta").ok_or_else(|| "NO_DELTA".to_owned())?;
+                if delta.get("type").and_then(Value::as_str) != Some("input_json_delta") {
+                    return self.read(frame);
+                }
+                let fragment = delta
+                    .get("partial_json")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                if fragment.is_empty() {
+                    return Ok(None);
+                }
+                let block_index = frame.get("index").and_then(Value::as_u64).unwrap_or(0);
+                let Some(block) = state
+                    .tool_blocks
+                    .iter_mut()
+                    .find(|block| block.block == block_index)
+                else {
+                    // Arguments for a block that was never announced cannot be
+                    // attached to a call: sending them under index 0 would put
+                    // them on a different tool. Refuse the frame instead.
+                    return Err("TOOL_BLOCK_NOT_STARTED".to_owned());
+                };
+                block.arguments.push_str(fragment);
+                Ok(Some(Frame {
+                    text: None,
+                    cumulative: false,
+                    tool_calls: vec![json!({
+                        "index": block.index,
+                        "function": {"arguments": fragment},
+                    })],
+                    finish_reason: None,
+                    usage: None,
+                }))
+            }
+            _ => self.read(frame),
         }
     }
 }
@@ -778,6 +873,79 @@ mod tests {
         assert_eq!(read.tool_calls[0]["id"], "toolu_1");
         assert_eq!(read.tool_calls[0]["function"]["name"], "lookup");
         assert_eq!(read.tool_calls[0]["function"]["arguments"], "{}");
+    }
+
+    #[test]
+    fn streamed_tool_arguments_are_accumulated_across_frames() {
+        use super::super::StreamState;
+        let mut state = StreamState::default();
+        // A text block at index 0 comes first; the tool block is index 1 but
+        // maps to OpenAI tool index 0.
+        let start = json!({
+            "type": "content_block_start",
+            "index": 1,
+            "content_block": {"type": "tool_use", "id": "toolu_1", "name": "lookup", "input": {}}
+        });
+        let head = Anthropic.read_stream(&start, &mut state).unwrap().unwrap();
+        assert_eq!(head.tool_calls[0]["index"], 0);
+        assert_eq!(head.tool_calls[0]["id"], "toolu_1");
+        assert_eq!(head.tool_calls[0]["function"]["name"], "lookup");
+        // The announced call carries no arguments yet; the fragments follow.
+        assert_eq!(head.tool_calls[0]["function"]["arguments"], "");
+
+        let part = json!({
+            "type": "content_block_delta",
+            "index": 1,
+            "delta": {"type": "input_json_delta", "partial_json": "{\"city\":"}
+        });
+        let a = Anthropic.read_stream(&part, &mut state).unwrap().unwrap();
+        assert_eq!(a.tool_calls[0]["index"], 0);
+        assert_eq!(a.tool_calls[0]["function"]["arguments"], "{\"city\":");
+        let part2 = json!({
+            "type": "content_block_delta",
+            "index": 1,
+            "delta": {"type": "input_json_delta", "partial_json": "\"Paris\"}"}
+        });
+        let b = Anthropic.read_stream(&part2, &mut state).unwrap().unwrap();
+        assert_eq!(b.tool_calls[0]["function"]["arguments"], "\"Paris\"}");
+        assert_eq!(state.tool_blocks[0].arguments, "{\"city\":\"Paris\"}");
+        // A block stop contributes nothing and does not lose the assembly.
+        let stop = json!({"type": "content_block_stop", "index": 1});
+        assert!(Anthropic.read_stream(&stop, &mut state).unwrap().is_none());
+    }
+
+    #[test]
+    fn tool_argument_fragments_for_an_unannounced_block_are_refused() {
+        use super::super::StreamState;
+        let mut state = StreamState::default();
+        let orphan = json!({
+            "type": "content_block_delta",
+            "index": 3,
+            "delta": {"type": "input_json_delta", "partial_json": "{}"}
+        });
+        assert!(Anthropic.read_stream(&orphan, &mut state).is_err());
+    }
+
+    #[test]
+    fn a_second_tool_block_maps_to_the_next_openai_index() {
+        use super::super::StreamState;
+        let mut state = StreamState::default();
+        for (block, name) in [(1u64, "a"), (2u64, "b")] {
+            let start = json!({
+                "type": "content_block_start",
+                "index": block,
+                "content_block": {"type": "tool_use", "id": format!("t{block}"), "name": name, "input": {}}
+            });
+            let read = Anthropic.read_stream(&start, &mut state).unwrap().unwrap();
+            assert_eq!(read.tool_calls[0]["index"], block - 1);
+        }
+        let delta = json!({
+            "type": "content_block_delta",
+            "index": 2,
+            "delta": {"type": "input_json_delta", "partial_json": "{\"x\":1}"}
+        });
+        let read = Anthropic.read_stream(&delta, &mut state).unwrap().unwrap();
+        assert_eq!(read.tool_calls[0]["index"], 1);
     }
 
     #[test]

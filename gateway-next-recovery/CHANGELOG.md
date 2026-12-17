@@ -12,6 +12,13 @@
 
 ---
 
+## 2026-12-17（P0：Anthropic 上游流式工具参数分片组装）
+
+- **改了什么**：`PlatformAdapter` 新增带流状态的方法 `read_stream(&self, frame, &mut StreamState)`（默认委托给无状态 `read`）；`StreamState`/`ToolBlock` 记录每个 tool_use 块的厂商 block index、OpenAI tool index、id、name 与已累加的 arguments。Anthropic 适配器实现 `read_stream`：`content_block_start` 开启一个 `ToolBlock` 并发出 `{index, id, type, function:{name, arguments:""}}`；`content_block_delta` 的 `input_json_delta.partial_json` 累加并以 `{index, function:{arguments: fragment}}` 转发；未声明的 block index 直接拒绝（`TOOL_BLOCK_NOT_STARTED`）。三个流式消费点接入：`chat.rs` 主 SSE 循环、`aggregate_stream`/`collect_package_stream`（经 `push_frames` 传状态）、`anthropic_package_response` 工作线程。`aggregate.rs` 的 `absorb_adapter_calls` 对带 `index` 的调用改走 `absorb_calls` 按 index 合并（不带 index 的整调用仍走原来的追加路径）。
+- **为什么**：此前 `read` 无状态，`input_json_delta` 被丢弃，流式下客户端只拿到 `content_block_start` 的空 `input`；`HANDOFF-2026-12-15.md` §4 与台账 M3/R5 都把这条列为未完成。
+- **证据**：`gateway-relay` 新增 3 个单测（跨帧累加+block index→tool index 映射、未声明 block 拒绝、多 tool 块 index 递增）；`gateway-control` `aggregate` 新增 1 个单测（indexed adapter 增量合并成一个完整 tool_call）。`cargo test -p gateway-relay -p gateway-control`（MSVC 工具链、`CARGO_TARGET_DIR=D:/gw-target`、清空 `NODE_OPTIONS`）全绿；`cargo fmt --check`、`clippy -D warnings` 通过。
+- **剩余**：未做真实 Anthropic 上游流式工具调用的回环/真实验收；未覆盖 `content_block_start` 带非空 `input` 的厂商变体（逻辑保留 seeded 分支但无测试）。
+
 ## 2026-12-12（O1 部分：原包连接的空目录文案不再要求手填模型）
 
 - **改了什么**：连接模型抽屉在目录为空且该连接运行已安装原包时，改为说明「模型清单由原包提供，请同步；升级后旧清单会撤下直到重新同步」，不再显示「请手动添加模型 ID」——原包连接本来没有手填模型的入口。中英文案成对新增。
