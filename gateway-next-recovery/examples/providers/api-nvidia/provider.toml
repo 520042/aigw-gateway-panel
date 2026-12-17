@@ -1,0 +1,20 @@
+# Migrated from ../aigw2/providers/api-nvidia.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "api-nvidia"
+name = { default = "NVIDIA NIM" }
+group = "official"
+login = "manual"
+base_url = "https://integrate.api.nvidia.com/v1"
+login_url = "https://build.nvidia.com"
+plugin_id = "openai-compatible"
+
+models = [
+  "deepseek-ai/deepseek-v4.1-flash",
+  "z-ai/glm-5.3",
+  "z-ai/glm-5.3-flash",
+  "minimaxai/minimax-m3.1-flash",
+  "moonshotai/kimi-k2.6",
+  "nvidia/nemotron-3-ultra-550b-a55b",
+  "nvidia/nemotron-3-super-120b-a12b",
+  "nvidia/nemotron-3.5-super-vl-120b-a12b",
+]

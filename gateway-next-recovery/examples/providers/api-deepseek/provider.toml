@@ -1,0 +1,18 @@
+# base_url, name and models are copied from ../aigw2/providers/api-deepseek.toml.
+# `group` and `login` are this repo's classification of that platform.
+id = "api-deepseek"
+name = { default = "DeepSeek 官方 API" }
+group = "official"
+login = "manual"
+base_url = "https://api.deepseek.com/v1"
+login_url = "https://platform.deepseek.com/"
+plugin_id = "openai-compatible"
+
+models = [
+  "deepseek-v4-pro",
+  "deepseek-v4-pro-max",
+  "deepseek-v4.1-flash",
+  "deepseek-v4-flash",
+  "deepseek-chat",
+  "deepseek-reasoner",
+]

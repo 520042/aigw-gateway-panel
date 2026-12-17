@@ -1,0 +1,13 @@
+# Migrated from ../aigw2/providers/free-hkai.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "free-hkai"
+name = { default = "hkai（公益）" }
+group = "charity"
+login = "manual"
+base_url = "https://share.hkai25.top/v1"
+login_url = "https://share.hkai25.top/sign-up?aff=0qe8"
+plugin_id = "openai-compatible"
+
+models = [
+  "deepseek-v4.1-flash",
+]

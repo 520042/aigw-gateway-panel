@@ -1,0 +1,71 @@
+# MiMo（小米 AI Studio）—— 两步建会话 + 私有事件流
+#
+# 来源：主项目 `aigw2/providers/mimo.toml` + `crates/aigw-relay/src/mimo.rs`
+# （逆向自 xiaoY233/Chat2API 的 mimo.ts）。
+#
+# 三个关键点：
+#   1. 先建会话：`PrepareRequest` 声明 `conversation/save`，并把登录态里的
+#      `ph_token` 作为**一个**查询参数交给宿主注入——没有字符串模板，
+#      manifest 无法把任意凭据拼进任意 URL；
+#   2. 请求体是 `{msgId, conversationId, query, modelConfig, multiMedias}`；
+#      历史拍平成 query 字符串，上游按 conversationId 自己记历史；
+#   3. SSE 的 `event:` 行给类型：`message`/`text` 是正文增量，`usage` 是计数。
+#      纯文本 `[ERROR]` 帧必须先识别，否则失败会变成空回答。
+#
+# 凭据：登录 aistudio.xiaomimimo.com 后复制整段 Cookie
+# （serviceToken / userId / xiaomichatbot_ph），走 Cookie 放置位置。
+id = "mimo"
+version = "1.0.0"
+api_version = 1
+adapter_kind = "builtin"
+category = "chat"
+
+name = { default = "MiMo (Xiaomi AI Studio)", translations = { "zh-CN" = "MiMo（小米 AI Studio）" } }
+description = { default = "Two-step private web protocol with a login-state query parameter.", translations = { "zh-CN" = "两步私有网页协议：登录态的一项作为查询参数。" } }
+
+log_fields = ["request_id", "model", "status_code", "duration_ms"]
+
+[capabilities]
+chat = true
+streaming = true
+# The platform only answers as an SSE stream.
+streaming_only = true
+tool_calling = false
+embeddings = false
+vision = false
+reranking = false
+logs_sensitive_data = false
+
+[[auth_schema.fields]]
+id = "api_key"
+label = { default = "Session cookie", translations = { "zh-CN" = "会话 Cookie" } }
+kind = "secret"
+required = true
+sensitive = true
+description = { default = "The whole Cookie header: serviceToken, userId and xiaomichatbot_ph.", translations = { "zh-CN" = "整段 Cookie：serviceToken、userId、xiaomichatbot_ph。" } }
+
+[[source_schema.fields]]
+id = "base_url"
+default = "https://aistudio.xiaomimimo.com"
+label = { default = "MiMo base URL", translations = { "zh-CN" = "MiMo 根地址" } }
+kind = "url"
+required = true
+sensitive = false
+description = { default = "https://aistudio.xiaomimimo.com", translations = { "zh-CN" = "https://aistudio.xiaomimimo.com" } }
+
+[[source_schema.fields]]
+id = "allow_private"
+label = { default = "Allow private network", translations = { "zh-CN" = "允许内网地址" } }
+kind = "boolean"
+required = false
+sensitive = false
+
+[model_policy]
+allow_custom = true
+models = []
+
+[protocol_profile]
+builtin_id = "mimo"
+chat_path = "open-apis/bot/chat"
+models_path = "open-apis/bot/chat"
+auth_placement = "cookie"

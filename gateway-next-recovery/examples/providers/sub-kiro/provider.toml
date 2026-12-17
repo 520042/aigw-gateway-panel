@@ -1,0 +1,63 @@
+# base_url, name and models are copied from ../aigw2/providers/sub-kiro.toml.
+# `group` and `login` are this repo's classification of that platform.
+id = "sub-kiro"
+name = { default = "Kiro（AWS CodeWhisperer / Amazon Q）" }
+group = "client"
+# Builder ID sign-in is a standard RFC 8628 device grant against AWS SSO OIDC, with
+# no browser callback: verified live 2026-11-21 (`client/register` → `clientId`,
+# `device_authorization` → `userCode`). The Social (Google/GitHub) variant needs a
+# `kiro://` protocol handler and is not driven here.
+login = "device"
+base_url = "https://q.us-east-1.amazonaws.com"
+login_url = "https://kiro.dev/"
+plugin_id = "kiro"
+
+models = [
+  "claude-sonnet-4.5",
+  "claude-sonnet-4-5",
+  "claude-opus-4.5",
+  "claude-opus-4-5",
+  "claude-haiku-4.5",
+  "claude-haiku-4-5",
+  "claude-sonnet-4.5-thinking",
+]
+
+[login_params]
+# Reference: justlovemaki-AIClient2API/src/auth/kiro-oauth.js:299-330 (register +
+# device_authorization) and :619-630 (token).
+#
+# AWS SSO OIDC has no fixed public client, so one is registered per login attempt and
+# the issued pair is presented on the device grant and on every poll. That is what
+# `register` declares; without it the device request answers `Invalid_client` and the
+# flow looks unsupported.
+device_authorization_endpoint = "https://oidc.us-east-1.amazonaws.com/device_authorization"
+token_endpoint = "https://oidc.us-east-1.amazonaws.com/token"
+body_encoding = "json"
+# AWS spells the OAuth fields in camelCase: `clientId`, `clientSecret`,
+# `deviceCode`, `codeVerifier`. The RFC 8628 platforms use snake_case, so the
+# spelling is declared rather than guessed.
+camel_case_fields = true
+# The device verification page is on AWS's own host, not on kiro.dev. Declaring it
+# keeps the operator on the page that actually carries the code.
+authorize_hosts = ["view.awsapps.com"]
+# AWS answers `authorization_pending` with HTTP 400, and `slow_down` the same way.
+pending = "status400_pending"
+# `startUrl` is mandatory on the device request. Without it AWS answers
+# `{"error":"invalid_request","error_description":"Start URL is required"}`, which
+# reads like a refused login rather than a missing parameter. Verified live.
+auth_body = { startUrl = "https://view.awsapps.com/start" }
+
+[login_params.auth_headers]
+"accept" = "application/json"
+
+[login_params.register]
+endpoint = "https://oidc.us-east-1.amazonaws.com/client/register"
+client_id_path = "clientId"
+client_secret_path = "clientSecret"
+
+# Values that parse as JSON are sent as JSON, so the scope list stays an array on the
+# wire; `clientType` is the literal AWS expects.
+[login_params.register.body]
+clientName = "Kiro IDE"
+clientType = "public"
+scopes = "[\"codewhisperer:completions\",\"codewhisperer:analysis\",\"codewhisperer:conversations\"]"

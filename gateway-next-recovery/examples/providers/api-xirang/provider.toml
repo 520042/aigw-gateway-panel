@@ -1,0 +1,9 @@
+# Migrated from ../aigw2/providers/api-xirang.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "api-xirang"
+name = { default = "天翼云 息壤" }
+group = "official"
+login = "manual"
+base_url = "https://wishub-x1.ctyun.cn/v1"
+login_url = "https://huiju.ctyun.cn/service/serviceGroup"
+plugin_id = "openai-compatible"

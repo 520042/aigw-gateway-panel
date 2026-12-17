@@ -1,0 +1,9 @@
+# Migrated from ../aigw2/providers/api-nous.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "api-nous"
+name = { default = "Nous Portal" }
+group = "official"
+login = "manual"
+base_url = "https://inference-api.nousresearch.com/v1"
+login_url = "https://portal.nousresearch.com"
+plugin_id = "openai-compatible"

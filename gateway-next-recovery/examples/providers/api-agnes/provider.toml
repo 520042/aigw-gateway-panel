@@ -1,0 +1,13 @@
+# Migrated from ../aigw2/providers/api-agnes.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "api-agnes"
+name = { default = "Agnes AI" }
+group = "official"
+login = "manual"
+base_url = "https://apihub.agnes-ai.com/v1"
+login_url = "https://agnes-ai.com/"
+plugin_id = "openai-compatible"
+
+models = [
+  "agnes-2.0-flash",
+]

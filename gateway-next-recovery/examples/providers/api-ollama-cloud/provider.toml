@@ -1,0 +1,20 @@
+# Migrated from ../aigw2/providers/api-ollama-cloud.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "api-ollama-cloud"
+name = { default = "Ollama Cloud" }
+group = "official"
+login = "manual"
+base_url = "https://ollama.com/v1"
+login_url = "https://ollama.com/settings/keys"
+plugin_id = "openai-compatible"
+
+models = [
+  "gpt-oss:120b",
+  "minimax-m3",
+  "beam",
+  "glm-5.2",
+  "kimi-k2.7-code",
+  "deepseek-v4-pro:0813",
+  "deepseek-v4.1-flash:1017",
+  "mistral-large-4",
+]

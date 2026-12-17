@@ -1,0 +1,17 @@
+# base_url, name and models are copied from ../aigw2/providers/web-qwen.toml.
+# `group` and `login` are this repo's classification of that platform.
+id = "web-qwen"
+name = { default = "Qwen AI 国际版（网页）" }
+group = "client"
+login = "manual"
+base_url = "https://chat.qwen.ai"
+login_url = "https://chat.qwen.ai/"
+plugin_id = "web-qwen"
+
+models = [
+  "qwen3.7-max",
+  "qwen3.6-plus",
+  "qwen3.6-35b-a3b",
+  "qwen3.6-27b",
+  "qwen3-coder-plus",
+]

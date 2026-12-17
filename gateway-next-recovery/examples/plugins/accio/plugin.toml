@@ -1,0 +1,69 @@
+# Accio（阿里 Phoenix / ADK）—— Gemini 风格信封，凭据在请求体里
+#
+# 来源：主项目 `aigw2/providers/apk-accio*.toml` + `crates/aigw-relay/src/accio.rs`
+# （逆向自 Accio Work 桌面端 app.asar）。
+#
+# 两处关键差异（由 `accio` adapter 承担）：
+#   1. 请求体是 ADK 的 `contents: [{role, parts:[{text}]}]`，只有 user/model 两种
+#      角色；system 折叠进 user，而不是丢弃——否则用户写的指令会静默失效。
+#   2. **凭据在请求体里**（`token` 字段），不在 header。adapter 的 build 收到宿主
+#      从 Vault 取出的 secret 后把它放进去，凭据仍然走同一套保管流程。
+#
+# 响应是 SSE，`content.parts[]` 里逐片给出文本；`thought:true` 的 part 是思考，
+# 不能混进回答；`partial:true` 表示还有后续，缺省表示本轮结束。
+id = "accio"
+version = "1.0.0"
+api_version = 1
+adapter_kind = "builtin"
+category = "chat"
+
+name = { default = "Accio (Alibaba Phoenix)", translations = { "zh-CN" = "Accio（阿里 Phoenix）" } }
+description = { default = "Gemini-shaped ADK gateway: credential in the body, incremental SSE parts.", translations = { "zh-CN" = "Gemini 风格 ADK 网关：凭据在请求体里，增量 SSE 分片。" } }
+
+log_fields = ["request_id", "model", "status_code", "duration_ms"]
+
+[capabilities]
+chat = true
+streaming = true
+# The platform answers in SSE fragments; a client asking for one JSON body is
+# served by aggregating them.
+streaming_only = true
+tool_calling = false
+embeddings = false
+vision = false
+reranking = false
+logs_sensitive_data = false
+
+[[auth_schema.fields]]
+id = "api_key"
+label = { default = "Access token", translations = { "zh-CN" = "访问令牌" } }
+kind = "secret"
+required = true
+sensitive = true
+description = { default = "The accessToken from the Accio desktop app. Placed in the request body as `token`.", translations = { "zh-CN" = "Accio 桌面端的 accessToken。以 `token` 字段放在请求体里。" } }
+
+[[source_schema.fields]]
+id = "base_url"
+default = "https://phoenix-gw.alibaba.com"
+label = { default = "Phoenix gateway URL", translations = { "zh-CN" = "Phoenix 网关地址" } }
+kind = "url"
+required = true
+sensitive = false
+description = { default = "The phoenix-gw host; /api/adk/llm/generateContent is appended to it.", translations = { "zh-CN" = "phoenix-gw 根地址；/api/adk/llm/generateContent 会拼接在其后。" } }
+
+[[source_schema.fields]]
+id = "allow_private"
+label = { default = "Allow private network", translations = { "zh-CN" = "允许内网地址" } }
+kind = "boolean"
+required = false
+sensitive = false
+
+[model_policy]
+allow_custom = true
+models = []
+
+[protocol_profile]
+builtin_id = "accio"
+chat_path = "api/adk/llm/generateContent"
+models_path = "api/adk/llm/generateContent"
+auth_placement = "none"

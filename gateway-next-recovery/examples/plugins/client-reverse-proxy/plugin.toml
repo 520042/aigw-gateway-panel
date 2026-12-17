@@ -1,0 +1,61 @@
+# 接入已有客户端反代/自建网关的示例 manifest：仅靠声明式配置，不改核心代码。
+#
+# 用途：你已有的反代服务暴露的不是标准 /v1/models + /v1/chat/completions，
+# 而是自己的路径与自定义认证头。把本目录传给 `--plugin-dir`，来源表单里
+# 就会出现"客户端反代 · client-reverse-proxy"适配器；scheme/host/port 仍来自
+# 来源自身填写的接口地址，manifest 永远不能改变目的地。
+#
+# 实际接入你的反代前，按它的真实文档修改 paths 与认证头即可；如果它就是
+# 标准 OpenAI 形状，直接用内置 openai-compatible，无需本文件。
+id = "client-reverse-proxy"
+version = "1.0.0"
+api_version = 1
+adapter_kind = "openai_compatible"
+category = "chat"
+
+name = { default = "Client reverse proxy", translations = { "zh-CN" = "客户端反代" } }
+description = { default = "Forwards text chat to an existing client-side reverse proxy exposing /api paths with a custom key header.", translations = { "zh-CN" = "把文本对话转发到你已有的客户端反代（/api 路径 + 自定义密钥头）。" } }
+
+log_fields = ["request_id", "model", "status_code", "duration_ms"]
+
+[capabilities]
+chat = true
+streaming = true
+tool_calling = true
+embeddings = false
+vision = false
+reranking = false
+logs_sensitive_data = false
+
+[[auth_schema.fields]]
+id = "api_key"
+label = { default = "Proxy key", translations = { "zh-CN" = "反代密钥" } }
+kind = "secret"
+required = false
+sensitive = true
+description = { default = "Sent in the X-Api-Key header. Never returned by the API.", translations = { "zh-CN" = "通过 X-Api-Key 请求头发送，接口不会回显。" } }
+
+[[source_schema.fields]]
+id = "base_url"
+label = { default = "Proxy base URL", translations = { "zh-CN" = "反代地址" } }
+kind = "url"
+required = true
+sensitive = false
+description = { default = "Reverse proxy origin; /api paths below are appended to it.", translations = { "zh-CN" = "反代服务根地址，下方 /api 路径会拼接在其后。" } }
+
+[[source_schema.fields]]
+id = "allow_private"
+label = { default = "Allow private network", translations = { "zh-CN" = "允许内网地址" } }
+kind = "boolean"
+required = false
+sensitive = false
+
+[model_policy]
+allow_custom = true
+models = []
+
+[protocol_profile]
+chat_path = "api/chat"
+models_path = "api/models"
+auth_placement = "header"
+auth_header = "X-Api-Key"

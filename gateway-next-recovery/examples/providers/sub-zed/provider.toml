@@ -1,0 +1,9 @@
+# Migrated from ../aigw2/providers/sub-zed.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "sub-zed"
+name = { default = "Zed（Zed 托管模型）" }
+group = "sub"
+login = "manual"
+base_url = "https://cloud.zed.dev"
+login_url = "https://zed.dev"
+plugin_id = "openai-compatible"

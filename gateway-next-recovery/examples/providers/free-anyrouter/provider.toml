@@ -1,0 +1,9 @@
+# Migrated from ../aigw2/providers/free-anyrouter.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "free-anyrouter"
+name = { default = "AnyRouter（公益）" }
+group = "charity"
+login = "manual"
+base_url = "https://anyrouter.top/v1"
+login_url = "https://anyrouter.top/register?aff=pG9m"
+plugin_id = "openai-compatible"

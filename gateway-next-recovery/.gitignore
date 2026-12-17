@@ -1,0 +1,16 @@
+/target/
+/.local/
+/web-src/node_modules/
+/web-dist/
+*.log
+.env
+.env.*
+!*.example
+nul
+/.mimosa/
+/AUDIT-*.md
+/web-src/.build-check/
+/web-src/.mimosa/
+/.audit-target/
+/aigw-gnext-audit/
+/node_modules/

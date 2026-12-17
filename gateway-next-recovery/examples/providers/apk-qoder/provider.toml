@@ -1,0 +1,93 @@
+# base_url, name and models are copied from ../aigw2/providers/apk-qoder.toml.
+# `group` and `login` are this repo's classification of that platform.
+id = "apk-qoder"
+name = { default = "Qoder 国际版（qoder.com）" }
+group = "client"
+login = "device"
+base_url = "https://api1.qoder.sh"
+login_url = "https://www.qoder.com/"
+plugin_id = "qoder"
+# The signed catalogue identity hop (userinfo) lives on the openapi host, not on
+# the inference host in `base_url`. Verified against qoder2api-hub
+# (`cfg["openapi"] + PATH_USERINFO`); calling it on api1 answers 404.
+models_identity_host = "https://openapi.qoder.sh"
+
+models = [
+  "Auto",
+  "Ultimate",
+  "Performance",
+  "Efficient",
+  "Sonus",
+  "Cantus",
+  "Qwen3.8-Max",
+  "Qwen3.8-Flash",
+  "Qwen3.7-Max",
+  "Qwen3.7-Plus",
+  "Kimi-K3",
+  "Kimi-K2.8-Preview",
+  "GLM-5.3",
+  "GLM-5.3-Flash",
+  "DeepSeek-V4-Pro",
+  "DeepSeek-Flash",
+  "MiniMax-M3",
+]
+
+[login_params]
+# The production client id of Qoder's CLI (@qoder-ai/qodercli 1.1.75), as
+# opencode-qoder-auth 0.2.84 SITES.qoder carries it. The older e883ade2 value is
+# Qoder CN's CLI id, not the international site's.
+# Reference: qoder2api-hub-main/qoder_accounts.py:3229-3310 (start_login / poll_login)
+# and Ebony-Vinyl-dsh-our-free-model src/qoder.ts:107-145.
+#
+# There is **no create request**: the authorization URL is built locally from a
+# freshly generated PKCE pair plus a machine id, and the operator's browser opens
+# it. Only the poll is an HTTP call. A `deviceToken/create` endpoint does not exist
+# anywhere in the reference implementations — that is where this manifest was wrong.
+#
+# Two corrections from the 2026-11-22 research, both of which matter for anyone
+# reading this later:
+#
+# 1. This is the **official client's own authorize page**, reverse-engineered — not
+#    RFC 8628 device authorization. Qoder's docs list only browser login with a
+#    loopback callback and a PAT. There is no `user_code` and no verification URI, and
+#    unauthenticated the page 302s to the ordinary sign-in page. In a real browser the
+#    operator sees email + password + SMS, which is what the platform actually offers.
+# 2. "The poll host answers 404, so it exists" was weak evidence: a missing route also
+#    answers 404. What proves the route is mounted is the pair of parameter errors —
+#    `400 DeviceTokenNonceRequired`, then `400 DeviceTokenVerifierRequired` once a nonce
+#    is supplied — with 404 only appearing after both are present.
+#
+# The host split still holds: `openapi.qoder.sh` serves this path, while the inference
+# host `api1.qoder.sh` answers 401 on it.
+authorize_endpoint = "https://qoder.com/device/selectAccounts"
+client_id = "732aef47-9cf2-46a2-95fe-4cebb5d0d1fa"
+token_endpoint = "https://openapi.qoder.sh/api/v1/deviceToken/poll"
+# The poll is a GET with the grant in the query string. Verified live 2026-11-21:
+# a POST answers 401, a bare GET answers 400 DeviceTokenNonceRequired, and
+# GET ?nonce=&verifier=&challenge_method=S256 answers 404 = "no session yet".
+body_encoding = "query"
+pending = "status404"
+pkce = true
+# No `device_code` on this poll: the platform identifies the attempt by the nonce it
+# embedded in the authorize URL plus the PKCE verifier. An empty `poll_field` says
+# exactly that, and keeps `grant_type` off the query too.
+poll_method = "get"
+poll_field = ""
+job_token_endpoint = "https://openapi.qoder.sh/api/v1/me/jobToken"
+refresh_endpoint = "https://openapi.qoder.sh/api/v1/jobToken/refresh"
+pat_exchange_endpoint = "https://openapi.qoder.sh/api/v1/jobToken/exchange"
+
+[[methods]]
+id = "device"
+kind = "device"
+label = { default = "Sign in with Qoder", translations = { "zh-CN" = "使用 Qoder 登录" } }
+
+[[methods]]
+id = "pat"
+kind = "password"
+label = { default = "Sign in with Qoder PAT", translations = { "zh-CN" = "使用 Qoder PAT 登录" } }
+
+[methods.params]
+pat_exchange_endpoint = "https://openapi.qoder.sh/api/v1/jobToken/exchange"
+refresh_endpoint = "https://openapi.qoder.sh/api/v1/jobToken/refresh"
+client_id = "732aef47-9cf2-46a2-95fe-4cebb5d0d1fa"

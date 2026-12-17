@@ -1,0 +1,13 @@
+# Migrated from ../aigw2/providers/sub-devin.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "sub-devin"
+name = { default = "Devin（Cognition 会话型 Agent）" }
+group = "client"
+login = "manual"
+base_url = "https://api.devin.ai/v1"
+login_url = "https://app.devin.ai/login"
+plugin_id = "devin"
+
+models = [
+  "devin",
+]

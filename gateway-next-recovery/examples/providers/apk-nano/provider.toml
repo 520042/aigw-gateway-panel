@@ -1,0 +1,9 @@
+# Migrated from ../aigw2/providers/apk-nano.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "apk-nano"
+name = { default = "纳米 AI（360）" }
+group = "client"
+login = "manual"
+base_url = "https://www.n.cn"
+login_url = "https://www.n.cn/"
+plugin_id = "openai-compatible"

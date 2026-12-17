@@ -1,0 +1,13 @@
+# Migrated from ../aigw2/providers/sub-meta.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "sub-meta"
+name = { default = "Meta Muse" }
+group = "sub"
+login = "manual"
+base_url = "https://api.meta.ai/v1"
+login_url = "https://muse.ai/login"
+plugin_id = "openai-compatible"
+
+models = [
+  "meta-muse",
+]

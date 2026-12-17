@@ -1,0 +1,14 @@
+# Migrated from ../aigw2/providers/codearts.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "codearts"
+name = { default = "华为云 CodeArts" }
+group = "official"
+login = "manual"
+base_url = "https://snap-access.cn-north-4.myhuaweicloud.com"
+plugin_id = "openai-compatible"
+
+models = [
+  "deepseek-v4-flash-0731",
+  "deepseek-v4-pro-0813",
+  "glm-5.3-flash",
+]

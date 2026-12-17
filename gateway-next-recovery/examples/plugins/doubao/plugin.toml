@@ -1,0 +1,74 @@
+# 豆包（doubao.com samantha 私有端点）
+#
+# 来源：主项目 `aigw2/providers/apk-doubao.toml` +
+# `aigw2/crates/aigw-relay/src/doubao.rs`。
+#
+# 凭据是 doubao.com 的整段登录 Cookie。上游要求查询串里带由凭据派生的
+# 19 位 device_id/web_id（adapter 用 SHA-256 派生，稳定且不泄露 Cookie）。
+# 响应是 SSE，`event_data` 是内嵌 JSON 字符串，正文只在 content_type
+# 10000/2001/2008/2071；2008 是思考，不当正文。
+#
+# 与参考实现的差异：本适配器每次都新建会话，并把完整对话摊平进一条消息，
+# 不使用跨请求的 conversation_id 缓存（避免 adapter 单例里的共享可变状态）。
+id = "doubao"
+version = "1.0.0"
+api_version = 1
+adapter_kind = "builtin"
+category = "chat"
+
+name = { default = "Doubao (samantha)", translations = { "zh-CN" = "豆包（samantha）" } }
+description = { default = "Doubao web protocol; credential is the login Cookie.", translations = { "zh-CN" = "豆包网页协议；凭据为登录 Cookie。" } }
+
+log_fields = ["request_id", "model", "status_code", "duration_ms"]
+
+[capabilities]
+chat = true
+streaming = true
+streaming_only = true
+# The model names are aliases of this adapter's own mode switches, not entries in a
+# platform catalogue: the reference doubao2api defines them in a literal dict
+# (`CHAT_MODELS: Dict[str, int]` in unified_server.py, mapping each alias to a
+# deep-think depth) and its `/v1/models` returns exactly that dict. The samantha
+# endpoint takes a bot id plus flags, not a model name, so the upstream has nothing
+# to enumerate.
+static_models = true
+tool_calling = false
+embeddings = false
+vision = false
+reranking = false
+logs_sensitive_data = false
+
+[[auth_schema.fields]]
+id = "api_key"
+label = { default = "Doubao login Cookie", translations = { "zh-CN" = "豆包登录 Cookie" } }
+kind = "secret"
+required = true
+sensitive = true
+description = { default = "Log in at www.doubao.com, open DevTools > Application > Cookies, copy the full Cookie request header. NOT a Volcano Engine API key.", translations = { "zh-CN" = "登录 www.doubao.com，打开开发者工具 → Application → Cookies，复制完整的 Cookie 请求头。不是火山引擎的 API Key。" } }
+
+[[source_schema.fields]]
+id = "base_url"
+default = "https://www.doubao.com"
+label = { default = "API origin", translations = { "zh-CN" = "API 根地址" } }
+kind = "url"
+required = true
+sensitive = false
+description = { default = "https://www.doubao.com", translations = { "zh-CN" = "https://www.doubao.com" } }
+
+[[source_schema.fields]]
+id = "allow_private"
+label = { default = "Allow private network", translations = { "zh-CN" = "允许内网地址" } }
+kind = "boolean"
+required = false
+sensitive = false
+
+[model_policy]
+allow_custom = false
+models = ["doubao", "doubao-think", "doubao-expert", "doubao-coding", "doubao-2.1-pro"]
+
+[protocol_profile]
+builtin_id = "doubao"
+chat_path = "samantha/chat/completion"
+models_path = "samantha/models"
+# The adapter sends the Cookie header itself from the stored credential.
+auth_placement = "none"

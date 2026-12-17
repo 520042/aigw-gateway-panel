@@ -1,0 +1,40 @@
+# DeepSeek 网页版（chat.deepseek.com）—— 客户端反代
+#
+# ── 凭据是什么（唯一正确形态）────────────────────────────────
+# 网页版的登录态是浏览器 localStorage 里的 `userToken`（一个 JSON 或裸串，
+# 取其中的 value）。**不是** platform.deepseek.com 的收费 API Key——两者不通用。
+#
+# 依据：Agent2API 的 `deepseek_login.rs` 就是用 webview 读
+# `localStorage.getItem('userToken')` 并取 `.value`；它的添加账号表单标题是
+# 「粘贴网页访问令牌」，说明里明确写「这里不接受收费 API Key」。
+# xiaoY233-Chat2API 的 builtin/deepseek.ts 同样用 `authType: 'userToken'`。
+#
+# ── 模型清单只有两个，且是模式开关 ──────────────────────────
+# 上游 `/v0/chat/completion` 不接收模型名，只接收 `model_type`（default/expert）。
+# 参考实现据此把两个值映射成两个「模型」：
+#   deepseek-v4-flash → model_type: "default"
+#   deepseek-v4-pro   → model_type: "expert"
+# 修饰后缀（-search / -think）是 body 里的开关，不是独立模型。
+#
+# 此前这里列了 `deepseek-chat` / `deepseek-reasoner`——那是**臆造**：
+# 它们是 platform.deepseek.com 的 API 模型名，这个网页版从不接收。
+# 列出来只会让操作员选中后收到上游拒绝，正是「能登录却用不了」的成因之一。
+id = "web-deepseek"
+name = { default = "DeepSeek 网页版（chat.deepseek.com）" }
+group = "client"
+# 令牌只能从用户自己的浏览器 localStorage 取，网关无法代读。
+# 所以流程定位是「粘贴 + 明确告知取法」，而不是摆一个登录页让人停在空表单前。
+login = "manual"
+base_url = "https://chat.deepseek.com/api"
+login_url = "https://chat.deepseek.com"
+plugin_id = "deepseek"
+
+models = [
+  "deepseek-v4-flash",
+  "deepseek-v4-pro",
+]
+
+# 平台没有模型枚举接口（两个独立参考实现都只写死这两个模式），
+# 所以同步不该去猜路径。这里的含义是「模型名是适配器的模式开关」，
+# 而不是「本实现还没找到接口」。
+static_models = true

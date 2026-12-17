@@ -1,0 +1,19 @@
+# Migrated from ../aigw2/providers/api-ppio.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "api-ppio"
+name = { default = "PPIO 派欧云 API" }
+group = "official"
+login = "manual"
+base_url = "https://api.ppinfra.com/v3/openai"
+login_url = "https://ppio.com/settings/key-management"
+plugin_id = "openai-compatible"
+
+models = [
+  "zai-org/glm-5",
+  "zai-org/glm-4.7",
+  "moonshotai/kimi-k2.5",
+  "minimax/minimax-m2.5",
+  "qwen/qwen3.5-122b-a10b",
+  "moonshotai/kimi-k3.1-pro-highspeed",
+  "moonshotai/kimi-k3.1-pro",
+]

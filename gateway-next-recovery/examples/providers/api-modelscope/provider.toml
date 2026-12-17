@@ -1,0 +1,20 @@
+# Migrated from ../aigw2/providers/api-modelscope.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "api-modelscope"
+name = { default = "魔搭 ModelScope API" }
+group = "official"
+login = "manual"
+base_url = "https://api-inference.modelscope.cn/v1"
+login_url = "https://modelscope.cn/my/myaccesstoken"
+plugin_id = "openai-compatible"
+
+models = [
+  "deepseek-ai/DeepSeek-V4-Flash-0731",
+  "deepseek-ai/DeepSeek-V4-Pro",
+  "deepseek-ai/DeepSeek-V4-Pro-0813",
+  "deepseek-ai/DeepSeek-V4.1-Flash",
+  "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+  "early-access/EA-29B-A4B",
+  "MedAIBase/AntAngelMed",
+  "meituan-longcat/LongCat-Flash-Lite",
+]

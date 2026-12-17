@@ -1,0 +1,65 @@
+# Kiro（AWS CodeWhisperer / Amazon Q Developer）—— 二进制事件流
+#
+# 来源：主项目 `aigw2/providers/sub-kiro.toml` +
+# `aigw2/crates/aigw-relay/src/kiro.rs`（一手来源 AIClient2API）。
+#
+# 不是 OpenAI 端点：POST generateAssistantResponse，响应是 AWS Event Stream
+# 二进制帧（不是 SSE/JSON）。adapter 把帧转成 SSE 文本交给宿主统一分帧；
+# reasoningContentEvent 是思考，不当正文。凭据是 Kiro 客户端导出的 JSON：
+# {"accessToken":"…","profileArn":"…"}；profileArn 由 adapter 放进请求体。
+id = "kiro"
+version = "1.0.0"
+api_version = 1
+adapter_kind = "builtin"
+category = "chat"
+
+name = { default = "Kiro (CodeWhisperer)", translations = { "zh-CN" = "Kiro（CodeWhisperer）" } }
+description = { default = "AWS CodeWhisperer binary Event Stream protocol.", translations = { "zh-CN" = "AWS CodeWhisperer 二进制事件流协议。" } }
+
+log_fields = ["request_id", "model", "status_code", "duration_ms"]
+
+[capabilities]
+chat = true
+streaming = true
+# Binary frames are decoded and aggregated by the adapter; clients get one JSON.
+streaming_only = true
+tool_calling = false
+embeddings = false
+vision = false
+reranking = false
+logs_sensitive_data = false
+
+[[auth_schema.fields]]
+id = "api_key"
+label = { default = "Kiro credential JSON", translations = { "zh-CN" = "Kiro 凭据 JSON" } }
+kind = "secret"
+required = true
+sensitive = true
+description = { default = "Kiro client export JSON with accessToken and profileArn.", translations = { "zh-CN" = "Kiro 客户端导出的 JSON，含 accessToken 与 profileArn。" } }
+
+[[source_schema.fields]]
+id = "base_url"
+default = "https://q.us-east-1.amazonaws.com"
+label = { default = "API origin", translations = { "zh-CN" = "API 根地址" } }
+kind = "url"
+required = true
+sensitive = false
+description = { default = "Custom gateway origin; adapter appends /generateAssistantResponse.", translations = { "zh-CN" = "自定义网关根地址；adapter 拼接 /generateAssistantResponse。" } }
+
+[[source_schema.fields]]
+id = "allow_private"
+label = { default = "Allow private network", translations = { "zh-CN" = "允许内网地址" } }
+kind = "boolean"
+required = false
+sensitive = false
+
+[model_policy]
+allow_custom = false
+models = ["claude-sonnet-4.5"]
+
+[protocol_profile]
+builtin_id = "kiro"
+chat_path = "generateAssistantResponse"
+models_path = "getUsageLimits"
+# The adapter reads the token and profileArn from the compound JSON credential.
+auth_placement = "none"

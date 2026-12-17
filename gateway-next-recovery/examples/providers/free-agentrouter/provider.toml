@@ -1,0 +1,9 @@
+# Migrated from ../aigw2/providers/free-agentrouter.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "free-agentrouter"
+name = { default = "AgentRouter（公益）" }
+group = "charity"
+login = "manual"
+base_url = "https://agentrouter.org/v1"
+login_url = "https://agentrouter.org/register?aff=jnrM"
+plugin_id = "openai-compatible"

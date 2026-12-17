@@ -1,0 +1,13 @@
+# Migrated from ../aigw2/providers/api-wandb.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "api-wandb"
+name = { default = "W&B Inference" }
+group = "official"
+login = "manual"
+base_url = "https://api.inference.wandb.ai/v1"
+login_url = "https://wandb.ai/settings"
+plugin_id = "openai-compatible"
+
+models = [
+  "openai/gpt-oss-20b",
+]

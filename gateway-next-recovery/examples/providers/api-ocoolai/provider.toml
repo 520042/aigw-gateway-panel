@@ -1,0 +1,9 @@
+# Migrated from ../aigw2/providers/api-ocoolai.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "api-ocoolai"
+name = { default = "ocoolAI" }
+group = "charity"
+login = "manual"
+base_url = "https://api.ocoolai.com/v1"
+login_url = "https://one.ocoolai.com/token"
+plugin_id = "openai-compatible"

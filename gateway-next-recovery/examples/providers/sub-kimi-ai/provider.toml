@@ -1,0 +1,19 @@
+# Migrated from ../aigw2/providers/sub-kimi-ai.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "sub-kimi-ai"
+name = { default = "Kimi Code 国际站" }
+group = "sub"
+login = "manual"
+base_url = "https://api.kimi.ai/coding/v1"
+login_url = "https://kimi.com/login"
+plugin_id = "openai-compatible"
+
+models = [
+  "kimi-k2.7-code",
+  "kimi-k2.7-code-highspeed",
+  "kimi-k3",
+  "kimi-k3-fast",
+  "kimi-k2.6",
+  "kimi-for-coding",
+  "kimi-latest",
+]

@@ -1,0 +1,14 @@
+# Migrated from ../aigw2/providers/api-nebius.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "api-nebius"
+name = { default = "Nebius Token Factory" }
+group = "official"
+login = "manual"
+base_url = "https://api.tokenfactory.nebius.com/v1"
+login_url = "https://tokenfactory.nebius.com/project/api-keys"
+plugin_id = "openai-compatible"
+
+models = [
+  "meta-llama/Llama-3.3-70B-Instruct",
+  "Qwen/Qwen3-30B-A3B",
+]

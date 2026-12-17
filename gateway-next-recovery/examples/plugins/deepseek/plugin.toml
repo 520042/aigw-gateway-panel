@@ -1,0 +1,73 @@
+# DeepSeek 网页版（chat.deepseek.com）—— PoW + 对象补丁流
+#
+# 来源：主项目 `aigw2/providers/web-deepseek.toml` +
+# `aigw2/crates/aigw-relay/src/deepseek.rs`（一手来源 Chat2API）。
+#
+# 不是 OpenAI 端点。一次调用 = 刷新 token → 建会话 → 取工作量证明挑战 →
+# 用内嵌 wasm 求解（DeepSeekHashV1，标准 SHA3 无法替代）→ 带
+# X-Ds-Pow-Response 调 completion → 把对象补丁流聚合成回答。
+#
+# 重要边界：PoW 的 wasm 来自参考项目，字节码未经独立审计；本项目无真实
+# DeepSeek 账号与真机挑战，合成挑战不可解。**未完成真实验收**。
+# 只有可离线验证的逻辑（凭据、摊平、补丁流、wasm 可加载）有单测覆盖。
+id = "deepseek"
+version = "1.0.0"
+api_version = 1
+adapter_kind = "builtin"
+category = "chat"
+
+name = { default = "DeepSeek Web", translations = { "zh-CN" = "DeepSeek 网页版" } }
+description = { default = "DeepSeek web private protocol with DeepSeekHashV1 proof-of-work. Live acceptance pending.", translations = { "zh-CN" = "DeepSeek 网页版私有协议，含 DeepSeekHashV1 工作量证明。尚未完成真实验收。" } }
+
+log_fields = ["request_id", "model", "status_code", "duration_ms"]
+
+[capabilities]
+chat = true
+streaming = true
+streaming_only = true
+# The requested "model" is a client-side alias this adapter maps onto two upstream
+# modes (`default` / `expert`) plus thinking and search flags — see the reference
+# xiaoY233-Chat2API src/main/proxy/adapters/providerModelOptions.ts
+# (resolveDeepSeekChatOptions). The web build has no model-enumeration endpoint and
+# never sends a model name upstream, so there is no list to discover; a sync here
+# would have to invent one.
+static_models = true
+tool_calling = false
+embeddings = false
+vision = false
+reranking = false
+logs_sensitive_data = false
+
+[[auth_schema.fields]]
+id = "api_key"
+label = { default = "DeepSeek web userToken", translations = { "zh-CN" = "DeepSeek 网页 userToken" } }
+kind = "secret"
+required = true
+sensitive = true
+description = { default = "Log in at chat.deepseek.com, open DevTools > Application > Local Storage, copy the value of userToken. NOT the paid API key from platform.deepseek.com. Optional: paste a full Cookie from the same site if the token alone is rejected.", translations = { "zh-CN" = "先登录 chat.deepseek.com，再打开开发者工具 → Application → Local Storage，复制 userToken 的 value。不是 platform.deepseek.com 的收费 API Key。若单独令牌被拒，可再粘贴同站点的完整 Cookie。" } }
+
+[[source_schema.fields]]
+id = "base_url"
+default = "https://chat.deepseek.com/api"
+label = { default = "API origin", translations = { "zh-CN" = "API 根地址" } }
+kind = "url"
+required = true
+sensitive = false
+description = { default = "Custom gateway origin; adapter appends /v0/* paths. Default: https://chat.deepseek.com/api", translations = { "zh-CN" = "自定义网关根地址；adapter 拼接 /v0/*。默认 https://chat.deepseek.com/api" } }
+
+[[source_schema.fields]]
+id = "allow_private"
+label = { default = "Allow private network", translations = { "zh-CN" = "允许内网地址" } }
+kind = "boolean"
+required = false
+sensitive = false
+
+[model_policy]
+allow_custom = false
+models = ["deepseek-chat", "deepseek-reasoner"]
+
+[protocol_profile]
+builtin_id = "deepseek"
+chat_path = "v0/chat/completion"
+models_path = "v0/users/current"
+auth_placement = "none"

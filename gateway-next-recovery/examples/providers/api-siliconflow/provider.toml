@@ -1,0 +1,29 @@
+# Migrated from ../aigw2/providers/api-siliconflow.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "api-siliconflow"
+name = { default = "SiliconFlow" }
+group = "official"
+login = "manual"
+base_url = "https://api.siliconflow.com/v1"
+login_url = "https://cloud.siliconflow.com/account/ak"
+plugin_id = "openai-compatible"
+
+models = [
+  "deepseek-ai/DeepSeek-V4-Pro",
+  "deepseek-ai/DeepSeek-V4-Flash",
+  "deepseek-ai/DeepSeek-V3.2",
+  "deepseek-ai/DeepSeek-V3.2-Exp",
+  "deepseek-ai/DeepSeek-V3.1",
+  "deepseek-ai/DeepSeek-V3.1-Terminus",
+  "deepseek-ai/DeepSeek-R1",
+  "Qwen/Qwen3.5-397B-A17B",
+  "Qwen/Qwen3.5-122B-A10B",
+  "zai-org/GLM-5.1",
+  "zai-org/GLM-5",
+  "moonshotai/Kimi-K2.6",
+  "moonshotai/Kimi-K2.5",
+  "openai/gpt-oss-120b",
+  "MiniMaxAI/MiniMax-M2.5",
+  "inclusionAI/Ling-flash-2.0",
+  "Qwen/Qwen3-32B",
+]

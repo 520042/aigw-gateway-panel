@@ -1,0 +1,52 @@
+# base_url, name and models are copied from ../aigw2/providers/wb-gateway.toml.
+# `group` and `login` are this repo's classification of that platform.
+id = "wb-gateway"
+name = { default = "WorkBuddy 国内站" }
+group = "client"
+login = "device"
+base_url = "https://copilot.tencent.com"
+plugin_id = "wb-gateway"
+
+models = [
+  "auto",
+  "hy4-preview",
+  "hy3",
+  "hy3-x",
+  "deepseek-v4.1-flash",
+  "deepseek-v4-pro",
+  "deepseek-v4-flash",
+  "glm-5.3",
+  "glm-5.3-flash",
+  "glm-5.2",
+  "glm-5.1",
+  "glm-5v-turbo",
+  "kimi-k3-1",
+  "kimi-k2.8-preview",
+  "kimi-k2.7",
+  "kimi-k2.6",
+  "minimax-m3",
+]
+
+[login_params]
+# Reference: Agent2API login.rs:995-999 + endpoints.rs:330-335 — POST
+# /v2/plugin/auth/state?platform=workbuddy with four X-No-* headers, body `{}`.
+# Verified live 2026-11-21: this shape returns 200 with state+authUrl; omitting
+# either the parameter or the headers returns 400 "10001:platform is empty".
+device_authorization_endpoint = "https://copilot.tencent.com/v2/plugin/auth/state"
+token_endpoint = "https://copilot.tencent.com/v2/plugin/auth/token"
+body_encoding = "json"
+auth_query = { platform = "workbuddy" }
+auth_headers = { "X-No-Authorization" = "true", "X-No-User-Id" = "true", "X-No-Enterprise-Id" = "true", "X-No-Department-Info" = "true" }
+# Waiting is HTTP 200 with code 11217 and msg "login ing..." (verified live). A 200
+# with code 0 carries the token, so the status alone cannot decide.
+pending = "status200_code_pending"
+# The poll is GET /auth/token?state=<state>. Verified live: a POST to that path
+# answers `404 page not found`, and the grant field is `state`, not `device_code`.
+poll_method = "get"
+poll_field = "state"
+poll_headers = [
+  "X-No-Authorization",
+  "X-No-User-Id",
+  "X-No-Enterprise-Id",
+  "X-No-Department-Info",
+]

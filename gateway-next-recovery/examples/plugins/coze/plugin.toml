@@ -1,0 +1,70 @@
+# 扣子（Coze）开放平台 v3 chat
+#
+# 来源：主项目 `aigw2/providers/apk-coze.toml` + `crates/aigw-relay/src/coze.rs`。
+#
+# 它**没有** OpenAI 兼容端点（实测 `/v1/chat/completions` 返回 404，
+# `/v3/chat` 存在）。这里的「模型名」实际上是 **bot_id**，也接受 `bot:<id>`。
+#
+# 两个必须处理的协议陷阱：
+#   1. 业务错误常见 HTTP 200 + `{"code":4xxx,"msg":…}`，只看状态码会把拒绝
+#      当成空回答。adapter 在帧里检查 code。
+#   2. `conversation.message.delta` 是增量，`conversation.message.completed`
+#      是完整答案（要替换而不是追加）。
+#
+# 凭据：`PAT[:user_id]`。PAT 走标准 Authorization，user_id 进请求体。
+id = "coze"
+version = "1.0.0"
+api_version = 1
+adapter_kind = "builtin"
+category = "chat"
+
+name = { default = "Coze (bot)", translations = { "zh-CN" = "扣子 Coze（自建 bot）" } }
+description = { default = "Coze v3 chat: the model name is a bot id; business errors arrive inside a 200 stream.", translations = { "zh-CN" = "扣子 v3 chat：模型名即 bot_id；业务错误藏在 200 响应流里。" } }
+
+log_fields = ["request_id", "model", "status_code", "duration_ms"]
+
+[capabilities]
+chat = true
+streaming = true
+# The platform answers one SSE stream; non-streaming callers are served by
+# aggregating it locally.
+streaming_only = true
+tool_calling = false
+embeddings = false
+vision = false
+reranking = false
+logs_sensitive_data = false
+
+[[auth_schema.fields]]
+id = "api_key"
+label = { default = "PAT[:user_id]", translations = { "zh-CN" = "PAT[:user_id]" } }
+kind = "secret"
+required = true
+sensitive = true
+description = { default = "Personal access token, optionally followed by :user_id.", translations = { "zh-CN" = "个人访问令牌，可附加 :user_id。" } }
+
+[[source_schema.fields]]
+id = "base_url"
+default = "https://api.coze.cn"
+label = { default = "Coze API base", translations = { "zh-CN" = "Coze API 根地址" } }
+kind = "url"
+required = true
+sensitive = false
+description = { default = "https://api.coze.cn for the China region.", translations = { "zh-CN" = "国内站用 https://api.coze.cn。" } }
+
+[[source_schema.fields]]
+id = "allow_private"
+label = { default = "Allow private network", translations = { "zh-CN" = "允许内网地址" } }
+kind = "boolean"
+required = false
+sensitive = false
+
+[model_policy]
+allow_custom = true
+models = []
+
+[protocol_profile]
+builtin_id = "coze"
+chat_path = "v3/chat"
+models_path = "v3/chat"
+auth_placement = "bearer"

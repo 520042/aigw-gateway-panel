@@ -1,0 +1,19 @@
+# Migrated from ../aigw2/providers/api-tokenhub.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "api-tokenhub"
+name = { default = "腾讯 TokenHub（MaaS）" }
+group = "official"
+login = "manual"
+base_url = "https://tokenhub.tencentmaas.com/v1"
+login_url = "https://console.cloud.tencent.com/tokenhub/apikey"
+plugin_id = "openai-compatible"
+
+models = [
+  "deepseek-v4-pro",
+  "deepseek-v4-flash",
+  "glm-5.2",
+  "glm-5.1",
+  "kimi-k2.6",
+  "minimax-m3",
+  "qwen3.5-plus",
+]

@@ -1,0 +1,21 @@
+# base_url, name and models are copied from ../aigw2/providers/api-openrouter.toml.
+# `group` and `login` are this repo's classification of that platform.
+id = "api-openrouter"
+name = { default = "OpenRouter API" }
+group = "official"
+login = "manual"
+base_url = "https://openrouter.ai/api/v1"
+login_url = "https://openrouter.ai/keys"
+plugin_id = "openai-compatible"
+
+models = [
+  "nvidia/nemotron-3-ultra-550b-a55b:free",
+  "google/gemma-4-31b-it:free",
+  "google/gemma-4-26b-a4b-it:free",
+  "cohere/north-mini-code:free",
+  "thinkingmachines/inkling:free",
+  "poolside/laguna-s-2.1:free",
+  "nvidia/nemotron-3.5-lightning:free",
+  "liquid/lfm-2.5-2.6b:free",
+  "openai/gpt-6.1-terra",
+]

@@ -1,0 +1,31 @@
+# Migrated from ../aigw2/providers/apk-coze.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "apk-coze"
+name = { default = "扣子 Coze（开放平台 bot）" }
+# A client reverse proxy, which I got wrong once by looking at only half the platform.
+#
+# I saw `login_url = …/open/oauth/pats` and concluded "PAT = API key, not a client".
+# The research (2026-11-22) shows Coze has **two chat channels with different
+# credentials**, and both are real:
+#
+#   * Web / desktop / mobile app: `POST /api/conversation/chat` with the signed-in
+#     Cookie. Verified live — that endpoint answers
+#     `{"code":700012006,"msg":"Login verification is invalid"}` to a request without
+#     a session, and does not accept a PAT.
+#   * Open platform API: `POST api.coze.cn/v3/chat` with `Authorization: Bearer` where
+#     the token is a PAT (`pat_`), a SAT, or an OAuth access token. Verified live — it
+#     answers `4101 The token you entered is incorrect` without one.
+#
+# The platform's own client conversation is the first channel, so the `client` group
+# is correct: the gateway reproduces what the Coze client does.
+#
+# `login = "manual"` rather than an automated flow because the app's own login is a
+# phone/verification-code sign-in (`docs.coze.cn/coze_sign_up`), and the OAuth device
+# flow Coze documents issues **open-platform** tokens — a different credential from the
+# client session this lane uses. Offering a device flow here would mint a token that
+# the chat endpoint rejects.
+group = "client"
+login = "manual"
+base_url = "https://api.coze.cn"
+login_url = "https://www.coze.cn/open/oauth/pats"
+plugin_id = "coze"

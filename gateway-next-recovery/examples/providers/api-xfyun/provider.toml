@@ -1,0 +1,9 @@
+# Migrated from ../aigw2/providers/api-xfyun.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "api-xfyun"
+name = { default = "讯飞星辰 MaaS API" }
+group = "official"
+login = "manual"
+base_url = "https://spark-api-open.xf-yun.com/v1"
+login_url = "https://console.xfyun.cn/"
+plugin_id = "openai-compatible"

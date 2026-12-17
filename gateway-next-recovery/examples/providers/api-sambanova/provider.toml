@@ -1,0 +1,13 @@
+# Migrated from ../aigw2/providers/api-sambanova.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "api-sambanova"
+name = { default = "SambaNova" }
+group = "official"
+login = "manual"
+base_url = "https://api.sambanova.ai/v1"
+login_url = "https://cloud.sambanova.ai/apis"
+plugin_id = "openai-compatible"
+
+models = [
+  "Meta-Llama-3.3-70B-Instruct",
+]

@@ -1,0 +1,9 @@
+# Migrated from ../aigw2/providers/free-nuomiaomiao.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "free-nuomiaomiao"
+name = { default = "糯喵喵 AI 驿站（公益）" }
+group = "charity"
+login = "manual"
+base_url = "https://ai.yangwj.me/v1"
+login_url = "https://ai.yangwj.me/sign-up?aff=gs6u"
+plugin_id = "openai-compatible"

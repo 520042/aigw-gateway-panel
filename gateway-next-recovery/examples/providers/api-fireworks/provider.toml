@@ -1,0 +1,18 @@
+# Migrated from ../aigw2/providers/api-fireworks.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "api-fireworks"
+name = { default = "Fireworks AI" }
+group = "official"
+login = "manual"
+base_url = "https://api.fireworks.ai/inference/v1"
+login_url = "https://fireworks.ai/account/api-keys"
+plugin_id = "openai-compatible"
+
+models = [
+  "accounts/fireworks/models/deepseek-v4-pro-0813",
+  "accounts/fireworks/models/glm-5p3",
+  "accounts/fireworks/models/kimi-k3",
+  "accounts/fireworks/models/gpt-oss-120b",
+  "accounts/fireworks/models/minimax-m3",
+  "accounts/fireworks/models/qwen3p8-max",
+]

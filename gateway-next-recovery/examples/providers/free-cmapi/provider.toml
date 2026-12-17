@@ -1,0 +1,19 @@
+# Migrated from ../aigw2/providers/free-cmapi.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "free-cmapi"
+name = { default = "CM-API 公益站（公益）" }
+group = "charity"
+login = "manual"
+base_url = "https://api.chengmo.cc.cd/v1"
+login_url = "https://api.chengmo.cc.cd/sign-up?aff=lz0Q"
+plugin_id = "openai-compatible"
+
+models = [
+  "gemini-3.7-flash",
+  "glm-5.3-flash",
+  "glm-5.2",
+  "deepseek-v4.1-flash",
+  "kimi-k3",
+  "nvidia/nemotron-3-ultra-550b-a55b:free",
+  "nvidia/nemotron-3-super-120b-a12b:free",
+]

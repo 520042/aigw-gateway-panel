@@ -1,0 +1,59 @@
+# Migrated from ../aigw2/providers/web-glm.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "web-glm"
+name = { default = "智谱清言（glm2api 逆向）" }
+group = "client"
+# A **guest** token is issued on request, with no account and no operator step:
+# verified live 2026-11-21 (`POST /user-api/guest/access` → `access_token` +
+# `refresh_token`, JWT carrying `is_guest: true`). A real account's `refresh_token`
+# still has to be pasted by hand — that is a different credential, not a different
+# flow, so the manual entry stays available from the same form.
+#
+# Declared `device` because that is the shape the gateway drives: it POSTs, gets a
+# credential back, and the poll reports it. The platform just has no browser step.
+login = "device"
+base_url = "https://chatglm.cn/chatglm"
+login_url = "https://chatglm.cn"
+plugin_id = "web-glm"
+
+models = [
+  "glm-4-flash",
+  "glm-4",
+  "glm-4-plus",
+  "glm-4-air",
+  "glm-4-all",
+  "glm-zero-preview",
+]
+
+[login_params]
+# Reference: Sark1tama-glm2api/src/glm2api/glm/auth.py:219-247 and
+# WR-Class-glm2api (same SIGN_SECRET, same transformation), cross-checked against
+# xiaoY233-Chat2API. All three agree on the constant and the checksum step, which is
+# what makes this reproducible rather than a guess.
+device_authorization_endpoint = "https://chatglm.cn/chatglm/user-api/guest/access"
+# Never reached: the authorization response already carries the credential, so the
+# flow finishes on the first poll. Stated so the manifest is complete.
+token_endpoint = "https://chatglm.cn/chatglm/user-api/guest/access"
+body_encoding = "json"
+token_from_start = true
+pending = "status200"
+
+[login_params.auth_headers]
+"Referer" = "https://chatglm.cn/"
+"Origin" = "https://chatglm.cn"
+"X-App-Fr" = "default"
+"X-App-Platform" = "pc"
+"X-App-Version" = "0.0.1"
+"X-Lang" = "zh"
+
+[login_params.signature]
+header = "X-Sign"
+timestamp_header = "X-Timestamp"
+nonce_header = "X-Nonce"
+# GLM answers `40001 bad request` without these two; both are fresh random hex per
+# request, not operator-supplied values.
+random_hex_headers = ["X-Device-Id", "X-Request-Id"]
+template = "glm"
+# A constant baked into the web client, not an account credential: three independent
+# open-source clients ship the same value.
+secret = "8a1317a7468aa3ad86e997d08f3f31cb"

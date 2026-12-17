@@ -1,0 +1,9 @@
+# Migrated from ../aigw2/providers/api-mistral.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "api-mistral"
+name = { default = "Mistral AI" }
+group = "official"
+login = "manual"
+base_url = "https://api.mistral.ai/v1"
+login_url = "https://console.mistral.ai/api-keys/"
+plugin_id = "openai-compatible"

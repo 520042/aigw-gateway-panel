@@ -1,0 +1,33 @@
+# base_url, name and models are copied from ../aigw2/providers/minimax.toml.
+# `group` and `login` are this repo's classification of that platform.
+id = "minimax"
+name = { default = "MiniMax Code（网页版·设备码）" }
+group = "client"
+login = "device"
+base_url = "https://agent.minimax.cn/v1"
+login_url = "https://account.minimax.cn"
+plugin_id = "monkeycode"
+
+models = [
+  "minimax-m3",
+  "minimax-m2.7",
+  "minimax-m2.5",
+  "MiniMax-M3.1-Flash-Preview",
+]
+
+[login_params]
+# Reference: Ebony-Vinyl-dsh-our-free-model vendor/channel-pack/src/minimax-oauth.ts
+# :203-224 (device code) and :242-301 (poll), constants in minimax-product.ts:151-198.
+# The hosts in the earlier manifest (agent.minimax.cn/v1/device/*) do not exist;
+# account.minimax.cn/oauth2/* is the real one. Verified live: 200 + user_code.
+client_id = "mcode-public"
+scopes = "agent.default"
+audience = "agent-backend"
+device_authorization_endpoint = "https://account.minimax.cn/oauth2/device/code"
+token_endpoint = "https://account.minimax.cn/oauth2/token"
+body_encoding = "form"
+pkce = true
+# MiniMax answers "still waiting" as **200 + status:pending** as well as the
+# standard 400 + authorization_pending; accepting only the latter fires an error
+# before the operator has a chance to authorize.
+pending = "status200_or_400_pending"

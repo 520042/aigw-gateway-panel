@@ -1,0 +1,12 @@
+# Migrated from ../aigw2/providers/kimi-code.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "kimi-code"
+name = { default = "Kimi Coding（直连端点）" }
+group = "official"
+login = "manual"
+base_url = "https://api.kimi.com/coding/v1"
+plugin_id = "openai-compatible"
+
+models = [
+  "kimi-k2.7-code",
+]

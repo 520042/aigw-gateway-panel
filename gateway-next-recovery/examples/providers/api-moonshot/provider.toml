@@ -1,0 +1,19 @@
+# Migrated from ../aigw2/providers/api-moonshot.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "api-moonshot"
+name = { default = "Kimi 月之暗面 API" }
+group = "official"
+login = "manual"
+base_url = "https://api.moonshot.cn/v1"
+login_url = "https://platform.moonshot.cn/"
+plugin_id = "openai-compatible"
+
+models = [
+  "kimi-k2.5",
+  "kimi-k2.6",
+  "kimi-k2.7-code",
+  "kimi-k2.7-code-highspeed",
+  "kimi-k3",
+  "kimi-k3-fast",
+  "kimi-latest",
+]

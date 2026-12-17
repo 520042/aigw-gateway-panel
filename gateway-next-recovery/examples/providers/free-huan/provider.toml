@@ -1,0 +1,9 @@
+# Migrated from ../aigw2/providers/free-huan.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "free-huan"
+name = { default = "Huan API（公益）" }
+group = "charity"
+login = "manual"
+base_url = "https://ai.huan666.de/v1"
+login_url = "https://ai.huan666.de/sign-up?aff=npLD"
+plugin_id = "openai-compatible"

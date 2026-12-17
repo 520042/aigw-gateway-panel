@@ -1,0 +1,78 @@
+# Trae SOLO（字节）—— 官方客户端的私有 LLM 中继
+#
+# 来源：主项目 `aigw2/providers/apk-trae.toml` + `crates/aigw-relay/src/trae.rs`
+# （一手来源 _refs/JeffHu0912-trae2api）。
+#
+# 三处差异（由 adapter 承担）：
+#   1. Authorization 是 `Cloud-IDE-JWT <token>`，不是 Bearer；
+#      另需 X-Cloudide-Token / X-Ide-Token / X-App-Id 等客户端头（固定头声明）；
+#   2. 请求体是 SOLO 形状：`function="solo_work_lite"`、model 同时写进
+#      `config_name`、消息 content 是 `[{type:text,text:…}]`、
+#      tools 的 parameters 是 JSON **字符串**；
+#   3. 响应是自定义 SSE：`event: output` 带正文增量、`token_usage` 带用量、
+#      `done` 带 finish_reason、`error` 带错误（可能是 HTTP 200）。
+#
+# 凭据：客户端授权得到的 accessToken（Cloud-IDE-JWT）。
+id = "trae"
+version = "1.0.0"
+api_version = 1
+adapter_kind = "builtin"
+category = "chat"
+
+name = { default = "Trae SOLO", translations = { "zh-CN" = "Trae SOLO" } }
+description = { default = "Trae's official-client LLM relay: custom auth scheme, private envelope, custom SSE events.", translations = { "zh-CN" = "Trae 官方客户端 LLM 中继：自定义认证方案、私有信封、自定义 SSE 事件。" } }
+
+log_fields = ["request_id", "model", "status_code", "duration_ms"]
+
+[capabilities]
+chat = true
+streaming = true
+# The platform answers SSE only; aggregate for non-streaming callers.
+streaming_only = true
+tool_calling = true
+embeddings = false
+vision = false
+reranking = false
+logs_sensitive_data = false
+
+[[auth_schema.fields]]
+id = "api_key"
+label = { default = "Cloud-IDE-JWT", translations = { "zh-CN" = "Cloud-IDE-JWT" } }
+kind = "secret"
+required = true
+sensitive = true
+description = { default = "The accessToken from the Trae client's authorization flow.", translations = { "zh-CN" = "Trae 客户端授权流程得到的 accessToken。" } }
+
+[[source_schema.fields]]
+id = "base_url"
+default = "https://trae-api-cn.mchost.guru"
+label = { default = "Trae API origin", translations = { "zh-CN" = "Trae API 根地址" } }
+kind = "url"
+required = true
+sensitive = false
+description = { default = "https://trae-api-cn.mchost.guru; /api/agent/v3/llm_utils_chat is appended.", translations = { "zh-CN" = "https://trae-api-cn.mchost.guru；/api/agent/v3/llm_utils_chat 会拼接在其后。" } }
+
+[[source_schema.fields]]
+id = "allow_private"
+label = { default = "Allow private network", translations = { "zh-CN" = "允许内网地址" } }
+kind = "boolean"
+required = false
+sensitive = false
+
+[model_policy]
+allow_custom = true
+models = []
+
+[protocol_profile]
+builtin_id = "trae"
+chat_path = "api/agent/v3/llm_utils_chat"
+models_path = "api/agent/v3/llm_utils_chat"
+# The adapter emits the scheme-specific Authorization header itself.
+auth_placement = "none"
+
+# Everything that depends on the credential or names the official client is
+# emitted by the adapter (see its `headers`), not here: a fixed value would
+# either shadow the real token or claim the wrong app id. Only headers that are
+# genuinely constant and credential-independent stay in the manifest.
+[protocol_profile.fixed_headers]
+"X-Request-Platform" = "ide"

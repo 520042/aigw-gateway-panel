@@ -1,0 +1,20 @@
+# Migrated from ../aigw2/providers/api-featherless.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "api-featherless"
+name = { default = "Featherless AI" }
+group = "official"
+login = "manual"
+base_url = "https://api.featherless.ai/v1"
+login_url = "https://featherless.ai/account/api-keys"
+plugin_id = "openai-compatible"
+
+models = [
+  "deepseek-ai/DeepSeek-V4-Pro",
+  "deepseek-ai/DeepSeek-V4-Flash",
+  "zai-org/GLM-5.2",
+  "zai-org/GLM-5.1",
+  "moonshotai/Kimi-K2.7-Code",
+  "moonshotai/Kimi-K2.6",
+  "moonshotai/Kimi-K2.5",
+  "Qwen/Qwen3-32B",
+]

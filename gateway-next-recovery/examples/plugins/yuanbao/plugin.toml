@@ -1,0 +1,74 @@
+# 腾讯元宝（yuanbao.tencent.com）—— 两跳 Cookie 协议
+#
+# 来源：主项目 `aigw2/providers/apk-yuanbao.toml` +
+# `aigw2/crates/aigw-relay/src/yuanbao.rs`。
+#
+# 先 POST 建会话，拿到 id 后作为 chat URL 的路径段（adapter 的 prepare 声明
+# `id_in_path`）。响应是 SSE，`event: message` 的 data 里 type=text 才是正文，
+# type=think 是思考。凭据是登录 Cookie，必须含 hy_user 与 hy_token；
+# adapter 只重建这两项，不转发无关 Cookie。
+id = "yuanbao"
+version = "1.0.0"
+api_version = 1
+adapter_kind = "builtin"
+category = "chat"
+
+name = { default = "Tencent Yuanbao", translations = { "zh-CN" = "腾讯元宝" } }
+description = { default = "Yuanbao two-hop Cookie protocol; conversation id is part of the URL.", translations = { "zh-CN" = "元宝两跳 Cookie 协议；会话号在 URL 路径里。" } }
+
+log_fields = ["request_id", "model", "status_code", "duration_ms"]
+
+[capabilities]
+chat = true
+streaming = true
+streaming_only = true
+# The two model names map onto upstream `chatModelId` values in this adapter
+# (`deep_seek` / `deep_seek_v3`), and the reference implementation
+# (Agent2API workbuddy-style relocation of juzeon/yuanbao-chat2api, aigw2
+# yuanbao.rs) also hard-codes that pair. No reference project was found that
+# enumerates models from this platform, but that is weaker evidence than the
+# recorded exclusion for OrcaTerm: it means nobody looked, not that no endpoint
+# exists. "待资料确认" — a sync would currently have nothing to call, so the flag
+# stays and the console does not offer one.
+static_models = true
+tool_calling = false
+embeddings = false
+vision = false
+reranking = false
+logs_sensitive_data = false
+
+[[auth_schema.fields]]
+id = "api_key"
+label = { default = "Yuanbao login Cookie", translations = { "zh-CN" = "元宝登录 Cookie" } }
+kind = "secret"
+required = true
+sensitive = true
+description = { default = "Log in at yuanbao.tencent.com and paste the full Cookie request header. It MUST contain hy_user and hy_token; other cookies are ignored.", translations = { "zh-CN" = "登录 yuanbao.tencent.com 后粘贴完整 Cookie 请求头，必须包含 hy_user 与 hy_token 两项，其它 Cookie 会被忽略。" } }
+
+[[source_schema.fields]]
+id = "base_url"
+default = "https://yuanbao.tencent.com"
+label = { default = "API origin", translations = { "zh-CN" = "API 根地址" } }
+kind = "url"
+required = true
+sensitive = false
+description = { default = "https://yuanbao.tencent.com", translations = { "zh-CN" = "https://yuanbao.tencent.com" } }
+
+[[source_schema.fields]]
+id = "allow_private"
+label = { default = "Allow private network", translations = { "zh-CN" = "允许内网地址" } }
+kind = "boolean"
+required = false
+sensitive = false
+
+[model_policy]
+allow_custom = false
+models = ["yuanbao", "yuanbao-r1"]
+
+[protocol_profile]
+builtin_id = "yuanbao"
+# `{id}` is substituted with the conversation created by `prepare`.
+chat_path = "api/chat/{id}"
+models_path = "api/user/agent/conversation/create"
+# The adapter rebuilds the Cookie header from the credential.
+auth_placement = "none"

@@ -1,0 +1,9 @@
+# Migrated from ../aigw2/providers/sub-copilot.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "sub-copilot"
+name = { default = "GitHub Copilot" }
+group = "sub"
+login = "manual"
+base_url = "https://api.githubcopilot.com"
+login_url = "https://github.com/settings/copilot"
+plugin_id = "openai-compatible"

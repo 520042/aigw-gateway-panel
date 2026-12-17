@@ -1,0 +1,9 @@
+# Migrated from ../aigw2/providers/joycode.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "joycode"
+name = { default = "京东云 JoyCode" }
+group = "client"
+login = "manual"
+base_url = "https://api-ai.jd.com/v1"
+login_url = "https://joycode.jd.com/login/"
+plugin_id = "joycode"

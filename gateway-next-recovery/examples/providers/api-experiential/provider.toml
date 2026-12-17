@@ -1,0 +1,13 @@
+# Migrated from ../aigw2/providers/api-experiential.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "api-experiential"
+name = { default = "Experiential Labs" }
+group = "official"
+login = "manual"
+base_url = "https://api.experientiallabs.ai/v1"
+login_url = "https://platform.experientiallabs.ai/settings/api-keys"
+plugin_id = "openai-compatible"
+
+models = [
+  "union-alpha",
+]

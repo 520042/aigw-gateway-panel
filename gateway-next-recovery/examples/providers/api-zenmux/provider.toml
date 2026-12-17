@@ -1,0 +1,20 @@
+# Migrated from ../aigw2/providers/api-zenmux.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "api-zenmux"
+name = { default = "ZenMux" }
+group = "official"
+login = "manual"
+base_url = "https://zenmux.ai/api/v1"
+login_url = "https://zenmux.ai/platform/pay-as-you-go"
+plugin_id = "openai-compatible"
+
+models = [
+  "minimax/minimax-h3-highspeed",
+  "minimax/minimax-h3-lite",
+  "moonshotai/kimi-k3.1-pro-highspeed",
+  "moonshotai/kimi-k3.1-pro",
+  "minimax/minimax-m3.1-flash",
+  "deepseek/deepseek-v4.1-flash",
+  "atria-asi/atria-dawn",
+  "minimax/minimax-h3-fast",
+]

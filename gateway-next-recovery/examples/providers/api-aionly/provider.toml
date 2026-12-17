@@ -1,0 +1,9 @@
+# Migrated from ../aigw2/providers/api-aionly.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "api-aionly"
+name = { default = "AIOnly" }
+group = "charity"
+login = "manual"
+base_url = "https://api.aiionly.com/v1"
+login_url = "https://maas.aiionly.com/keyApi"
+plugin_id = "openai-compatible"

@@ -1,0 +1,67 @@
+# Command Code —— AI SDK v5 风格 NDJSON 上游
+#
+# 来源：主项目 `aigw2/providers/api-commandcode.toml` +
+# `crates/aigw-relay/src/commandcode.rs`（一手来源 _refs/Agent2API）。
+#
+# 三处与透传不同（由 adapter 承担）：
+#   1. 路径是 `/alpha/generate`，请求体是 `{config, params}`，system 提到顶层；
+#   2. 响应是 `application/x-ndjson`（每行一个 JSON，无 `data:` 前缀）；
+#   3. HTTP 恒 200 —— 认证失败/限流/余额不足以流内 `{"type":"error"}` 表达，
+#      只看状态码会把拒绝当成空回答。
+#   事件：text-delta / reasoning-delta / tool-call / finish / error。
+#   工具只透传，网关从不执行。
+id = "commandcode"
+version = "1.0.0"
+api_version = 1
+adapter_kind = "builtin"
+category = "chat"
+
+name = { default = "Command Code", translations = { "zh-CN" = "Command Code" } }
+description = { default = "AI SDK v5 style NDJSON upstream; errors arrive inside an HTTP 200 stream.", translations = { "zh-CN" = "AI SDK v5 风格 NDJSON 上游；错误藏在 HTTP 200 响应流里。" } }
+
+log_fields = ["request_id", "model", "status_code", "duration_ms"]
+
+[capabilities]
+chat = true
+streaming = true
+# NDJSON 是流式响应；客户端若只要一次 JSON，由网关聚合。
+streaming_only = true
+tool_calling = true
+embeddings = false
+vision = false
+reranking = false
+logs_sensitive_data = false
+
+[[auth_schema.fields]]
+id = "api_key"
+label = { default = "API key", translations = { "zh-CN" = "API 密钥" } }
+kind = "secret"
+required = true
+sensitive = true
+description = { default = "Command Code API key.", translations = { "zh-CN" = "Command Code API 密钥。" } }
+
+[[source_schema.fields]]
+id = "base_url"
+default = "https://api.commandcode.ai"
+label = { default = "API origin", translations = { "zh-CN" = "API 根地址" } }
+kind = "url"
+required = true
+sensitive = false
+description = { default = "https://api.commandcode.ai; /alpha/generate is appended.", translations = { "zh-CN" = "https://api.commandcode.ai；/alpha/generate 会拼接在其后。" } }
+
+[[source_schema.fields]]
+id = "allow_private"
+label = { default = "Allow private network", translations = { "zh-CN" = "允许内网地址" } }
+kind = "boolean"
+required = false
+sensitive = false
+
+[model_policy]
+allow_custom = true
+models = ["claude-sonnet-5-5", "gpt-5", "gemini-3-pro", "deepseek-v3.2"]
+
+[protocol_profile]
+builtin_id = "commandcode"
+chat_path = "alpha/generate"
+models_path = "provider/v1/models"
+auth_placement = "bearer"

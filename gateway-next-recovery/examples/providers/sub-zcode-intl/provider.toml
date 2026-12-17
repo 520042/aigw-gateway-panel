@@ -1,0 +1,14 @@
+# Migrated from ../aigw2/providers/sub-zcode-intl.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "sub-zcode-intl"
+name = { default = "ZCode 国际站（订阅）" }
+group = "sub"
+login = "manual"
+base_url = "https://api.z.ai/api/coding/paas/v4"
+login_url = "https://zcode.z.ai"
+plugin_id = "openai-compatible"
+
+models = [
+  "GLM-5.3",
+  "GLM-5.3-Flash",
+]

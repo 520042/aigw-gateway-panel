@@ -1,0 +1,19 @@
+# Migrated from ../aigw2/providers/api-byteplus.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "api-byteplus"
+name = { default = "BytePlus Ark" }
+group = "official"
+login = "manual"
+base_url = "https://ark.ap-southeast.bytepluses.com/api/coding/v3"
+login_url = "https://console.byteplus.com/ark/region:ark+ap-southeast-1/apiKey"
+plugin_id = "openai-compatible"
+
+models = [
+  "seed-2-0-pro-260328",
+  "seed-2-0-code-preview-260328",
+  "seed-2-0-mini-260215",
+  "seed-2-0-lite-260228",
+  "kimi-k2-thinking-251104",
+  "glm-4-7-251222",
+  "gpt-oss-120b-250805",
+]

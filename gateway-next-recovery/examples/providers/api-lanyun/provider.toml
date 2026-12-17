@@ -1,0 +1,20 @@
+# Migrated from ../aigw2/providers/api-lanyun.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "api-lanyun"
+name = { default = "蓝耘（LANYUN）MaaS" }
+group = "official"
+login = "manual"
+base_url = "https://maas-api.lanyun.net/v1"
+login_url = "https://maas.lanyun.net/#/system/apiKey"
+plugin_id = "openai-compatible"
+
+models = [
+  "/maas/deepseek-ai/DeepSeek-V3.2",
+  "automodel",
+  "kimi-k3",
+  "kimi-k2.7-code",
+  "glm-5.3",
+  "glm-5.3-flash",
+  "/maas/minimax/MiniMax-M2.5",
+  "minimax-m2.7",
+]

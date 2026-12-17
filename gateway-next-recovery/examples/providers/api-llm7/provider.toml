@@ -1,0 +1,20 @@
+# Migrated from ../aigw2/providers/api-llm7.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "api-llm7"
+name = { default = "LLM7.io" }
+group = "official"
+login = "manual"
+base_url = "https://api.llm7.io/v1"
+login_url = "https://dash.llm7.io/"
+plugin_id = "openai-compatible"
+
+models = [
+  "claude-opus-5",
+  "kimi-k3",
+  "DeepSeek-V4.1-Flash",
+  "Inkling-Small",
+  "L3-8B-Lunaris-v1-Turbo",
+  "Voxtral-Mini-3B-2507",
+  "Voxtral-Small-24B-2507",
+  "anthropic/claude-opus-4-6",
+]

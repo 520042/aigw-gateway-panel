@@ -1,0 +1,9 @@
+# Migrated from ../aigw2/providers/apk-autoclaw.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "apk-autoclaw"
+name = { default = "AutoClaw（智谱国内版）" }
+group = "client"
+login = "manual"
+base_url = "https://autoglm-acceleration-api.zhipuai.cn/autoclaw-proxy/proxy/autoclaw"
+login_url = "https://autoclaw.zhipuai.cn"
+plugin_id = "autoclaw"

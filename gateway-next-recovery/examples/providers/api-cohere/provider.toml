@@ -1,0 +1,16 @@
+# Migrated from ../aigw2/providers/api-cohere.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "api-cohere"
+name = { default = "Cohere" }
+group = "official"
+login = "manual"
+base_url = "https://api.cohere.ai/compatibility/v1"
+login_url = "https://dashboard.cohere.com/api-keys"
+plugin_id = "openai-compatible"
+
+models = [
+  "command-r-plus-08-2024",
+  "command-r-08-2024",
+  "command-a-03-2025",
+  "command-a-plus-05-2026",
+]

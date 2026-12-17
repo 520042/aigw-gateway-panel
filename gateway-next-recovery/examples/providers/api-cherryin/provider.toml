@@ -1,0 +1,17 @@
+# Migrated from ../aigw2/providers/api-cherryin.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "api-cherryin"
+name = { default = "CherryIN API" }
+group = "charity"
+login = "manual"
+base_url = "https://open.cherryin.net/v1"
+login_url = "https://open.cherryin.ai/console/token"
+plugin_id = "openai-compatible"
+
+models = [
+  "deepseek/deepseek-v3.2",
+  "qwen/qwen3.5-397b-a17b",
+  "qwen/qwen3.5-122b-a10b",
+  "qwen/qwen3.5-35b-a3b(free)",
+  "qwen/qwen3.5-9b(free)",
+]

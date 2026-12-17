@@ -1,0 +1,9 @@
+# Migrated from ../aigw2/providers/api-ph8.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "api-ph8"
+name = { default = "PH8" }
+group = "charity"
+login = "manual"
+base_url = "https://ph8.co/v1"
+login_url = "https://ph8.co/apiKey"
+plugin_id = "openai-compatible"

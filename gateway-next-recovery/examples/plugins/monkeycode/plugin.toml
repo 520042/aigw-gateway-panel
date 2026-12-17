@@ -1,0 +1,72 @@
+# MonkeyCode（长亭科技）—— 建任务 + WebSocket ACP 事件流
+#
+# 来源：主项目 `aigw2/providers/web-monkeycode.toml` +
+# `aigw2/crates/aigw-relay/src/monkeycode.rs`（逆向自 MonkeyCodeReverseEngineer）。
+#
+# 这条来源**没有 HTTP 响应体**：一次对话 = 建任务（POST /api/v1/users/tasks），
+# 再挂 WebSocket（/api/v1/users/tasks/stream?id=…&mode=new），由 VM 内的 coding
+# agent 推送 ACP 事件。因此它是一个独立的传输模型。
+#
+# 建任务要 model_id（上游 UUID）与 cli_name，二者都要从目录
+# （GET /api/v1/users/models）反查，不能直接用模型名。
+#
+# 收尾的四条出口都必须给出结束帧：task-ended（正常）、task-error、连接关闭/
+# 传输错误、空闲或总时长超时。上游每 10 秒 ping 一次，所以只靠空闲超时会
+# 永远不触发——必须另有一个与心跳无关的硬上限。
+#
+# 边界：凭据是 `monkeycode_ai_session` Cookie。**未做真实调用验收。**
+id = "monkeycode"
+version = "1.0.0"
+api_version = 1
+adapter_kind = "builtin"
+category = "chat"
+
+name = { default = "MonkeyCode", translations = { "zh-CN" = "MonkeyCode（长亭科技）" } }
+description = { default = "Task creation plus a WebSocket ACP event stream. Live acceptance pending.", translations = { "zh-CN" = "建任务 + WebSocket ACP 事件流。尚未完成真实验收。" } }
+
+log_fields = ["request_id", "model", "status_code", "duration_ms"]
+
+[capabilities]
+chat = true
+streaming = true
+streaming_only = true
+tool_calling = false
+embeddings = false
+vision = false
+reranking = false
+logs_sensitive_data = false
+
+[[auth_schema.fields]]
+id = "api_key"
+label = { default = "monkeycode_ai_session cookie", translations = { "zh-CN" = "monkeycode_ai_session Cookie" } }
+kind = "secret"
+required = true
+sensitive = true
+description = { default = "Session cookie value (or a full Cookie header).", translations = { "zh-CN" = "会话 Cookie 值（或整段 Cookie 头）。" } }
+
+[[source_schema.fields]]
+id = "base_url"
+default = "https://monkeycode-ai.com"
+label = { default = "API origin", translations = { "zh-CN" = "API 根地址" } }
+kind = "url"
+required = true
+sensitive = false
+description = { default = "MonkeyCode origin; the WebSocket uses the same host.", translations = { "zh-CN" = "MonkeyCode 根地址；WebSocket 使用同一主机。" } }
+
+[[source_schema.fields]]
+id = "allow_private"
+label = { default = "Allow private network", translations = { "zh-CN" = "允许内网地址" } }
+kind = "boolean"
+required = false
+sensitive = false
+
+[model_policy]
+allow_custom = true
+models = []
+
+[protocol_profile]
+builtin_id = "monkeycode"
+# The runner appends these; the socket path is derived from the same origin.
+chat_path = "api/v1/users/tasks"
+models_path = "api/v1/users/models"
+auth_placement = "none"

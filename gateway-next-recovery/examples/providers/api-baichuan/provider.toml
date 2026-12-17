@@ -1,0 +1,9 @@
+# Migrated from ../aigw2/providers/api-baichuan.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "api-baichuan"
+name = { default = "百川智能 API" }
+group = "official"
+login = "manual"
+base_url = "https://api.baichuan-ai.com/v1"
+login_url = "https://platform.baichuan-ai.com/"
+plugin_id = "openai-compatible"

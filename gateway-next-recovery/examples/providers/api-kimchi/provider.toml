@@ -1,0 +1,20 @@
+# Migrated from ../aigw2/providers/api-kimchi.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "api-kimchi"
+name = { default = "Kimchi" }
+group = "official"
+login = "manual"
+base_url = "https://llm.kimchi.dev/openai/v1"
+login_url = "https://app.kimchi.dev"
+plugin_id = "openai-compatible"
+
+models = [
+  "minimax-m3",
+  "kimi-k2.7",
+  "kimi-k2.6",
+  "kimi-k2.5",
+  "nemotron-3-ultra-fp4",
+  "minimax-m2.7",
+  "claude-opus-4-6",
+  "claude-sonnet-4-6",
+]

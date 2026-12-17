@@ -1,0 +1,63 @@
+[workspace]
+resolver = "2"
+members = ["crates/gateway-domain", "crates/gateway-contracts", "crates/gateway-credentials", "crates/gateway-storage", "crates/gateway-relay", "crates/gateway-control", "crates/gateway-plugin-api", "crates/gateway-plugin-registry", "crates/gateway-provider-host", "crates/gatewayd"]
+
+[workspace.package]
+version = "0.2.0"
+edition = "2021"
+license = "MIT"
+rust-version = "1.88"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "1"
+anyhow = "1"
+axum = "0.7"
+tokio = { version = "1", features = ["full"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
+futures-util = "0.3"
+tokio-stream = "0.1"
+bytes = "1"
+url = "2"
+rusqlite = { version = "0.32", features = ["bundled"] }
+rand = "0.8"
+sha2 = "0.10"
+# The iFlytek account service signs with HMAC-SHA1; SHA-256 is not a substitute.
+sha1 = "0.10"
+hmac = "0.12"
+base64 = "0.22"
+aes = "0.8"
+aes-gcm = "0.10"
+cbc = { version = "0.1", features = ["alloc"] }
+rsa = "0.9"
+md-5 = "0.10"
+zeroize = "1"
+subtle = "2"
+wasmi = "0.31"
+# M3 provider worker: QuickJS runs installed package code out of process.
+rquickjs = { version = "0.14", features = ["futures"] }
+# Package intake reads npm tarballs as data only. The tarball is decompressed and
+# enumerated under byte/file caps; no lifecycle script is ever executed.
+flate2 = "1"
+tar = "0.4"
+tokio-tungstenite = { version = "0.21", default-features = false, features = ["handshake"] }
+webpki-roots = "1"
+tokio-rustls = { version = "0.26", default-features = false, features = ["logging", "tls12", "ring"] }
+clap = { version = "4", features = ["derive", "env"] }
+rust-embed = { version = "8", features = ["debug-embed"] }
+mime_guess = "2"
+tempfile = "3"
+toml = "0.8"
+gateway-domain = { path = "crates/gateway-domain" }
+gateway-contracts = { path = "crates/gateway-contracts" }
+gateway-credentials = { path = "crates/gateway-credentials" }
+gateway-storage = { path = "crates/gateway-storage" }
+gateway-relay = { path = "crates/gateway-relay" }
+gateway-control = { path = "crates/gateway-control" }
+gateway-plugin-api = { path = "crates/gateway-plugin-api" }
+gateway-plugin-registry = { path = "crates/gateway-plugin-registry" }
+
+[profile.release]
+lto = "thin"
+strip = true

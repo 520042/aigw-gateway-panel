@@ -1,0 +1,13 @@
+# Migrated from ../aigw2/providers/api-deepinfra.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "api-deepinfra"
+name = { default = "DeepInfra" }
+group = "official"
+login = "manual"
+base_url = "https://api.deepinfra.com/v1/openai"
+login_url = "https://deepinfra.com/dash/api_keys"
+plugin_id = "openai-compatible"
+
+models = [
+  "deepseek-ai/DeepSeek-V4-Flash",
+]

@@ -1,0 +1,13 @@
+# Migrated from ../aigw2/providers/api-cheaperinference.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "api-cheaperinference"
+name = { default = "Cheaper Inference" }
+group = "official"
+login = "manual"
+base_url = "https://api.cheaperinference.com/v1"
+login_url = "https://cheaperinference.com/signup"
+plugin_id = "openai-compatible"
+
+models = [
+  "gpt-5.4-mini",
+]

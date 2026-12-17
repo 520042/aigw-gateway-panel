@@ -1,0 +1,70 @@
+# 库库 AI（百度 GenFlowPro，kuku.baidu.com）—— 三跳桌面客户端协议
+#
+# 来源：主项目 `aigw2/providers/apk-kuku.toml` +
+# `aigw2/crates/aigw-relay/src/kuku.rs`。
+#
+# 凭据是两条 Cookie：BDUSS + STOKEN。一轮对话：
+#   1. POST /wenchain/genflow/idallochstr **连调两次**：第一次取 chat_id，
+#      第二次取 query_id（同一端点、不同回复字段）；
+#   2. POST /wenchain/genflowpro/sendmsg 发 chat_create 外层信封；
+#   3. POST /wenchain/genflowpro/sse/getchatcontent 开 SSE：
+#      TEXT_BLOCK_DELTA 是正文，THINKING_BLOCK_DELTA 是思考，
+#      MODEL_CALL_END 带 usage 与结束原因。
+#
+# 业务失败是 HTTP 200 + status.code/errno != 0，所以不能只看状态码；
+# 宿主在每一跳后都检查业务码。两个分配 id 都是一次性的，整条链只跑一次。
+id = "kuku"
+version = "1.0.0"
+api_version = 1
+adapter_kind = "builtin"
+category = "chat"
+
+name = { default = "Kuku (Baidu GenFlowPro)", translations = { "zh-CN" = "库库 AI（百度 GenFlowPro）" } }
+description = { default = "Kuku three-hop desktop protocol with two id allocations.", translations = { "zh-CN" = "库库三跳桌面协议，含两次 id 分配。" } }
+
+log_fields = ["request_id", "model", "status_code", "duration_ms"]
+
+[capabilities]
+chat = true
+streaming = true
+streaming_only = true
+tool_calling = false
+embeddings = false
+vision = false
+reranking = false
+logs_sensitive_data = false
+
+[[auth_schema.fields]]
+id = "api_key"
+label = { default = "BDUSS + STOKEN cookies", translations = { "zh-CN" = "BDUSS + STOKEN Cookie" } }
+kind = "secret"
+required = true
+sensitive = true
+description = { default = "Cookie header (or JSON) containing BDUSS and STOKEN from kuku.baidu.com.", translations = { "zh-CN" = "含 kuku.baidu.com 的 BDUSS 与 STOKEN 的 Cookie 头（或 JSON）。" } }
+
+[[source_schema.fields]]
+id = "base_url"
+default = "https://kuku.baidu.com"
+label = { default = "API origin", translations = { "zh-CN" = "API 根地址" } }
+kind = "url"
+required = true
+sensitive = false
+description = { default = "https://kuku.baidu.com", translations = { "zh-CN" = "https://kuku.baidu.com" } }
+
+[[source_schema.fields]]
+id = "allow_private"
+label = { default = "Allow private network", translations = { "zh-CN" = "允许内网地址" } }
+kind = "boolean"
+required = false
+sensitive = false
+
+[model_policy]
+allow_custom = false
+models = ["auto", "kuku", "kuku-think", "kuku-think-high"]
+
+[protocol_profile]
+builtin_id = "kuku"
+# All three hops are constants inside the adapter's three-hop runner.
+chat_path = "wenchain/genflowpro/sse/getchatcontent"
+models_path = "wenchain/genflowpro/model/list"
+auth_placement = "none"

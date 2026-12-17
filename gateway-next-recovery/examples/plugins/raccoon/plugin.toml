@@ -1,0 +1,76 @@
+# 小浣熊（商汤网页版）
+#
+# 来源：主项目 `aigw2/providers/apk-raccoon.toml`。
+#
+# 上游本就是 OpenAI 兼容（Bearer access_token 直连），只需要路径与两个固定
+# 客户端头。凭据来自微信小程序扫码换到的 access_token，约 3 小时有效，
+# 过期需重新扫码——网关不做扫码，由操作员粘贴 token。
+#
+# 两个 X-Client-* 头是实测必需：缺了上游按未授权处理，而不是给出可读错误。
+# 模型清单是静态白名单：真实目录接口的信封形状未核实，不凭空假定。
+id = "raccoon"
+version = "1.0.0"
+api_version = 1
+adapter_kind = "openai_compatible"
+category = "chat"
+
+name = { default = "Raccoon (SenseTime web)", translations = { "zh-CN" = "小浣熊（商汤网页版）" } }
+description = { default = "OpenAI-compatible web endpoint with client headers.", translations = { "zh-CN" = "OpenAI 兼容的网页端点，需要客户端标识头。" } }
+
+log_fields = ["request_id", "model", "status_code", "duration_ms"]
+
+[capabilities]
+chat = true
+streaming = true
+streaming_only = false
+tool_calling = false
+embeddings = false
+vision = false
+reranking = false
+logs_sensitive_data = false
+
+[[auth_schema.fields]]
+id = "api_key"
+label = { default = "Access token", translations = { "zh-CN" = "访问令牌" } }
+kind = "secret"
+required = true
+sensitive = true
+description = { default = "access_token from the WeChat mini-program login (valid ~3h).", translations = { "zh-CN" = "微信小程序登录换到的 access_token（约 3 小时有效）。" } }
+
+[[source_schema.fields]]
+id = "base_url"
+default = "https://xiaohuanxiong.com"
+label = { default = "API origin", translations = { "zh-CN" = "API 根地址" } }
+kind = "url"
+required = true
+sensitive = false
+description = { default = "https://xiaohuanxiong.com", translations = { "zh-CN" = "https://xiaohuanxiong.com" } }
+
+[[source_schema.fields]]
+id = "allow_private"
+label = { default = "Allow private network", translations = { "zh-CN" = "允许内网地址" } }
+kind = "boolean"
+required = false
+sensitive = false
+
+[model_policy]
+allow_custom = false
+# The upstream also has a "Raccoon-Auto" entry that answers 404; excluded.
+models = [
+  "sn-sensenova-6-8-flash",
+  "sn-sensenova-6-8-flash-lite",
+  "sn-glm-5-3",
+  "sn-kimi-k3",
+  "sn-glm-5-3-flash",
+  "sn-deepseek-v4-1-flash",
+]
+
+[protocol_profile]
+chat_path = "api/web/llm/v2/chat/completions"
+models_path = "api/web/auth/v1/user_info"
+auth_placement = "bearer"
+
+[protocol_profile.fixed_headers]
+X-Client-Platform = "desktop-windows"
+X-Client-Version = "v1.0.35"
+User-Agent = "Raccoon Work/1.0.35 (Windows)"

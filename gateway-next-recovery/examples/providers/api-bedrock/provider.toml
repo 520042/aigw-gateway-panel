@@ -1,0 +1,13 @@
+# Migrated from ../aigw2/providers/api-bedrock.toml. base_url, name and models are
+# copied from it; `group` and `login` are this repo classification.
+id = "api-bedrock"
+name = { default = "Amazon Bedrock" }
+group = "official"
+login = "manual"
+base_url = "https://bedrock-mantle.us-east-1.api.aws/v1"
+login_url = "https://console.aws.amazon.com/bedrock/"
+plugin_id = "openai-compatible"
+
+models = [
+  "openai.gpt-oss-120b",
+]

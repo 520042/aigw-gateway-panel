@@ -1,0 +1,85 @@
+# 智谱清言（chatglm.cn）—— 私有协议，需要内置 adapter
+#
+# 来源：主项目 `aigw2/providers/web-glm.toml` + `crates/aigw-relay/src/glm.rs`
+# （复刻 glm2api 的协议）。
+#
+# 这不是 OpenAI 兼容，三处关键差异（全部由 `glm` adapter 承担）：
+#   1. 请求体是私有格式：`assistant_id` / `conversation_id` / `prompt`，
+#      对话是扁平的 `{role, content}` 列表，system 消息被上游丢弃。
+#   2. 模型变体是后缀：`glm-4-think` / `glm-4-search` 要拆成基础名 + 开关。
+#   3. 响应是**累积快照**：每帧的 `parts` 是「到目前为止的完整答案」，不是增量。
+#      当增量处理会重复文本，当快照处理增量会丢文本。
+#
+# 签名是 `X-Sign` / `X-Nonce` / `X-Timestamp` 三个头（时间戳含校验位、MD5），
+# 由 adapter 生成——声明式签名方案只能放一个值，表达不了这组头。
+#
+# 凭据：登录 chatglm.cn 后从 DevTools 复制整段 Cookie（需要 refresh_token 等字段）。
+id = "web-glm"
+version = "1.0.0"
+api_version = 1
+adapter_kind = "builtin"
+category = "chat"
+
+name = { default = "ZhiPu QingYan (web)", translations = { "zh-CN" = "智谱清言（网页版）" } }
+description = { default = "ZhiPu QingYan web protocol: private request body, signed headers, cumulative stream snapshots.", translations = { "zh-CN" = "智谱清言网页协议：私有请求体、签名头组、累积快照流。" } }
+
+log_fields = ["request_id", "model", "status_code", "duration_ms"]
+
+[capabilities]
+chat = true
+streaming = true
+# The web protocol only answers as a snapshot stream, so a client asking for one
+# JSON body is served by aggregating it. Without this the request would be sent
+# non-streaming and the platform's SSE reply would be judged the wrong type.
+streaming_only = true
+tool_calling = false
+embeddings = false
+vision = false
+reranking = false
+logs_sensitive_data = false
+
+[[auth_schema.fields]]
+id = "api_key"
+label = { default = "Session cookie", translations = { "zh-CN" = "会话 Cookie" } }
+kind = "secret"
+required = true
+sensitive = true
+description = { default = "The whole Cookie header from a logged-in chatglm.cn session.", translations = { "zh-CN" = "已登录 chatglm.cn 会话的整段 Cookie。" } }
+
+[[source_schema.fields]]
+id = "base_url"
+default = "https://chatglm.cn/chatglm"
+label = { default = "Upstream base URL", translations = { "zh-CN" = "上游根地址" } }
+kind = "url"
+required = true
+sensitive = false
+description = { default = "https://chatglm.cn/chatglm — the web client's own base.", translations = { "zh-CN" = "https://chatglm.cn/chatglm —— 网页客户端自身的根地址。" } }
+
+[[source_schema.fields]]
+id = "allow_private"
+label = { default = "Allow private network", translations = { "zh-CN" = "允许内网地址" } }
+kind = "boolean"
+required = false
+sensitive = false
+
+[model_policy]
+allow_custom = true
+models = ["glm-4", "glm-4-plus", "glm-4-think", "glm-4-search", "glm-4-think-search"]
+
+[protocol_profile]
+builtin_id = "glm"
+chat_path = "backend-api/assistant/stream"
+# The web protocol has no model-list endpoint; the source keeps a static list.
+models_path = "backend-api/assistant/stream"
+# `authorization: Bearer <jwt>`, not a Cookie.
+#
+# Verified live 2026-11-22: the guest token from `/user-api/guest/access` is a JWT and
+# the chat endpoint accepts it as `Authorization: Bearer …`. Declaring `cookie` put it
+# into a `Cookie:` header, which the endpoint rejects with `40001 bad request` — the
+# same code a missing signature produces, so the mismatch read as a signature problem.
+#
+# A browser session cookie is a *different* credential for the same platform: it is
+# what manual entry stores when the operator copies cookies out of DevTools. The two
+# cannot share one header, so this profile declares the one the driven login produces
+# and a pasted cookie is refused rather than silently sent to the wrong place.
+auth_placement = "bearer"
