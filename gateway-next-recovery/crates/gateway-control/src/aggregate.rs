@@ -145,6 +145,15 @@ impl StreamAggregator {
     /// reject it.
     fn absorb_adapter_calls(&mut self, calls: Vec<Value>) -> Result<(), AggregateError> {
         for call in calls {
+            // An adapter that streams tool-call fragments (Anthropic
+            // `input_json_delta`) reports indexed deltas — the same shape the
+            // OpenAI path uses — and they must be merged by index into one
+            // call. A whole call reported once (no `index`) keeps the append
+            // path it always had.
+            if call.get("index").is_some() {
+                self.absorb_calls(&[call])?;
+                continue;
+            }
             if self.tool_calls.len() >= MAX_TOOL_CALLS {
                 return Err(INVALID_TOOL_CALL);
             }
@@ -403,6 +412,45 @@ mod tests {
         assert_eq!(answer.usage.output_tokens, Some(6));
         // Derived from the two halves rather than left absent.
         assert_eq!(answer.usage.total_tokens, Some(15));
+    }
+
+    #[test]
+    fn indexed_adapter_tool_deltas_are_joined_into_one_call() {
+        // Anthropic streams a tool call as an announced head (id, name) plus
+        // `input_json_delta` fragments keyed by index. They must merge into one
+        // call; pushing each fragment as its own call produced three broken
+        // tool calls with no id on the last two.
+        let mut aggregator = StreamAggregator::new();
+        aggregator
+            .push_frame(gateway_relay::adapters::Frame {
+                tool_calls: vec![json!({
+                    "index": 0, "id": "toolu_1", "type": "function",
+                    "function": {"name": "lookup", "arguments": ""}
+                })],
+                ..Default::default()
+            })
+            .unwrap();
+        aggregator
+            .push_frame(gateway_relay::adapters::Frame {
+                tool_calls: vec![json!({"index": 0, "function": {"arguments": "{\"city\":"}})],
+                ..Default::default()
+            })
+            .unwrap();
+        aggregator
+            .push_frame(gateway_relay::adapters::Frame {
+                tool_calls: vec![json!({"index": 0, "function": {"arguments": "\"Paris\"}"}})],
+                finish_reason: Some("tool_use".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        let answer = aggregator.finish().unwrap();
+        assert_eq!(answer.tool_calls.len(), 1);
+        assert_eq!(answer.tool_calls[0]["id"], "toolu_1");
+        assert_eq!(answer.tool_calls[0]["function"]["name"], "lookup");
+        assert_eq!(
+            answer.tool_calls[0]["function"]["arguments"],
+            "{\"city\":\"Paris\"}"
+        );
     }
 
     #[test]

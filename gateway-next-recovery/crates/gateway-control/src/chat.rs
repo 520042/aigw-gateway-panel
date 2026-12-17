@@ -1133,6 +1133,8 @@ async fn run_target(
         });
         let mut decoder = SseDecoder::new();
         let mut wire_buffer = Vec::new();
+        // Per-stream adapter state: Anthropic tool arguments arrive as fragments.
+        let mut adapter_state = gateway_relay::adapters::StreamState::default();
         let mut saw_completion = false;
         // Assistant text already forwarded to the caller. A cumulative platform
         // repeats the whole answer on every frame, so the difference has to be
@@ -1224,7 +1226,7 @@ async fn run_target(
                 // streaming request to an adapter-backed source was rejected as
                 // malformed while the same request succeeded with `stream: false`.
                 let value = match adapter {
-                    Some(adapter) => match adapter.read(&value) {
+                    Some(adapter) => match adapter.read_stream(&value, &mut adapter_state) {
                         // A frame that carried no assistant output (a setup envelope,
                         // a heartbeat) contributes nothing and is not an error.
                         Ok(None) => continue,
@@ -1511,6 +1513,8 @@ async fn aggregate_stream(
     let mut ndjson_buffer = Vec::new();
     // Per-request buffer for adapters with binary framing (AWS Event Stream).
     let mut wire_buffer = Vec::new();
+    // Per-stream adapter state: Anthropic tool arguments arrive as fragments.
+    let mut adapter_state = gateway_relay::adapters::StreamState::default();
     // Returns the error that ended the read, or None when the body ended and the
     // aggregator gets to judge completeness.
     let read_error: Option<AggregateError> = loop {
@@ -1567,9 +1571,12 @@ async fn aggregate_stream(
                     };
                     let trimmed = text.trim();
                     if !trimmed.is_empty() {
-                        if let Some(error) =
-                            push_frames(&mut aggregator, &[(trimmed.to_owned(), None)], adapter)
-                        {
+                        if let Some(error) = push_frames(
+                            &mut aggregator,
+                            &[(trimmed.to_owned(), None)],
+                            adapter,
+                            &mut adapter_state,
+                        ) {
                             break Some(error);
                         }
                     }
@@ -1584,6 +1591,7 @@ async fn aggregate_stream(
                                         &mut aggregator,
                                         &[(String::from_utf8_lossy(&bytes).to_string(), None)],
                                         Some(adapter),
+                                        &mut adapter_state,
                                     ) {
                                         break Some(error);
                                     }
@@ -1614,6 +1622,7 @@ async fn aggregate_stream(
                                     &mut aggregator,
                                     &[(String::from_utf8_lossy(&bytes).to_string(), None)],
                                     Some(adapter),
+                                    &mut adapter_state,
                                 ) {
                                     break Some(error);
                                 }
@@ -1630,7 +1639,7 @@ async fn aggregate_stream(
                 return Err(ApiError::new(502, "UPSTREAM_READ_FAILED").request(&request_id));
             }
         };
-        if let Some(error) = push_frames(&mut aggregator, &frames, adapter) {
+        if let Some(error) = push_frames(&mut aggregator, &frames, adapter, &mut adapter_state) {
             break Some(error);
         }
     };
@@ -1669,6 +1678,7 @@ fn push_frames(
     aggregator: &mut StreamAggregator,
     frames: &[(String, Option<String>)],
     adapter: Option<&'static dyn gateway_relay::adapters::PlatformAdapter>,
+    adapter_state: &mut gateway_relay::adapters::StreamState,
 ) -> Option<AggregateError> {
     for (frame, event_name) in frames {
         match adapter {
@@ -1688,7 +1698,7 @@ fn push_frames(
                         map.insert("__event".into(), Value::String(name.clone()));
                     }
                 }
-                match adapter.read(&value) {
+                match adapter.read_stream(&value, adapter_state) {
                     // An adapter frame is held to the same size and tool-call
                     // limits as an OpenAI-shaped one; `push_frame` now reports
                     // them instead of dropping them.
@@ -1780,13 +1790,16 @@ async fn collect_package_stream(
     tokio::task::spawn_blocking(move || {
         let mut decoder = SseDecoder::new();
         let mut aggregator = StreamAggregator::new();
+        let mut adapter_state = gateway_relay::adapters::StreamState::default();
         loop {
             match frames.recv_timeout(Duration::from_secs(120)) {
                 Ok(chunk) => {
                     let parsed = decoder
                         .push_with_event(chunk.as_bytes())
                         .map_err(|_| ApiError::new(502, "INVALID_SSE").request(&request_id))?;
-                    if let Some(error) = push_frames(&mut aggregator, &parsed, adapter) {
+                    if let Some(error) =
+                        push_frames(&mut aggregator, &parsed, adapter, &mut adapter_state)
+                    {
                         return Err(ApiError::new(502, error.0).request(&request_id));
                     }
                 }
@@ -1802,7 +1815,7 @@ async fn collect_package_stream(
         if !tail.is_empty() {
             let tail: Vec<(String, Option<String>)> =
                 tail.into_iter().map(|frame| (frame, None)).collect();
-            if let Some(error) = push_frames(&mut aggregator, &tail, adapter) {
+            if let Some(error) = push_frames(&mut aggregator, &tail, adapter, &mut adapter_state) {
                 return Err(ApiError::new(502, error.0).request(&request_id));
             }
         }
@@ -2374,6 +2387,7 @@ fn anthropic_package_response(
     std::thread::spawn(move || {
         let mut decoder = SseDecoder::new();
         let mut sent = String::new();
+        let mut adapter_state = gateway_relay::adapters::StreamState::default();
         let mut terminal = false;
         let mut stop = false;
         while !stop {
@@ -2420,7 +2434,7 @@ fn anthropic_package_response(
                         map.insert("__event".into(), Value::String(name));
                     }
                 }
-                let read = match ANTHROPIC.read(&value) {
+                let read = match ANTHROPIC.read_stream(&value, &mut adapter_state) {
                     Ok(Some(read)) => read,
                     Ok(None) => continue,
                     Err(_) => {

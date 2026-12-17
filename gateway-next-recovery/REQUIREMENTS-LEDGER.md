@@ -65,7 +65,7 @@ M 编号只用于追踪历史缺口，正式放行仍按 [REQUIREMENTS 的 P0–
 | M0 · 契约、双鉴权、Vault、连接、模型检查、请求记录 | `auth.rs`、Vault、Provider 连接 API、`tests/boundaries.rs`、`tests/retirement.rs`；旧 Sources 路径已按 R25 退役。新增管理端逐模型 `model-check`：独立二进制与假上游验证同步无对话、有效文本／拒绝／空白三态、精确连接和请求记录。真实浏览器从连接模型行发起检查。 | 这是按需短文本检测的本地验收，不等于持续健康监测、原包逐类验收或 P9 真实平台调用；旧批量验证接口仍退役。 |
 | M1 · 插件契约、注册、请求映射、指纹 | 插件 API／注册表、relay `local_upstream` 测试、`provider_connections.rs` 校验原包身份与执行指纹。活动版本与匹配原活动版本及摘要的跟随连接在同一事务更新，回滚以当前活动版本为前提。新启用候选的摘要不符或依赖安装失败时不激活；跟随连接改绑到新版本时其旧目录与协议类型同事务撤下。 | O1 的回滚完整预检、统一依赖/能力就绪、显式跟随／固定策略（含固定到当前活动版本）、权限差异预览、执行指纹变更后的目录失效提示及全部在途撤销仍待收口。 |
 | M2 · 访问 Key 与归属 | `attribution.rs`、请求记录、路由组 Key 授权；`group_controls.rs` 覆盖已授权、拒绝及目录过滤。 | 默认限流及配额已按用户要求撤销；组访问授权不是配额。 |
-| M3 · 响应适配 | 2026-12-12 已补第一方描述符的非流式 JSON `response_fields`；`response-map-integration.mjs` 在隔离新二进制上验证 Chat／Messages／Responses 客户端实收映射字段、用量记账及未配置映射的反向对照。`tool-usage-integration.mjs` 另验证三入口对同一 `tool_calls` 回答的透传与用量记账，且网关不执行工具。另有显式协议转换、`package_wire`、`multimodal` 与 P5 历史真实图文证据。目录和协议类型同事务落库，旧连接修订的同步结果不得覆盖新配置；原包 OpenAI SSE 与 Responses 均已有回环截断负例，半截回答记失败且不重放。 | 映射只支持已知文本完成字段及用量；不覆盖 SSE、原包、工具字段、厂商错误封装或任意协议转换。Anthropic 上游流式工具参数分片仍未组装；跨入口的流式终态与工具流式参数仍待收口。 |
+| M3 · 响应适配 | 2026-12-12 已补第一方描述符的非流式 JSON `response_fields`；`response-map-integration.mjs` 在隔离新二进制上验证 Chat／Messages／Responses 客户端实收映射字段、用量记账及未配置映射的反向对照。`tool-usage-integration.mjs` 另验证三入口对同一 `tool_calls` 回答的透传与用量记账，且网关不执行工具。另有显式协议转换、`package_wire`、`multimodal` 与 P5 历史真实图文证据。目录和协议类型同事务落库，旧连接修订的同步结果不得覆盖新配置；原包 OpenAI SSE 与 Responses 均已有回环截断负例，半截回答记失败且不重放。 | 映射只支持已知文本完成字段及用量；不覆盖 SSE、原包、工具字段、厂商错误封装或任意协议转换。Anthropic 上游流式工具参数分片已于 2026-12-17 组装（`PlatformAdapter::read_stream` + 聚合器按 index 合并，单测覆盖）；跨入口的流式终态与工具流式参数仍待收口。 |
 | M4 · 插件宿主 | `gateway-provider-host` 已运行 Magpie 原包，并有本地协议与负例测试；本轮补了显式停用的三入口准入。 | 原包宿主不等于通用 `AdapterKind::Sidecar`；完整在途撤销和 Linux 环境隔离、依赖及部署尚待验收。 |
 | M5 · 指标与日志 | 管理指标、结构化日志、请求、尝试和未发送记录已有实现。`observability-integration.mjs` 在隔离网关和回环假上游验证 Chat／Messages／Responses 三个非流式入口的 200、429、404 各有一条关联日志，指标只增加已转发的六次请求。Responses 成功响应保留网关请求 ID。 | 未覆盖各入口全部流式、取消和包失败场景；分布式追踪无交付证据。 |
 | M6 · 运维 | Windows 构建；2026-12-12 在隔离库实测 schema 44 目录备份→校验→恢复→沿用原客户端 Key 调用回环假上游，确认手动路由组、DPAPI 凭据和请求记录均可用，见 [CHANGELOG](CHANGELOG.md)。 | 同机器同账户 Windows DPAPI 通过；本轮未验 ZIP 或跨账户迁移。Linux／容器实机未独立验收；容器最终阶段未随包提供 Node。本轮本机未发现 Docker 命令，WSL 未能列出可用发行版（退出 1）；未安装系统组件或部署外部实例。 |
@@ -166,7 +166,7 @@ anthropic-version: 2023-06-01
 
 `end_turn → stop` 的翻译、流式聚合、用量统计都已实测。同时发现并修掉一个通用缺陷：`aggregate.rs` 原来用 `self.usage = usage` 整体覆盖，而 Anthropic 的输入/输出计数分两个事件到达，导致每条回复的 `prompt_tokens` 都是 `null`；改为按字段合并后为 `9`。
 
-**未完成**：没有真实 Anthropic 或第三方 Anthropic 兼容代理的凭据，**未做真实验收**；工具调用的 `input_json_delta` 分片参数未组装（`read` 无状态），已在适配器注释与本节写明，不谎称支持。
+**未完成**：没有真实 Anthropic 或第三方 Anthropic 兼容代理的凭据，**未做真实验收**；工具调用的 `input_json_delta` 分片参数已于 2026-12-17 组装（`read_stream` 跨帧累加，Chat 主循环 / aggregate / package 三处接入），见 CHANGELOG 2026-12-17 条。
 
 ### R6 · 记录里的原型规格（历史依据）
 

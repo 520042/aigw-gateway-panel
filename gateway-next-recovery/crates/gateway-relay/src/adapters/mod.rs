@@ -97,6 +97,40 @@ pub struct Frame {
     pub usage: Option<Usage>,
 }
 
+/// One tool call being assembled across frames.
+///
+/// Anthropic announces a `tool_use` block in `content_block_start` (id and name)
+/// and then sends the arguments as `input_json_delta` fragments keyed by the
+/// vendor's content-block index. `block` is that vendor index; `index` is the
+/// OpenAI `tool_calls[].index` the block maps to (the Nth tool block of the
+/// message, regardless of how many text blocks precede it).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ToolBlock {
+    /// The vendor's content-block index (`content_block_*.index`).
+    pub block: u64,
+    /// The OpenAI `tool_calls[].index` this block maps to.
+    pub index: u64,
+    /// The tool call id announced at block start.
+    pub id: String,
+    /// The tool name announced at block start.
+    pub name: String,
+    /// Argument fragments accumulated so far (`input_json_delta.partial_json`).
+    pub arguments: String,
+}
+
+/// Per-stream state for adapters whose wire format splits one logical value
+/// across frames.
+///
+/// [`PlatformAdapter::read`] is stateless because adapters are shared
+/// singletons. An adapter that must remember fragments between frames (Anthropic
+/// `input_json_delta`) overrides [`PlatformAdapter::read_stream`] and keeps its
+/// state here. The caller creates one instance per stream.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct StreamState {
+    /// Tool-call blocks being assembled, in the order they were announced.
+    pub tool_blocks: Vec<ToolBlock>,
+}
+
 /// One built-in adapter implementation.
 /// A request an adapter needs answered before it can build the chat request.
 ///
@@ -450,6 +484,22 @@ pub trait PlatformAdapter: Send + Sync {
     /// a status update, an empty snapshot). An `Err` means the frame contradicts
     /// the protocol and the stream must not be presented as complete.
     fn read(&self, frame: &Value) -> Result<Option<Frame>, String>;
+
+    /// Read one decoded SSE data frame with per-stream state.
+    ///
+    /// Adapters whose frames carry fragments of one value across several events
+    /// (Anthropic `input_json_delta` for tool arguments) override this and use
+    /// `state` to remember what earlier frames announced. The default is the
+    /// stateless [`Self::read`], so adapters that report whole values are
+    /// unaffected. The caller creates one [`StreamState`] per stream and passes
+    /// the same instance for every frame of that stream.
+    fn read_stream(
+        &self,
+        frame: &Value,
+        _state: &mut StreamState,
+    ) -> Result<Option<Frame>, String> {
+        self.read(frame)
+    }
 
     /// Query parameters the platform requires on the chat URL.
     ///
