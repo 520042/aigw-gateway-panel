@@ -284,6 +284,7 @@ describe('plugins discover', () => {
     const form = await screen.findByTestId('discover-manual');
     fireEvent.change(within(form).getByRole('textbox'), { target: { value: 'unlisted-plugin' } });
     fireEvent.submit(form);
+    fireEvent.click(await screen.findByTestId('confirm-ok'));
     await waitFor(() => expect(install).toHaveBeenCalledWith('unlisted-plugin', '1.0.0', { allowUnlisted: true }));
     expect(await screen.findByText(/尚未启用/)).toBeTruthy();
   });

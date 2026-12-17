@@ -12,6 +12,24 @@
 
 ---
 
+## 2026-12-18（UI 走查修复：P0 交互/确认闭环 + P1 文案/布局/列表收敛 + P2 tooltip）
+
+- **改了什么**：
+  - **确认对话框**：新增 `web-src/src/components/Confirm.tsx`（`useConfirm()` → `ask(message)` Promise + 渲染 `<Modal>` 的 `dialog`，按钮 `confirm-ok`/`confirm-cancel`）；把全站 8 处原生 `window.confirm` 全部替换——`pages/keys/KeyRow.tsx`（轮换/删除）、`pages/Keys.tsx`（关闭一次性密钥弹窗）、`pages/Providers.tsx`（删除连接）、`pages/providers/ConnectionDetail.tsx`（包声明的 usage action 确认）、`pages/models/ConnectionModelsAndGroups.tsx`（删除分组）、`pages/models/RouteAliases.tsx`（删除别名）、`pages/plugins/DiscoverPanel.tsx`（安装目录外包）、`pages/Plugins.tsx`（删除插件）。
+  - **用量「立即读取」反馈**：`ConnectionDetail.tsx` 的 `ConnectionUsage` 在无 reader 时不再发空请求，直接提示 `usageNoReader`；有请求但没产出读数时提示 `usageUnavailable`，成功读到才提示 `usageRefreshed`，文案渲染在 `data-testid="usage-refresh-result-<id>"`（`role=status`）。
+  - **模板草稿可见性**：`ConnectionModelsAndGroups.tsx` 用 `useEffect` 在 draft 出现后 `scrollIntoView({ block: 'center' })`（不用 rAF——后台/遮挡标签页会被暂停）；`NewGroupRow` 根节点 `data-testid` 从 `group-new` 改为 `group-draft`（原与工具栏「新建组」按钮重名，导致选择器取到错误元素）。
+  - **保存按钮门控**：`GroupRow.tsx` `group-save` 增加 `!dirty` 禁用条件。
+  - **长成员列表折叠**：`GroupRow.tsx` `MemberList` 超过 12 个成员只渲染前 12 个，`data-testid="group-members-more"` 展开（复用 `planShowAll`/`planShowLess` 文案）。
+  - **插件卡文案**：`Plugins.tsx` 登录方式数量前补分隔符（`· {count} methods`），修掉「过期1 种方式」粘连。
+  - **发现页大卡留白**：`styles/features.css` `.discover-rec-grid` `align-items: stretch → start`。
+  - **统计卡口径**：`providerNeedsLoginStat` 从「需要登录 / Need sign-in」改为「已启用中需登录 / Enabled, need sign-in」。
+  - **价目错误码人话化**：`i18n/errors.ts` 增加 `PRICE_FEED_UNREACHABLE/STATUS/UNREADABLE/TOO_LARGE/INVALID` 中英映射。
+  - **未知字段提示**：`ActivityTable.tsx` 请求记录的 TTFB/Token 未知单元格加 `title`（`unknownFieldHint`「旧记录没有记录这个字段」）。
+  - **i18n**：新增 `confirmTitle`/`confirmOk`/`usageRefreshed`/`unknownFieldHint`（`i18n/zh.ts` + `en.ts`）。
+- **为什么**：2026-12-17 用内置浏览器/Chrome 对 18815 预览实例逐项实机走查，确认 9 项问题（原生 confirm 还会把自动化标签页卡死；立即读取点完无反馈；使用模板后草稿渲染在 80 个自动组之后不可见等），用户拍板「全做，按 P0→P1→P2 推进」。
+- **证据**：`tsc --noEmit` 通过；`vitest run` **34 文件 / 269 项全绿**（原 264 + 新增 5：keys 取消/确认走应用内弹窗、plugins/pluginsDiscover 弹窗确认、connection 无 reader 反馈与包无读数提示、保存 dirty 门控、成员折叠、模板滚动 `scrollIntoView` 断言）。`vite build` → `web-dist`，`cargo build -p gatewayd` 重嵌前端；在 18815 预览（Chrome）实测：删除测试密钥弹「Please confirm」应用内弹窗确认后删除成功且无卡死；agnes「Read now」显示「This package reports no usage.」；free 组展开仅 12 行 + 「Show all 65」；KPI 显示「Enabled, need sign-in」；插件 Cline 卡「account expired · 1 methods」。模板自动滚动在 Chrome 标签页因点击工具不稳未实机复现，由单测覆盖。
+- **剩余**：发现页大卡 `align-items:start`、Activity tooltip 未在 Chrome 内逐项目检（仅代码/单测）；`ConnectionModelsAndGroups` 的「复制分组」仍用原生 `window.prompt`；模型目录搜索/筛选时仍会展开所有匹配来源（未改分页）。
+
 ## 2026-12-17（P0：Anthropic 上游流式工具参数分片组装）
 
 - **改了什么**：`PlatformAdapter` 新增带流状态的方法 `read_stream(&self, frame, &mut StreamState)`（默认委托给无状态 `read`）；`StreamState`/`ToolBlock` 记录每个 tool_use 块的厂商 block index、OpenAI tool index、id、name 与已累加的 arguments。Anthropic 适配器实现 `read_stream`：`content_block_start` 开启一个 `ToolBlock` 并发出 `{index, id, type, function:{name, arguments:""}}`；`content_block_delta` 的 `input_json_delta.partial_json` 累加并以 `{index, function:{arguments: fragment}}` 转发；未声明的 block index 直接拒绝（`TOOL_BLOCK_NOT_STARTED`）。三个流式消费点接入：`chat.rs` 主 SSE 循环、`aggregate_stream`/`collect_package_stream`（经 `push_frames` 传状态）、`anthropic_package_response` 工作线程。`aggregate.rs` 的 `absorb_adapter_calls` 对带 `index` 的调用改走 `absorb_calls` 按 index 合并（不带 index 的整调用仍走原来的追加路径）。

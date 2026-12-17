@@ -12,6 +12,7 @@ import type {
 import { Badge, ErrorNotice, Loading } from '../../components/UI';
 import { Drawer } from '../../components/Drawer';
 import { usePreferences } from '../../components/Preferences';
+import { useConfirm } from '../../components/Confirm';
 import { formatDate, sanitize } from '../../lib/format';
 import type { MessageKey } from '../../i18n';
 
@@ -179,6 +180,7 @@ export function DiscoverPanel({
   market, marketError, stats, packages, connections, updates, refreshing, onRefresh, onChanged, onManage,
 }: DiscoverPanelProps) {
   const { t, language } = usePreferences();
+  const { ask, dialog } = useConfirm();
   const [search, setSearch] = useState('');
   const [kind, setKind] = useState('');
   const [origin, setOrigin] = useState<'all' | 'community' | 'third' | 'github'>('all');
@@ -289,7 +291,7 @@ export function DiscoverPanel({
     },
   });
 
-  function submitManual(event: React.FormEvent) {
+  async function submitManual(event: React.FormEvent) {
     event.preventDefault();
     const spec = manualSpec.trim();
     if (!NPM_NAME.test(spec)) {
@@ -297,7 +299,7 @@ export function DiscoverPanel({
       return;
     }
     setManualError(null);
-    if (!window.confirm(t('discoverUnlistedConfirm', { package: spec }))) return;
+    if (!(await ask(t('discoverUnlistedConfirm', { package: spec })))) return;
     manualInstall.mutate(spec);
   }
 
@@ -747,6 +749,7 @@ export function DiscoverPanel({
       onResolved={version => setResolvedVersions(current =>
         current[taggedDetail.spec] === version ? current : { ...current, [taggedDetail.spec]: version })}
       onClose={() => setTaggedDetail(null)} />}
+    {dialog}
   </div>;
 }
 

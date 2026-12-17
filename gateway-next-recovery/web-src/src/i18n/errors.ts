@@ -139,6 +139,13 @@ export const errorMessages: Record<string, { zh: string; en: string }> = {
   PLATFORM_UNSUPPORTED: { zh: '平台目录里没有这个条目。', en: 'The catalogue does not contain this platform.' },
   LOGIN_REQUEST_FAILED: { zh: '平台的授权接口返回了错误状态。', en: 'The platform authorization endpoint returned an error status.' },
   login_request_failed: { zh: '平台的授权接口返回了错误状态。', en: 'The platform authorization endpoint returned an error status.' },
+
+  // ── models.dev price feed import ──────────────────────────────────────────
+  PRICE_FEED_UNREACHABLE: { zh: '无法连接 models.dev 价目源（网络不可达或超时）；本次未导入，可稍后重试或配置 GATEWAY_PRICE_FEED 指向镜像。', en: 'Could not reach the models.dev price feed (network unreachable or timed out). Nothing was imported; try again later or point GATEWAY_PRICE_FEED at a mirror.' },
+  PRICE_FEED_STATUS: { zh: 'models.dev 价目源返回了错误状态；本次未导入。', en: 'The models.dev price feed returned an error status; nothing was imported.' },
+  PRICE_FEED_UNREADABLE: { zh: 'models.dev 价目源返回的数据读不出来；本次未导入，稍后重试。', en: 'The models.dev price feed returned data that could not be read; nothing was imported. Try again later.' },
+  PRICE_FEED_TOO_LARGE: { zh: 'models.dev 价目源数据超过大小上限，已拒绝导入。', en: 'The models.dev price feed exceeded the size limit and was rejected.' },
+  PRICE_FEED_INVALID: { zh: 'models.dev 价目源不是有效的 JSON，已拒绝导入。', en: 'The models.dev price feed is not valid JSON and was rejected.' },
 };
 export function describeErrorCode(code: string, language: Language): string | undefined {
   return errorMessages[code]?.[language];

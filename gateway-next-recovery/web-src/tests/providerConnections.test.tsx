@@ -306,8 +306,11 @@ describe('providers workspace', () => {
     // confirmation sentence is asked first.
     expect(run).not.toHaveBeenCalled();
     fireEvent.click(screen.getByTestId('usage-action-pc_a-use-reset'));
+    // In-app confirmation instead of window.confirm; nothing runs until accepted.
+    expect(await screen.findByText('Uses one now.')).toBeTruthy();
+    expect(run).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId('confirm-ok'));
     await waitFor(() => expect(run).toHaveBeenCalledWith('pc_a', 'use-reset'));
-    expect(window.confirm).toHaveBeenCalledWith('Uses one now.');
     expect(await screen.findByText('reset used')).toBeTruthy();
     // A url answer opens the vendor's page instead of printing it.
     run.mockResolvedValue({ ok: true, result: { url: 'https://example.invalid/billing' } });
@@ -332,6 +335,34 @@ describe('providers workspace', () => {
     // The refresh answer is written into the same query, so the panel does not
     // keep showing the old empty state after a successful read.
     expect(await screen.findByText('10 / 100')).toBeTruthy();
+  });
+
+  it('explains why "Read now" did nothing when no reader exists', async () => {
+    vi.mocked(api.providerConnections).mockResolvedValue([connection()]);
+    vi.spyOn(api, 'connectionUsage').mockResolvedValue(usage({ readable: false }));
+    const refresh = vi.spyOn(api, 'refreshConnectionUsage').mockResolvedValue(usage({ readable: false }));
+    mount();
+    fireEvent.click(await screen.findByTestId('connection-open-pc_a'));
+    fireEvent.click(await screen.findByTestId('connection-tab-usage-pc_a'));
+    await screen.findByText(/没有已安装的包能读取/);
+    fireEvent.click(screen.getByTestId('connection-usage-refresh-pc_a'));
+    const result = await screen.findByTestId('usage-refresh-result-pc_a');
+    expect(result.textContent).toContain('没有已安装的包能读取');
+    // Without a reader there is nothing to ask: show why instead of a round trip.
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it('reports that a package connection produced no reading after Read now', async () => {
+    vi.mocked(api.providerConnections).mockResolvedValue([connection()]);
+    vi.spyOn(api, 'connectionUsage').mockResolvedValue(usage()); // readable: true, read_at: null, provenance: none
+    vi.spyOn(api, 'refreshConnectionUsage').mockResolvedValue(usage());
+    mount();
+    fireEvent.click(await screen.findByTestId('connection-open-pc_a'));
+    fireEvent.click(await screen.findByTestId('connection-tab-usage-pc_a'));
+    await screen.findByText(/还没有读取过/);
+    fireEvent.click(screen.getByTestId('connection-usage-refresh-pc_a'));
+    const result = await screen.findByTestId('usage-refresh-result-pc_a');
+    expect(result.textContent).toContain('没有上报用量');
   });
 
   it('says an enabled connection whose last call failed is not disabled', async () => {

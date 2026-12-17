@@ -143,6 +143,7 @@ describe('plugins workspace', () => {
     fireEvent.click(screen.getByTestId('plugin-toggle-pkg_a'));
     await waitFor(() => expect(enable).toHaveBeenCalledWith('pkg_a'));
     fireEvent.click(screen.getByTestId('plugin-delete-pkg_a'));
+    fireEvent.click(await screen.findByTestId('confirm-ok'));
     await waitFor(() => expect(remove).toHaveBeenCalledWith('pkg_a'));
   });
 
@@ -176,6 +177,7 @@ describe('plugins workspace', () => {
     // One card is one plugin; deleting it must not leave the rollback copies
     // behind (the confirmation says the stored package is removed).
     fireEvent.click(screen.getByTestId('plugin-delete-pkg_new'));
+    fireEvent.click(await screen.findByTestId('confirm-ok'));
     await waitFor(() => expect(remove).toHaveBeenCalledTimes(2));
     expect(remove.mock.calls.map(call => call[0]).sort()).toEqual(['pkg_new', 'pkg_old']);
   });

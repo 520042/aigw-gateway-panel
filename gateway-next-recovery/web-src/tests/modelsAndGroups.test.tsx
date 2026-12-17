@@ -201,6 +201,61 @@ describe('connections and groups', () => {
     }));
   });
 
+  it('keeps Save disabled until a stored group is edited', async () => {
+    vi.mocked(api.groups).mockResolvedValue([{
+      name: 'hand', description: null, strategy: 'order', members: [], enabled: true, position: 0,
+    }]);
+    mount();
+    const row = await screen.findByTestId('group-hand');
+    fireEvent.click(within(row).getByTestId('group-head-hand'));
+    expect((within(row).getByTestId('group-save') as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(within(row).getByTestId('group-description-input'), { target: { value: '备注' } });
+    expect((within(row).getByTestId('group-save') as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('folds a long member list behind a show-all control', async () => {
+    const members = Array.from({ length: 15 }, (_, index) => ({
+      source_id: 'pc_a', model: `model-${index}`, weight: 1, enabled: true,
+    }));
+    vi.mocked(api.groups).mockResolvedValue([{
+      name: 'free', description: null, strategy: 'order', members, enabled: true, position: 0,
+    }]);
+    mount();
+    const row = await screen.findByTestId('group-free');
+    fireEvent.click(within(row).getByTestId('group-head-free'));
+    expect(within(row).getByTestId('group-member-enabled-11')).toBeTruthy();
+    expect(within(row).queryByTestId('group-member-enabled-12')).toBeNull();
+    fireEvent.click(within(row).getByTestId('group-members-more'));
+    expect(within(row).getByTestId('group-member-enabled-14')).toBeTruthy();
+  });
+
+  it('scrolls the new draft into view when a template is applied', async () => {
+    vi.mocked(api.providerConnections).mockResolvedValue([
+      connection(),
+      connection({ id: 'pc_b', provider_id: 'lake', display_name: 'Lake' }),
+    ]);
+    vi.mocked(api.modelCatalogue).mockResolvedValue({
+      connections: [
+        { id: 'pc_a', provider_id: 'river', display_name: 'River', enabled: true, capabilities: ['chat', 'models'], models: [modelA] },
+        { id: 'pc_b', provider_id: 'lake', display_name: 'Lake', enabled: true, capabilities: ['chat', 'models'], models: [{ ...modelA, model: 'model-b' }] },
+      ],
+    });
+    const scroll = vi.fn();
+    const original = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = scroll;
+    try {
+      mount();
+      fireEvent.click(await screen.findByTestId('group-templates'));
+      const use = await screen.findByTestId('group-template-use-steady');
+      expect((use as HTMLButtonElement).disabled).toBe(false);
+      fireEvent.click(use);
+      expect(await screen.findByTestId('group-draft')).toBeTruthy();
+      await waitFor(() => expect(scroll).toHaveBeenCalled());
+    } finally {
+      HTMLElement.prototype.scrollIntoView = original;
+    }
+  });
+
   it('adds a model through one searchable picker, not two native selects', async () => {
     vi.mocked(api.groups).mockResolvedValue([{ name: 'hand', description: null, strategy: 'order', members: [], enabled: true, position: 0 }]);
     const save = vi.spyOn(api, 'saveGroup').mockResolvedValue({
@@ -353,7 +408,7 @@ describe('connections and groups', () => {
     fireEvent.click(within(row).getByTestId('found-head-auto-glm-5.3'));
     fireEvent.click(await within(row).findByTestId('found-adopt-auto-glm-5.3'));
     expect((await screen.findByTestId('group-name-input') as HTMLInputElement).value).toBe('auto-glm-5.3');
-    expect(document.querySelectorAll('[data-testid="group-new"] .group-members li').length).toBe(2);
+    expect(document.querySelectorAll('[data-testid="group-draft"] .group-members li').length).toBe(2);
   });
 
   it('nests one group inside another, excludes cycles, and saves the removal', async () => {

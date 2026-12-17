@@ -582,7 +582,7 @@ export const en = {
 
   providerActiveStat: 'Enabled',
   providerModelsStat: 'Models synced',
-  providerNeedsLoginStat: 'Need sign-in',
+  providerNeedsLoginStat: 'Enabled, need sign-in',
   providerSearchPlaceholder: 'Search name, provider or account',
   providerFilterAll: 'All',
   providerFilterActive: 'Enabled',
@@ -628,6 +628,11 @@ export const en = {
 
   requestAgent: 'Caller agent',
   requestPurpose: 'Purpose',
+
+  confirmTitle: 'Please confirm',
+  confirmOk: 'Confirm',
+  usageRefreshed: 'Allowance read again.',
+  unknownFieldHint: 'Older records did not capture this field.',
 
 } as const;
 export type MessageKey = keyof typeof en;
