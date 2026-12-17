@@ -255,7 +255,8 @@ impl Store {
                     let mut statement = tx.prepare(
                         "SELECT id FROM provider_connections
                          WHERE implementation_kind = 'package' AND package_name = ?1
-                             AND package_version = ?2 AND package_sha256 = ?3",
+                             AND package_version = ?2 AND package_sha256 = ?3
+                             AND id NOT IN (SELECT connection_id FROM provider_connection_package_pins)",
                     )?;
                     let rows = statement
                         .query_map(params![target.package, version, sha256], |row| {

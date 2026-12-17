@@ -1542,6 +1542,134 @@ async fn rollback_refuses_an_explicitly_disabled_target() {
     assert_eq!(body["active"], true);
 }
 
+/// O1 follow/pin policy: a package connection pinned to its current version is
+/// left alone by an activation switch; an unpinned follower moves with it.
+#[tokio::test]
+async fn a_pinned_package_connection_does_not_follow_a_version_switch() {
+    let _lock = env_lock().await;
+    let fixture = serve(
+        "pinpkg",
+        vec![
+            VersionFixture::new("1.0.0", tarball("pinpkg", "1.0.0", None, false)),
+            VersionFixture::new("2.0.0", tarball("pinpkg", "2.0.0", None, false)),
+        ],
+    )
+    .await;
+    set_registries(fixture.port);
+    let dir = tempfile::tempdir().unwrap();
+    let state = context(dir.path());
+    save_registry(&state, "pinpkg", &["demo"]);
+
+    let (status, old) = install(&state, "pinpkg", "1.0.0").await;
+    assert_eq!(status, StatusCode::CREATED, "{old}");
+    let (status, new) = install(&state, "pinpkg", "2.0.0").await;
+    assert_eq!(status, StatusCode::CREATED, "{new}");
+    let old_id = old["id"].as_str().unwrap().to_owned();
+    let new_id = new["id"].as_str().unwrap().to_owned();
+    let (status, body) = request(
+        &state,
+        "POST",
+        &format!("/api/v1/market/packages/{old_id}/enable"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    for id in ["pc_pin_a", "pc_pin_b"] {
+        let connection = gateway_domain::ProviderConnection {
+            id: id.into(),
+            provider_id: "demo".into(),
+            display_name: id.into(),
+            site: None,
+            implementation_kind: "package".into(),
+            implementation_id: None,
+            package_name: Some("pinpkg".into()),
+            package_version: old["version"].as_str().map(str::to_owned),
+            package_sha256: old["sha256"].as_str().map(str::to_owned),
+            execution_fingerprint: old["execution_fingerprint"].as_str().map(str::to_owned),
+            base_url: None,
+            allow_private: false,
+            auth_kind: "none".into(),
+            credential_ref: None,
+            capabilities: vec!["chat".into()],
+            enabled: true,
+            status: "ready".into(),
+            last_error: None,
+            revision: 1,
+            created_at: 1,
+            updated_at: 1,
+            checkin_enabled: false,
+        };
+        state
+            .store
+            .create_provider_connection(&connection, None)
+            .unwrap();
+    }
+
+    // Pin only A (which is on the active version right now).
+    let (status, body) = request(
+        &state,
+        "PATCH",
+        "/api/v1/provider-connections/pc_pin_a",
+        Some(json!({"package_pin": true})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(state
+        .store
+        .provider_connection_package_pinned("pc_pin_a")
+        .unwrap());
+    assert!(!state
+        .store
+        .provider_connection_package_pinned("pc_pin_b")
+        .unwrap());
+
+    // Enabling the new version rebinds only the follower.
+    let (status, body) = request(
+        &state,
+        "POST",
+        &format!("/api/v1/market/packages/{new_id}/enable"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["migrated_connections"], 1);
+    assert_eq!(
+        state
+            .store
+            .provider_connection("pc_pin_a")
+            .unwrap()
+            .unwrap()
+            .package_version
+            .as_deref(),
+        Some("1.0.0")
+    );
+    assert_eq!(
+        state
+            .store
+            .provider_connection("pc_pin_b")
+            .unwrap()
+            .unwrap()
+            .package_version
+            .as_deref(),
+        Some("2.0.0")
+    );
+
+    // Releasing the pin lets the connection follow again.
+    let (status, body) = request(
+        &state,
+        "PATCH",
+        "/api/v1/provider-connections/pc_pin_a",
+        Some(json!({"package_pin": false})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!state
+        .store
+        .provider_connection_package_pinned("pc_pin_a")
+        .unwrap());
+}
+
 /// A withdrawn registry entry cannot be newly installed (magpie RefuseWithdrawn).
 #[tokio::test]
 async fn a_withdrawn_package_is_refused_for_new_install() {

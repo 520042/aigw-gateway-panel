@@ -86,6 +86,11 @@ pub struct ConnectionPatch {
     /// the account would otherwise win and the key would be silently ignored.
     pub secret: Option<String>,
     pub auth_kind: Option<String>,
+    /// Pin a package connection to its current version (`true` stops it
+    /// following later active-version switches, including when it is on the
+    /// active version now); `false` releases the pin so it follows again.
+    /// Not a field of the connection row: stored as an explicit pin.
+    pub package_pin: Option<bool>,
 }
 
 pub async fn list(
@@ -369,6 +374,7 @@ pub async fn update(
         && input.checkin_enabled.is_none()
         && input.secret.is_none()
         && input.auth_kind.is_none()
+        && input.package_pin.is_none()
     {
         return Err(ApiError::new(400, "EMPTY_CONNECTION_PATCH"));
     }
@@ -456,6 +462,15 @@ pub async fn update(
             .store
             .set_provider_connection_checkin(&id, checkin_enabled, now_ms())
             .map_err(ApiError::storage)?;
+    }
+    if let Some(pin) = input.package_pin {
+        if !state
+            .store
+            .set_provider_connection_package_pin(&id, pin, now_ms())
+            .map_err(ApiError::storage)?
+        {
+            return Err(ApiError::new(404, "PROVIDER_CONNECTION_NOT_FOUND"));
+        }
     }
     state
         .store
