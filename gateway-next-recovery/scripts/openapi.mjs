@@ -132,9 +132,10 @@ schemas.ProviderConnectionPatch = {
     enabled: { type: 'boolean' },
     checkin_enabled: { type: 'boolean', description: 'Stops or resumes the background check-in for this connection only.' },
     secret: { type: ['string','null'], maxLength: 4096, description: 'Write-only direct credential. Refused while the connection is bound to an account (CREDENTIAL_SOURCE_CONFLICT), because the account wins.' },
-    auth_kind: { type: ['string','null'], enum: ['none','api_key','oauth','device','cookie','static_token'], description: 'Credential kind for the connection; a pasted key sets api_key.' }
+    auth_kind: { type: ['string','null'], enum: ['none','api_key','oauth','device','cookie','static_token'], description: 'Credential kind for the connection; a pasted key sets api_key.' },
+    package_pin: { type: 'boolean', description: 'Pin a package connection to its current version so enabling another version leaves it alone (including when it is on the active version now); false releases the pin so it follows again. Only meaningful for package connections.' }
   },
-  description: 'Only the fields present are changed. Implementation identity and package pin are immutable; a different version is a new connection.'
+  description: 'Only the fields present are changed. Implementation identity is immutable; a different version is a new connection. `package_pin` toggles whether a package connection follows active-version switches.'
 };
 schemas.ProviderConnectionModel = {
   type: 'object',

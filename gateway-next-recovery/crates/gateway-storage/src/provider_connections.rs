@@ -546,6 +546,60 @@ impl Store {
             .map_err(|_| anyhow!("provider connection check-in update failed"))?;
         Ok(changed > 0)
     }
+
+    /// Pin a package connection to its current version, or release the pin so
+    /// it follows the package's active version again. Returns false when the
+    /// connection does not exist; an unrelated connection accepts the call as a
+    /// no-op (the pin only matters for package connections).
+    pub fn set_provider_connection_package_pin(
+        &self,
+        id: &str,
+        pinned: bool,
+        now: u64,
+    ) -> Result<bool> {
+        let connection = self.connection()?;
+        let exists: bool = connection
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM provider_connections WHERE id = ?1)",
+                [id],
+                |row| row.get(0),
+            )
+            .map_err(|_| anyhow!("provider connection pin lookup failed"))?;
+        if !exists {
+            return Ok(false);
+        }
+        if pinned {
+            connection
+                .execute(
+                    "INSERT INTO provider_connection_package_pins (connection_id, pinned_at)
+                     VALUES (?1, ?2)
+                     ON CONFLICT(connection_id) DO UPDATE SET pinned_at = excluded.pinned_at",
+                    params![id, now as i64],
+                )
+                .map_err(|_| anyhow!("provider connection pin failed"))?;
+        } else {
+            connection
+                .execute(
+                    "DELETE FROM provider_connection_package_pins WHERE connection_id = ?1",
+                    [id],
+                )
+                .map_err(|_| anyhow!("provider connection pin clear failed"))?;
+        }
+        Ok(true)
+    }
+
+    /// Whether a connection is explicitly pinned to its package version.
+    pub fn provider_connection_package_pinned(&self, id: &str) -> Result<bool> {
+        let pinned: bool = self
+            .connection()?
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM provider_connection_package_pins WHERE connection_id = ?1)",
+                [id],
+                |row| row.get(0),
+            )
+            .map_err(|_| anyhow!("provider connection pin query failed"))?;
+        Ok(pinned)
+    }
 }
 
 fn row_to_connection(row: &rusqlite::Row<'_>) -> rusqlite::Result<ProviderConnection> {

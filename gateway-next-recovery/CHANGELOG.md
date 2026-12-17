@@ -26,6 +26,13 @@
 - **证据**：`crates/gateway-control/tests/packages.rs` 新增 `rollback_refuses_an_explicitly_disabled_target`（显式停用 → 回滚 409 且活动版本不变 → 显式 enable 后再回滚 200）；`cargo test -p gateway-control --test packages -- rollback` 3 通过。未单独用损坏 tarball 造负例（代码路径简单，无对应存储写接口）。
 - **剩余**：O1 仍待做——显式跟随/固定策略（含固定到当前活动版本，需要连接级策略列与迁移）、启用/回滚的权限差异预览、全部在途撤销。本项只做回滚预检，不改 schema 与 API 形状。
 
+## 2026-12-17（P0-2 续：连接级包版本固定策略 — 显式跟随/固定）
+
+- **改了什么**：迁移 `045_package_pins.sql` 新增 `provider_connection_package_pins(connection_id PK, pinned_at)`（独立表，不改连接行形状、不破坏 37 处结构体字面量）。`Store::set_provider_connection_package_pin` / `provider_connection_package_pinned`；`PATCH /api/v1/provider-connections/:id` 增加 `package_pin: bool`（`true` 把连接钉在当前版本，即使它现在就是活动版本；`false` 恢复跟随）；`switch_package_with_followers` 的跟随选择加 `AND id NOT IN (SELECT connection_id FROM provider_connection_package_pins)`；OpenAPI `ProviderConnectionPatch` 加该字段并改描述（原「package pin immutable」过时），`openapi.json` 重新生成。
+- **为什么**：此前连接只能隐式跟随「上一个活动版本」，无法把连接固定在当前活动版本上；配置了一个跟随连接就无法让它停在一个已验证版本。属 `HANDOFF-2026-12-15.md` §4「O1 剩余：显式跟随/固定策略（含固定到当前活动版本）」。
+- **证据**：`crates/gateway-control/tests/packages.rs` 新增 `a_pinned_package_connection_does_not_follow_a_version_switch`（两条 1.0.0 跟随连接，pin A 后启用 2.0.0 → `migrated_connections=1`，A 仍在 1.0.0、B 到 2.0.0；unpin A 后 pin 状态为 false）。`node scripts/openapi.mjs` 重写 `openapi.json`；`node scripts/contracts.mjs` 通过（110 路径/129 操作）。`cargo test -p gateway-storage -p gateway-control` 全绿（含迁移 45 后 storage 的 `SCHEMA_VERSION` 断言）。
+- **剩余**：O1 仍未收口——权限差异预览、全部在途撤销；连接的读接口还不返回 pin 状态（仅 PATCH 可写，`provider_connection_package_pinned` 供查询）；备份脚本 `Get-RequiredSchemaVersion` 已同步 45，但未做 schema 45 的 backup→verify→restore 实机演练；前端无 pin 控件。
+
 ## 2026-12-12（O1 部分：原包连接的空目录文案不再要求手填模型）
 
 - **改了什么**：连接模型抽屉在目录为空且该连接运行已安装原包时，改为说明「模型清单由原包提供，请同步；升级后旧清单会撤下直到重新同步」，不再显示「请手动添加模型 ID」——原包连接本来没有手填模型的入口。中英文案成对新增。

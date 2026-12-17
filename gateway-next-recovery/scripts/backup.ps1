@@ -265,7 +265,7 @@ function Get-RequiredSchemaVersion {
   # by `-Task restore` as "newer than this build". A recovery path that cannot
   # restore its own backup is worse than no recovery path; the restore exercise
   # in T0 is what caught it.
-  return 44
+  return 45
 }
 
 function Get-DatabaseSchemaVersion {
