@@ -4,7 +4,7 @@ import { Layers, Plus, Search, Sparkles } from 'lucide-react';
 import { api } from '../../lib/api';
 import { queryKeys, useGroups, useProviderConnections } from '../../lib/queries';
 import { usePreferences } from '../../components/Preferences';
-import { useConfirm } from '../../components/Confirm';
+import { useConfirm, usePrompt } from '../../components/Confirm';
 import { EmptyState, ErrorNotice, Loading } from '../../components/UI';
 import { Drawer } from '../../components/Drawer';
 import { sanitize } from '../../lib/format';
@@ -31,6 +31,7 @@ export function ConnectionModelsAndGroups() {
   const { t } = usePreferences();
   const client = useQueryClient();
   const { ask, dialog } = useConfirm();
+  const prompt = usePrompt();
   const connections = useProviderConnections();
   const groups = useGroups();
   const catalogue = useQuery({
@@ -422,9 +423,9 @@ export function ConnectionModelsAndGroups() {
               deletable auto={false} onSave={value => save.mutate(value)}
               onSwitch={on => toggleGroup.mutate({ name: group.name, on })}
               onCopy={() => {
-                const target = window.prompt(t('groupCopyPrompt'), `${group.name}-copy`);
-                if (!target || !target.trim()) return;
-                copyGroup.mutate({ name: group.name, target: target.trim() });
+                void prompt.ask(t('groupCopyPrompt'), `${group.name}-copy`).then(target => {
+                  if (target) copyGroup.mutate({ name: group.name, target });
+                });
               }}
               onShare={() => shareGroup.mutate(group.name)}
               onMove={direction => {
@@ -466,5 +467,6 @@ export function ConnectionModelsAndGroups() {
       </div>
     </Drawer>}
     {dialog}
+    {prompt.dialog}
   </div>;
 }

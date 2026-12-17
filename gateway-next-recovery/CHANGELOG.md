@@ -12,6 +12,16 @@
 
 ---
 
+## 2026-12-18（UI 走查修复续：复制分组改应用内输入框 + 插件方式数单复数）
+
+- **改了什么**：
+  - `components/Confirm.tsx` 新增 `usePrompt()`：基于 `Modal` 的应用内文本输入框（`prompt-input`/`prompt-ok`/`prompt-cancel`，空值禁用确认，取消或空串 resolve `null`）；`i18n/zh.ts`、`en.ts` 新增 `promptTitle`。
+  - `pages/models/ConnectionModelsAndGroups.tsx` 的 `onCopy` 从 `window.prompt` 改为 `prompt.ask(t('groupCopyPrompt'), \`${group.name}-copy\`)`，页面渲染 `{prompt.dialog}`。全仓 `window.confirm`/`window.prompt`/`window.alert` 归零。
+  - 插件卡登录方式数：`i18n` 新增 `entityMethodsOne`，`Plugins.tsx` 在 `count === 1` 时用单数（英文「1 method」不再显示「1 methods」）。
+- **为什么**：前一条的「剩余」提到复制分组仍用原生 `window.prompt`——原弹窗不可翻译、且自动化驱动下阻塞页面；插件卡英文单复数与「account expired· 1 ...」粘连同源。
+- **证据**：`tsc --noEmit` 过；`vitest run` **34 文件 / 269 项全绿**（`modelsAndGroups.test` 的复制用例改为：点 `group-copy-hand` → 断言 `prompt-input` 初值 `hand-copy` → 点 `prompt-ok` → `copyGroup('hand','hand-copy')`）；`vite build` + `cargo build -p gatewayd` 重嵌并重启 18815；Chrome 实测：复制分组弹出应用内「Enter a value / Copy to which group name?」输入框（初值 `steady-copy`）并可取消；插件页 Cline 卡显示「account expired · 1 method」；模板「Use template」后页面自动滚到草稿行（组名/描述/3 成员可见，证明 12-18 首条的滚动修复在实机生效）；未改动分组展开时 Save 按钮为 disabled（dirty 门控实机生效）。
+- **剩余**：发现页大卡 `align-items:start` 仅目测（未见拉伸留白）；Activity `title` tooltip 未悬停验证；模型目录在搜索/筛选时仍会一次性展开所有匹配来源。
+
 ## 2026-12-18（UI 走查修复：P0 交互/确认闭环 + P1 文案/布局/列表收敛 + P2 tooltip）
 
 - **改了什么**：

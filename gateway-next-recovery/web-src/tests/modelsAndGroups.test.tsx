@@ -306,7 +306,6 @@ describe('connections and groups', () => {
       name: 'hand', description: null, strategy: 'order',
       members: [{ source_id: 'pc_a', model: 'model-a', weight: 1 }], enabled: true, position: 0, patterns: [],
     }]);
-    vi.spyOn(window, 'prompt').mockReturnValue('hand-copy');
     const copy = vi.spyOn(api, 'copyGroup').mockResolvedValue({
       format: 'gateway-next/route-group', version: 1, name: 'hand-copy',
       description: null, strategy: 'order', members: [],
@@ -315,6 +314,9 @@ describe('connections and groups', () => {
     const row = await screen.findByTestId('group-hand');
     fireEvent.click(within(row).getByTestId('group-head-hand'));
     fireEvent.click(await within(row).findByTestId('group-copy-hand'));
+    const input = await screen.findByTestId('prompt-input') as HTMLInputElement;
+    expect(input.value).toBe('hand-copy');
+    fireEvent.click(screen.getByTestId('prompt-ok'));
     await waitFor(() => expect(copy).toHaveBeenCalledWith('hand', 'hand-copy'));
     fireEvent.click(within(row).getByTestId('group-share-hand'));
     const drawer = await screen.findByTestId('group-share-drawer');

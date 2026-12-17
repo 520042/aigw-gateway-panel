@@ -624,12 +624,14 @@ export const en = {
 
   entitySignedIn: 'Signed in',
   entityMethods: '{count} methods',
+  entityMethodsOne: '{count} method',
   pluginNoLoginMethod: 'This package declares no usable sign-in method.',
 
   requestAgent: 'Caller agent',
   requestPurpose: 'Purpose',
 
   confirmTitle: 'Please confirm',
+  promptTitle: 'Enter a value',
   confirmOk: 'Confirm',
   usageRefreshed: 'Allowance read again.',
   unknownFieldHint: 'Older records did not capture this field.',

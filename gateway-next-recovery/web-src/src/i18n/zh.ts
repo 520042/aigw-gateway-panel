@@ -625,12 +625,14 @@ export const zh: Dictionary = {
 
   entitySignedIn: '已登录',
   entityMethods: '{count} 种方式',
+  entityMethodsOne: '{count} 种方式',
   pluginNoLoginMethod: '这个包没有声明可用的登录方式。',
 
   requestAgent: '调用方 agent',
   requestPurpose: '用途',
 
   confirmTitle: '请确认',
+  promptTitle: '请输入',
   confirmOk: '确定',
   usageRefreshed: '已重新读取额度。',
   unknownFieldHint: '旧记录没有记录这个字段。',
