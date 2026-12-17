@@ -1450,6 +1450,98 @@ async fn rollback_failure_leaves_active_version_untouched() {
     assert_eq!(after.id, id, "the same row remains; nothing half-switched");
 }
 
+/// Rollback precheck (O1): a version the operator explicitly disabled must not
+/// be re-enabled silently by a rollback, and the current active version must
+/// stay in place when the rollback is refused.
+#[tokio::test]
+async fn rollback_refuses_an_explicitly_disabled_target() {
+    let _lock = env_lock().await;
+    let fixture = serve(
+        "rb2",
+        vec![
+            VersionFixture::new("1.0.0", tarball("rb2", "1.0.0", None, false)),
+            VersionFixture::new("2.0.0", tarball("rb2", "2.0.0", None, false)),
+        ],
+    )
+    .await;
+    set_registries(fixture.port);
+    let dir = tempfile::tempdir().unwrap();
+    let state = context(dir.path());
+    save_registry(&state, "rb2", &["demo"]);
+
+    let (status, old) = install(&state, "rb2", "1.0.0").await;
+    assert_eq!(status, StatusCode::CREATED, "{old}");
+    let (status, new) = install(&state, "rb2", "2.0.0").await;
+    assert_eq!(status, StatusCode::CREATED, "{new}");
+    let old_id = old["id"].as_str().unwrap().to_owned();
+    let new_id = new["id"].as_str().unwrap().to_owned();
+
+    for id in [&old_id, &new_id] {
+        let (status, body) = request(
+            &state,
+            "POST",
+            &format!("/api/v1/market/packages/{id}/enable"),
+            Some(json!({})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    // The operator explicitly disables the old version.
+    let (status, body) = request(
+        &state,
+        "POST",
+        &format!("/api/v1/market/packages/{old_id}/disable"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // Rollback to the disabled version is refused before any switch happens.
+    let (status, body) = request(
+        &state,
+        "POST",
+        &format!("/api/v1/market/packages/{new_id}/rollback"),
+        Some(json!({"version": "1.0.0"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["error"]["code"], "PACKAGE_DISABLED");
+    let active: Vec<String> = rows(&state)
+        .iter()
+        .filter(|row| row.active)
+        .map(|row| row.version.clone())
+        .collect();
+    assert_eq!(active, vec!["2.0.0".to_owned()]);
+
+    // An explicit enable clears the disable flag; the rollback then works.
+    let (status, body) = request(
+        &state,
+        "POST",
+        &format!("/api/v1/market/packages/{old_id}/enable"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = request(
+        &state,
+        "POST",
+        &format!("/api/v1/market/packages/{new_id}/enable"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = request(
+        &state,
+        "POST",
+        &format!("/api/v1/market/packages/{new_id}/rollback"),
+        Some(json!({"version": "1.0.0"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["version"], "1.0.0");
+    assert_eq!(body["active"], true);
+}
+
 /// A withdrawn registry entry cannot be newly installed (magpie RefuseWithdrawn).
 #[tokio::test]
 async fn a_withdrawn_package_is_refused_for_new_install() {

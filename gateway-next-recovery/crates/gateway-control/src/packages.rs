@@ -1371,6 +1371,21 @@ pub async fn rollback(
     if target.version == record.version {
         return Err(PackageError::new(409, "PACKAGE_ROLLBACK_TARGET_CURRENT").api());
     }
+    // Rollback precheck (O1): a rollback activates an already installed
+    // version, so the target must still be a usable artefact and must not have
+    // been explicitly disabled by the operator. Refusing before the switch
+    // leaves the current active version and every follower untouched.
+    if target.disabled_at.is_some() {
+        return Err(PackageError::new(409, "PACKAGE_DISABLED").api());
+    }
+    let tarball = state
+        .store
+        .installed_package_tarball(&target.id)
+        .map_err(ApiError::storage)?
+        .ok_or_else(|| ApiError::new(422, "PACKAGE_INTEGRITY_MISMATCH"))?;
+    if hex_sha256(&tarball) != target.sha256 {
+        return Err(ApiError::new(422, "PACKAGE_INTEGRITY_MISMATCH"));
+    }
     let migrated = switch_package(&state, target, Some(&record.id))?;
     // Notify the host only after the slot and followers have committed.
     crate::provider_timer::stop_other_versions(&state, &record.package, &target.id);

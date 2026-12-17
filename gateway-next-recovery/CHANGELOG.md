@@ -19,6 +19,13 @@
 - **证据**：`gateway-relay` 新增 3 个单测（跨帧累加+block index→tool index 映射、未声明 block 拒绝、多 tool 块 index 递增）；`gateway-control` `aggregate` 新增 1 个单测（indexed adapter 增量合并成一个完整 tool_call）。`cargo test -p gateway-relay -p gateway-control`（MSVC 工具链、`CARGO_TARGET_DIR=D:/gw-target`、清空 `NODE_OPTIONS`）全绿；`cargo fmt --check`、`clippy -D warnings` 通过。
 - **剩余**：未做真实 Anthropic 上游流式工具调用的回环/真实验收；未覆盖 `content_block_start` 带非空 `input` 的厂商变体（逻辑保留 seeded 分支但无测试）。
 
+## 2026-12-17（P0-2 部分：回滚目标预检）
+
+- **改了什么**：`packages::rollback` 在切换前做两项预检——目标版本若被显式停用（`disabled_at` 有值）返回 `409 PACKAGE_DISABLED`；目标已存 tarball 缺失或 sha256 与记录不符返回 `422 PACKAGE_INTEGRITY_MISMATCH`。预检失败不进入事务，当前活动版本与跟随连接保持不变。
+- **为什么**：回滚此前会直接把 `disabled_at` 清空并激活任意已装版本，等于把操作员的显式停用静默撤销；tarball 损坏或被删的记录也会被点到活动位，直到下次加载才暴露。属 `HANDOFF-2026-12-15.md` §4「O1 剩余：回滚目标完整预检」的一部分。
+- **证据**：`crates/gateway-control/tests/packages.rs` 新增 `rollback_refuses_an_explicitly_disabled_target`（显式停用 → 回滚 409 且活动版本不变 → 显式 enable 后再回滚 200）；`cargo test -p gateway-control --test packages -- rollback` 3 通过。未单独用损坏 tarball 造负例（代码路径简单，无对应存储写接口）。
+- **剩余**：O1 仍待做——显式跟随/固定策略（含固定到当前活动版本，需要连接级策略列与迁移）、启用/回滚的权限差异预览、全部在途撤销。本项只做回滚预检，不改 schema 与 API 形状。
+
 ## 2026-12-12（O1 部分：原包连接的空目录文案不再要求手填模型）
 
 - **改了什么**：连接模型抽屉在目录为空且该连接运行已安装原包时，改为说明「模型清单由原包提供，请同步；升级后旧清单会撤下直到重新同步」，不再显示「请手动添加模型 ID」——原包连接本来没有手填模型的入口。中英文案成对新增。
