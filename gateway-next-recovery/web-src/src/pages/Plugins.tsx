@@ -526,7 +526,7 @@ export function PluginsPage() {
                     <span>{signedIn
                       ? `${t('entitySignedIn')}${accountWho ? ` · ${accountWho}` : ''}${account ? ` · ${account.status === 'active' ? t('providerAccountActive') : account.status === 'expired' ? t('providerAccountExpired') : account.status === 'unknown' ? t('providerAccountUnknown') : account.status}` : ''}`
                       : t('pluginSignIn')}</span>
-                    {logins.length > 0 && <span className="hint">· {t('entityMethods', { count: logins.length })}</span>}
+                    {logins.length > 0 && <span className="hint">· {t(logins.length === 1 ? 'entityMethodsOne' : 'entityMethods', { count: logins.length })}</span>}
                     <ChevronDown size={14} className={loginOpen ? 'entity-chevron open' : 'entity-chevron'} />
                   </button> : <span className="entity-disclosure entity-disclosure-static">
                     <KeyRound size={14} />
