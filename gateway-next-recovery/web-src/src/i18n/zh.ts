@@ -583,7 +583,7 @@ export const zh: Dictionary = {
 
   providerActiveStat: '已启用',
   providerModelsStat: '已同步模型',
-  providerNeedsLoginStat: '需要登录',
+  providerNeedsLoginStat: '已启用中需登录',
   providerSearchPlaceholder: '搜索名称、Provider 或账号',
   providerFilterAll: '全部',
   providerFilterActive: '已启用',
@@ -629,5 +629,10 @@ export const zh: Dictionary = {
 
   requestAgent: '调用方 agent',
   requestPurpose: '用途',
+
+  confirmTitle: '请确认',
+  confirmOk: '确定',
+  usageRefreshed: '已重新读取额度。',
+  unknownFieldHint: '旧记录没有记录这个字段。',
 
 };

@@ -14,6 +14,7 @@ import {
 } from '../lib/providers';
 import { queryClient, useProviderConnections, useProviders, useSubscriptions } from '../lib/queries';
 import { usePreferences } from '../components/Preferences';
+import { useConfirm } from '../components/Confirm';
 import { Badge, EmptyState, ErrorNotice, Loading } from '../components/UI';
 import { Drawer } from '../components/Drawer';
 import { ExpandableText } from '../components/ExpandableText';
@@ -70,6 +71,7 @@ function activityLine(activity: PackageActivity, t: Translator): string {
 
 export function PluginsPage() {
   const { t, language } = usePreferences();
+  const { ask, dialog } = useConfirm();
   const packages = useQuery({ queryKey: ['market-packages'], queryFn: () => api.marketPackages(), retry: false });
   // The reference's Plugins page says which row menus a plugin adds to; the
   // actions endpoint is the only place that knows.
@@ -506,7 +508,7 @@ export function PluginsPage() {
                       aria-label={`${t('delete')} ${group.name}`} data-testid={`plugin-delete-${group.active.id}`}
                       disabled={remove.isPending}
                       onClick={() => {
-                        if (window.confirm(t('pluginDeleteConfirm', { name: group.name }))) remove.mutate(group);
+                        void ask(t('pluginDeleteConfirm', { name: group.name })).then(ok => { if (ok) remove.mutate(group); });
                       }}>
                       <Trash2 size={15} />
                     </button>
@@ -524,7 +526,7 @@ export function PluginsPage() {
                     <span>{signedIn
                       ? `${t('entitySignedIn')}${accountWho ? ` · ${accountWho}` : ''}${account ? ` · ${account.status === 'active' ? t('providerAccountActive') : account.status === 'expired' ? t('providerAccountExpired') : account.status === 'unknown' ? t('providerAccountUnknown') : account.status}` : ''}`
                       : t('pluginSignIn')}</span>
-                    {logins.length > 0 && <span className="hint">{t('entityMethods', { count: logins.length })}</span>}
+                    {logins.length > 0 && <span className="hint">· {t('entityMethods', { count: logins.length })}</span>}
                     <ChevronDown size={14} className={loginOpen ? 'entity-chevron open' : 'entity-chevron'} />
                   </button> : <span className="entity-disclosure entity-disclosure-static">
                     <KeyRound size={14} />
@@ -731,6 +733,7 @@ export function PluginsPage() {
         void queryClient.invalidateQueries({ queryKey: ['connection-models'] });
         void packages.refetch();
       }} />}
+    {dialog}
   </div>;
 }
 

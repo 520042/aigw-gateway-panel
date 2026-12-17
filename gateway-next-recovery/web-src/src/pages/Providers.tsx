@@ -17,6 +17,7 @@ import { ConnectionAccountPanel } from './providers/ConnectionAccountPanel';
 import { LoginDrawer } from './providers/LoginDrawer';
 import { PluginPage, type PluginPageAction } from './plugins/PluginPage';
 import { usePreferences } from '../components/Preferences';
+import { useConfirm } from '../components/Confirm';
 import { relativeTime } from './models/GroupRow';
 import { Badge, EmptyState, ErrorNotice, Loading } from '../components/UI';
 
@@ -32,6 +33,7 @@ function providerTitle(connection: ProviderConnection): string {
 
 export function ProvidersPage() {
   const { t, language } = usePreferences();
+  const { ask, dialog } = useConfirm();
   const connections = useProviderConnections();
   const subscriptions = useSubscriptions();
   const packages = useQuery({ queryKey: ['market-packages'], queryFn: () => api.marketPackages(), retry: false });
@@ -620,7 +622,7 @@ export function ProvidersPage() {
             const name = actionMenu.connection.display_name;
             const id = actionMenu.connection.id;
             setActionMenu(null);
-            if (window.confirm(t('providerDeleteConfirm', { name }))) remove.mutate(id);
+            void ask(t('providerDeleteConfirm', { name })).then(ok => { if (ok) remove.mutate(id); });
           }}>
           {t('delete')}
         </button>
@@ -644,5 +646,6 @@ export function ProvidersPage() {
     </div>}
     {pluginPage && <PluginPage packageId={pluginPage.packageId} title={pluginPage.title}
       action={pluginPage.action} onClose={() => setPluginPage(null)} />}
+    {dialog}
   </div>;
 }

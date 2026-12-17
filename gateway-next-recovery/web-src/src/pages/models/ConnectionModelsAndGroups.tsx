@@ -1,9 +1,10 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Layers, Plus, Search, Sparkles } from 'lucide-react';
 import { api } from '../../lib/api';
 import { queryKeys, useGroups, useProviderConnections } from '../../lib/queries';
 import { usePreferences } from '../../components/Preferences';
+import { useConfirm } from '../../components/Confirm';
 import { EmptyState, ErrorNotice, Loading } from '../../components/UI';
 import { Drawer } from '../../components/Drawer';
 import { sanitize } from '../../lib/format';
@@ -29,6 +30,7 @@ function automatic(group: RouteGroup): boolean {
 export function ConnectionModelsAndGroups() {
   const { t } = usePreferences();
   const client = useQueryClient();
+  const { ask, dialog } = useConfirm();
   const connections = useProviderConnections();
   const groups = useGroups();
   const catalogue = useQuery({
@@ -42,6 +44,21 @@ export function ConnectionModelsAndGroups() {
   const [showAllFound, setShowAllFound] = useState(false);
   const [templatesOpen, setTemplatesOpen] = useState(false);
   const [draft, setDraft] = useState<GroupDraft | null>(null);
+  // A template or "adopt" creates the draft in the "My groups" section far
+  // below the 80 automatic groups. Without moving the viewport the click looks
+  // like it did nothing: the template shelf closes and the page stays put.
+  // Scroll the new draft into view whenever one is opened.
+  useEffect(() => {
+    if (!draft) return;
+    // Scroll synchronously after commit: requestAnimationFrame is paused for a
+    // background/occluded tab, where the draft would open off-screen with no
+    // other sign that the template click worked.
+    const target = typeof document !== 'undefined' ? document.querySelector('[data-testid="group-draft"]') : null;
+    const element = target as HTMLElement | null;
+    if (element && typeof element.scrollIntoView === 'function') {
+      element.scrollIntoView({ block: 'center' });
+    }
+  }, [draft]);
   const [notice, setNotice] = useState<string | null>(null);
   const found = useQuery({
     queryKey: ['groups-found'],
@@ -419,7 +436,9 @@ export function ConnectionModelsAndGroups() {
                 reorder.mutate(order);
               }}
               onDelete={() => {
-                if (window.confirm(t('groupDeleteConfirm', { name: group.name }))) remove.mutate(group.name);
+                void ask(t('groupDeleteConfirm', { name: group.name })).then(ok => {
+                  if (ok) remove.mutate(group.name);
+                });
               }} />)}
             {!myGroups.length && !draft && <EmptyState title={t('groupsEmpty')} description={t('groupsEmptyDesc')}>
               <button type="button" className="button button-small" onClick={() => setDraft({
@@ -446,5 +465,6 @@ export function ConnectionModelsAndGroups() {
           data-testid="group-share-text" aria-label={t('groupShare')} />
       </div>
     </Drawer>}
+    {dialog}
   </div>;
 }

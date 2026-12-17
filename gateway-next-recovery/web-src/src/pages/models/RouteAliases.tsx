@@ -4,6 +4,7 @@ import { ArrowDown, ArrowUp, GitBranch, Plus, Trash2 } from 'lucide-react';
 import { api } from '../../lib/api';
 import { queryClient, queryKeys, useProviderConnections } from '../../lib/queries';
 import { usePreferences } from '../../components/Preferences';
+import { useConfirm } from '../../components/Confirm';
 import { Badge, EmptyState, ErrorNotice, Loading } from '../../components/UI';
 import { Collapse } from '../../components/Collapse';
 import { sanitize } from '../../lib/format';
@@ -101,6 +102,7 @@ function RouteRow({ route, connections, saving, onSave, onDelete }: {
  */
 export function RouteAliases() {
   const { t } = usePreferences();
+  const { ask, dialog } = useConfirm();
   const connections = useProviderConnections();
   const routes = useQuery({ queryKey: queryKeys.routes, queryFn: ({ signal }) => api.routes(signal), retry: false });
   const [alias, setAlias] = useState('');
@@ -155,8 +157,11 @@ export function RouteAliases() {
         connections={connections.data ?? []}
         saving={save.isPending || remove.isPending}
         onSave={targets => save.mutate({ alias: route.alias, targets })}
-        onDelete={() => { if (window.confirm(t('routeDeleteConfirm', { alias: route.alias }))) remove.mutate(route.alias); }} />)}</div>}
+        onDelete={() => {
+          void ask(t('routeDeleteConfirm', { alias: route.alias })).then(ok => { if (ok) remove.mutate(route.alias); });
+        }} />)}</div>}
     {save.error && <ErrorNotice error={save.error} />}
     {remove.error && <ErrorNotice error={remove.error} />}
+    {dialog}
   </section>;
 }

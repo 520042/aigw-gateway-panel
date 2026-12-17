@@ -660,6 +660,12 @@ function MemberList({ draft, onChange, connections, saving }: {
   saving: boolean;
 }) {
   const { t } = usePreferences();
+  // A collected group can hold dozens of members; rendering every editable row
+  // made opening `free` (65 members) paint hundreds of nodes at once. Show the
+  // first twelve and let the operator expand the rest on demand.
+  const [showAll, setShowAll] = useState(false);
+  const collapsible = draft.members.length > 12;
+  const visibleMembers = showAll || !collapsible ? draft.members : draft.members.slice(0, 12);
   const nameOf = (id: string) => connections.find(connection => connection.id === id)?.display_name ?? id;
   const move = (from: number, to: number) => {
     if (to < 0 || to >= draft.members.length) return;
@@ -668,7 +674,8 @@ function MemberList({ draft, onChange, connections, saving }: {
     members.splice(to, 0, moved);
     onChange({ ...draft, members });
   };
-  return <ol className="group-members">{draft.members.map((member, index) => {
+  return <>
+    <ol className="group-members">{visibleMembers.map((member, index) => {
     const paused = member.enabled === false;
     return <li key={`${member.source_id}-${member.model}`} className={paused ? 'paused' : undefined}>
       <span className="group-position">{index + 1}</span>
@@ -706,7 +713,12 @@ function MemberList({ draft, onChange, connections, saving }: {
         <Trash2 size={13} />
       </button>
     </li>;
-  })}</ol>;
+    })}</ol>
+    {collapsible && <button type="button" className="button button-small" data-testid="group-members-more"
+      onClick={() => setShowAll(value => !value)}>
+      {t(showAll ? 'planShowLess' : 'planShowAll', { count: draft.members.length })}
+    </button>}
+  </>;
 }
 
 /**
@@ -834,7 +846,7 @@ function EditorBody({
       : <PlanPanel group={planGroup} open connections={connections} />)}
     <div className="group-actions">
       <button type="button" className="button button-primary button-small" data-testid="group-save"
-        disabled={saving || !draft.name.trim()} onClick={onSave}>{t('groupSave')}</button>
+        disabled={saving || !dirty || !draft.name.trim()} onClick={onSave}>{t('groupSave')}</button>
       <button type="button" className="button button-small" data-testid="group-cancel"
         disabled={saving} onClick={onCancel}>{t('groupCancel')}</button>
       {onDelete && <button type="button" className="button button-small button-danger" data-testid="group-delete"
@@ -945,7 +957,7 @@ export function NewGroupRow({ initial, connections, catalogue, groups, saving, o
   const { t } = usePreferences();
   const [draft, setDraft] = useState<GroupDraft>(initial);
   useEffect(() => setDraft(initial), [initial]);
-  return <div className="group-row new" data-testid="group-new">
+  return <div className="group-row new" data-testid="group-draft">
     <div className="group-head">
       <strong>{t('groupNew')}</strong>
       <Badge tone="neutral">{t('groupDraftBadge')}</Badge>

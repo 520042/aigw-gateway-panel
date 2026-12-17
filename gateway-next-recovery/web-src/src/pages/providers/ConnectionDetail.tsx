@@ -8,6 +8,7 @@ import type {
   ProviderConnectionSummary,
 } from '../../lib/types';
 import { usePreferences } from '../../components/Preferences';
+import { useConfirm } from '../../components/Confirm';
 import { Drawer } from '../../components/Drawer';
 import { ConnectionModelChecks } from './ConnectionModelChecks';
 import { Badge, ErrorNotice, Loading, StatusBadge } from '../../components/UI';
@@ -166,9 +167,19 @@ function ConnectionUsage({ connection, usage }: {
 }) {
   const { t } = usePreferences();
   const client = useQueryClient();
+  const { ask, dialog } = useConfirm();
+  const [refreshNotice, setRefreshNotice] = useState<string | null>(null);
   const refresh = useMutation({
     mutationFn: () => api.refreshConnectionUsage(connection.id),
-    onSuccess: data => client.setQueryData(['connection-usage', connection.id], data),
+    onSuccess: data => {
+      client.setQueryData(['connection-usage', connection.id], data);
+      // `readable` only says a reader could exist (a package connection is
+      // always "readable"), not that this refresh produced a reading. Say what
+      // actually came back instead of a blanket "read again".
+      const gotReading = data?.read_at != null || (data?.windows?.length ?? 0) > 0;
+      setRefreshNotice(t(gotReading ? 'usageRefreshed' : data?.readable ? 'usageUnavailable' : 'usageNoReader'));
+    },
+    onError: () => setRefreshNotice(null),
   });
   const checkin = useMutation({ mutationFn: () => api.connectionCheckin(connection.id) });
   const action = useMutation({ mutationFn: (actionId: string) => api.connectionAction(connection.id, actionId) });
@@ -195,7 +206,13 @@ function ConnectionUsage({ connection, usage }: {
     <div className="actions">
       <button type="button" className="button button-small" disabled={refresh.isPending}
         data-testid={`connection-usage-refresh-${connection.id}`}
-        onClick={() => refresh.mutate()}>
+        onClick={() => {
+          // With no reader the API answers with the same empty document, so a
+          // real round-trip changed nothing on screen. Say why instead.
+          if (!usage.data?.readable) { setRefreshNotice(t('usageNoReader')); return; }
+          setRefreshNotice(null);
+          refresh.mutate();
+        }}>
         {refresh.isPending ? t('loading') : t('usageRefresh')}
       </button>
       {connection.capabilities.includes('checkin') && <button type="button" className="button button-small" disabled={checkin.isPending} onClick={() => checkin.mutate()}>
@@ -205,17 +222,20 @@ function ConnectionUsage({ connection, usage }: {
         disabled={action.isPending}
         data-testid={`usage-action-${connection.id}-${item.id}`}
         onClick={() => {
-          if (item.confirm && !window.confirm(item.confirm)) return;
-          action.mutate(item.id, {
+          const run = () => action.mutate(item.id, {
             onSuccess: data => {
               const url = data?.result?.url;
               if (url) window.open(url, '_blank', 'noopener');
             },
           });
+          if (item.confirm) { void ask(item.confirm).then(ok => { if (ok) run(); }); return; }
+          run();
         }}>{item.label}</button>)}
     </div>
+    {refreshNotice && <p className="hint" role="status" data-testid={`usage-refresh-result-${connection.id}`}>{refreshNotice}</p>}
     {action.data?.result?.message && <p className="hint">{action.data.result.message}</p>}
     {refresh.error && <ErrorNotice error={refresh.error} />}
     {action.error && <ErrorNotice error={action.error} />}
+    {dialog}
   </>;
 }

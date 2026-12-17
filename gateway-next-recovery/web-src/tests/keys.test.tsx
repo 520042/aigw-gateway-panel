@@ -71,14 +71,16 @@ describe('keys page', () => {
   it('requires confirmation before deleting a key', async () => {
     vi.spyOn(api, 'keys').mockResolvedValue([key]);
     const remove = vi.spyOn(api, 'deleteKey').mockResolvedValue(undefined);
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     mount();
     fireEvent.click(await screen.findByRole('button', { name: '删除 Backend' }));
-    expect(confirm).toHaveBeenCalled();
+    expect(await screen.findByTestId('confirm-ok')).toBeTruthy();
+    expect(remove).not.toHaveBeenCalled(); // not confirmed yet
+    fireEvent.click(screen.getByTestId('confirm-cancel'));
+    await waitFor(() => expect(screen.queryByTestId('confirm-ok')).toBeNull());
     expect(remove).not.toHaveBeenCalled(); // declined
 
-    confirm.mockReturnValue(true);
     fireEvent.click(screen.getByRole('button', { name: '删除 Backend' }));
+    fireEvent.click(await screen.findByTestId('confirm-ok'));
     await waitFor(() => expect(remove).toHaveBeenCalledWith('key_one'));
   });
 
@@ -96,6 +98,7 @@ describe('keys page', () => {
     const rotate = vi.spyOn(api, 'rotateKey').mockResolvedValue({ key, token: 'gwk_rotated_secret' });
     mount();
     fireEvent.click(await screen.findByTestId('key-rotate-key_one'));
+    fireEvent.click(await screen.findByTestId('confirm-ok'));
     await screen.findByText('gwk_rotated_secret');
     expect(rotate).toHaveBeenCalledWith('key_one');
   });
