@@ -194,3 +194,6 @@ aigw2/crates/*/src/._*
 /plugins_tree.json
 /magpie_tree.json
 /aac.ts
+
+# workbuddy-panel：独立 git 仓库（远端 520042/magpie-workbuddy-panel），不随本仓库入库
+/workbuddy-panel/
