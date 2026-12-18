@@ -82,13 +82,16 @@ try {
     return { status: response.status, value: text ? JSON.parse(text) : null };
   }
 
-  let result = await api('/sources', 'POST', {
-    name: 'mapped vendor', base_url: `http://127.0.0.1:${mockPort}/v1`, auth_kind: 'none',
-    plugin_id: 'mapped-vendor', models: ['fixture-model'], enabled: true, allow_private: true,
+  let result = await api('/provider-connections', 'POST', {
+    provider_id: 'mapped-vendor-local', display_name: 'mapped vendor',
+    implementation_kind: 'first_party', implementation_id: 'mapped-vendor',
+    base_url: `http://127.0.0.1:${mockPort}/v1`, auth_kind: 'none',
+    capabilities: ['chat', 'stream', 'models'],
+    models: ['fixture-model'], enabled: true, allow_private: true,
   });
   assert.equal(result.status, 201, JSON.stringify(result));
   const id = result.value.id;
-  pass('source binds to a plugin with a request field map');
+  pass('connection binds to a plugin with a request field map');
 
   result = await api('/chat/completions', 'POST', {
     model: `fixture-model@${id}`,
@@ -106,7 +109,7 @@ try {
   assert.equal(sent.body.stream, false);
   pass('renamed slots and fixed values reach the upstream body');
 
-  result = await api(`/sources/${id}/sync`, 'POST', {});
+  result = await api(`/provider-connections/${id}/sync`, 'POST', {});
   assert.equal(result.status, 200, JSON.stringify(result));
   assert.equal(captured.at(-1).path, '/v1/generate'.replace('generate', 'models'));
   pass('model sync keeps using its own path');

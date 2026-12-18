@@ -83,17 +83,20 @@ try {
     const text = await r.text();
     return { status: r.status, value: text ? JSON.parse(text) : null };
   };
-  const source = await api('/sources', 'POST', {
-    name: '转换上游', base_url: `http://127.0.0.1:${mockPort}/v1`, auth_kind: 'none',
-    models: ['conv-model'], enabled: true, allow_private: true,
+  const source = await api('/provider-connections', 'POST', {
+    provider_id: 'conv-local', display_name: '转换上游', implementation_kind: 'first_party',
+    implementation_id: 'openai-compatible', base_url: `http://127.0.0.1:${mockPort}/v1`,
+    auth_kind: 'none', models: ['conv-model'], capabilities: ['chat', 'stream', 'tools', 'models'],
+    enabled: true, allow_private: true,
   });
   assert.equal(source.status, 201, JSON.stringify(source.value));
+  const model = `conv-model@${source.value.id}`;
   const key = await api('/keys', 'POST', { label: 'agent' });
   const client = { authorization: `Bearer ${key.value.token}`, 'content-type': 'application/json' };
 
   // 1. Plain text, non-streaming: Anthropic in → OpenAI upstream → Anthropic out.
   const anthropicRequest = {
-    model: 'conv-model',
+    model,
     max_tokens: 256,
     system: 'be brief',
     messages: [
@@ -130,7 +133,7 @@ try {
   const toolAnswer = await fetch(base + '/v1/messages', {
     method: 'POST', headers: client,
     body: JSON.stringify({
-      model: 'conv-model', max_tokens: 64,
+      model, max_tokens: 64,
       tool_choice: { type: 'auto' },
       tools: [{ name: 'lookup', description: 'finds things', input_schema: { type: 'object', properties: { q: { type: 'string' } } } }],
       messages: [{ role: 'user', content: 'find it' }],
@@ -155,7 +158,7 @@ try {
   const resultAnswer = await fetch(base + '/v1/messages', {
     method: 'POST', headers: client,
     body: JSON.stringify({
-      model: 'conv-model', max_tokens: 64,
+      model, max_tokens: 64,
       messages: [
         { role: 'user', content: 'find it' },
         { role: 'assistant', content: [{ type: 'tool_use', id: 'call_9', name: 'lookup', input: { q: 'anthropic' } }] },
@@ -173,7 +176,7 @@ try {
   // 4. Streaming: OpenAI chunks become Anthropic SSE events.
   const streamAnswer = await fetch(base + '/v1/messages', {
     method: 'POST', headers: client,
-    body: JSON.stringify({ model: 'conv-model', max_tokens: 64, stream: true, messages: [{ role: 'user', content: 'hi' }] }),
+    body: JSON.stringify({ model, max_tokens: 64, stream: true, messages: [{ role: 'user', content: 'hi' }] }),
   });
   assert.equal(streamAnswer.status, 200);
   assert.equal(streamAnswer.headers.get('content-type') ?? '', 'text/event-stream');
@@ -197,7 +200,7 @@ try {
   // 5. Unsupported fields are rejected, never dropped.
   const rejected = await fetch(base + '/v1/messages', {
     method: 'POST', headers: client,
-    body: JSON.stringify({ model: 'conv-model', max_tokens: 64, top_k: 3, messages: [{ role: 'user', content: 'hi' }] }),
+    body: JSON.stringify({ model, max_tokens: 64, top_k: 3, messages: [{ role: 'user', content: 'hi' }] }),
   });
   assert.equal(rejected.status, 400);
   assert.equal((await rejected.json()).error.code, 'UNSUPPORTED_PROTOCOL_FIELD');

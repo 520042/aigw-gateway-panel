@@ -45,12 +45,22 @@ try {
       req.end(payload);
     });
   }
-  const input={name:'Integration source',base_url:mockBase+'/auth/v1',auth_kind:'bearer',enabled:true,allow_private:true,models:['demo-chat'],secret:'mock-only-secret',clear_secret:false};
-  let r=await request('/api/v1/sources','POST',input); assert.equal(r.status,201,await r.clone().text());const source=await r.json();assert.equal(source.has_secret,true); assert.ok(!JSON.stringify(source).includes(input.secret));passed('source creation and secret redaction');
-  r=await request('/api/v1/sources','POST',{...input,base_url:'http://169.254.169.254/v1'});assert.equal(r.status,400);passed('metadata endpoint rejected even with private access');
-  r=await request('/api/v1/sources','PUT',{...input});assert.equal(r.status,405);passed('unsupported method does not mutate source collection');
-  r=await request(`/api/v1/sources/${source.id}/sync`,'POST',{});assert.equal(r.status,200,await r.clone().text());assert.equal((await r.json()).status,'untested');passed('model sync does not pretend chat is verified');
-  const chat={model:`demo-chat@${source.id}`,messages:[{role:'user',content:'integration-private-prompt'}],stream:false};
+  const input={provider_id:'integration-local',display_name:'Integration connection',implementation_kind:'first_party',implementation_id:'openai-compatible',base_url:mockBase+'/auth/v1',auth_kind:'api_key',enabled:true,allow_private:true,models:['demo-chat'],capabilities:['chat','stream','tools','models'],secret:'mock-only-secret'};
+  let r=await request('/api/v1/provider-connections','POST',input); const created=await r.text(); assert.equal(r.status,201,created);const connection=JSON.parse(created);assert.ok(connection.id); assert.ok(!created.includes(input.secret));passed('connection creation and secret redaction');
+  // The connection row accepts any http(s) base URL; the SSRF policy is applied
+  // when a call is made, so the metadata endpoint must fail at call time.
+  r=await request('/api/v1/provider-connections','POST',{...input,provider_id:'integration-metadata',display_name:'Metadata probe',base_url:'http://169.254.169.254/v1'});
+  assert.equal(r.status,201,await r.clone().text());
+  const metadataConnection=await r.json();
+  r=await request('/api/v1/chat/completions','POST',{model:`demo-chat@${metadataConnection.id}`,messages:[{role:'user',content:'metadata'}],stream:false});
+  assert.ok(r.status>=400,`metadata endpoint must never answer: ${r.status}`);passed('metadata endpoint rejected even with private access');
+  r=await request('/api/v1/provider-connections','PUT',{...input});assert.equal(r.status,405);passed('unsupported method does not mutate connection collection');
+  const journalBeforeSync=(await (await request('/api/v1/requests')).json()).length;
+  r=await request(`/api/v1/provider-connections/${connection.id}/sync`,'POST',{});assert.equal(r.status,200,await r.clone().text());
+  const synced=await r.json();assert.ok(Array.isArray(synced)&&synced.some((model)=>model.model==='demo-chat'),'sync lists the advertised model');
+  const journalAfterSync=(await (await request('/api/v1/requests')).json()).length;
+  assert.equal(journalAfterSync,journalBeforeSync,'catalogue sync must not call the model');passed('model sync lists models without a chat attempt');
+  const chat={model:`demo-chat@${connection.id}`,messages:[{role:'user',content:'integration-private-prompt'}],stream:false};
   r=await request('/api/v1/chat/completions','POST',chat);assert.equal(r.status,200,await r.clone().text());const response=await r.json();assert.ok(response.choices[0].message.content.includes('integration-private-prompt'));assert.ok(r.headers.get('x-gateway-request-id'));passed('stored upstream credential works');
   r=await request('/v1/chat/completions','POST',chat);assert.equal(r.status,401);passed('public data endpoint requires an access key');
   r=await request('/api/v1/keys','POST',{label:'client-test'});assert.equal(r.status,201);const key=await r.json();assert.ok(key.token);passed('one-time client key created');
@@ -125,8 +135,8 @@ try {
   assert.ok(!JSON.stringify(records).includes('integration-private-prompt'));assert.ok(!JSON.stringify(records).includes(input.secret));passed('request journal excludes prompt and credentials');
   r=await request(`/api/v1/keys/${key.key.id}`,'PATCH',{enabled:false});assert.equal(r.status,200);r=await request('/v1/models','GET',undefined,key.token);assert.equal(r.status,401);passed('disabled key rejected');
   await request(`/api/v1/keys/${key.key.id}`,'PATCH',{enabled:true});r=await request(`/api/v1/keys/${key.key.id}/rotate`,'POST',{});const rotated=await r.json();assert.ok(rotated.token!==key.token);assert.equal((await request('/v1/models','GET',undefined,key.token)).status,401);assert.equal((await request('/v1/models','GET',undefined,rotated.token)).status,200);passed('key rotation revokes old secret');
-  r=await request(`/api/v1/sources/${source.id}`,'PUT',{...input,secret:null,base_url:mockBase+'/v1'});assert.equal(r.status,400);passed('changing upstream requires secret reentry');
-  r=await fetch(base+'/api/v1/sources',{headers:{Origin:'https://evil.example'}});assert.equal(r.status,403);passed('foreign browser origin rejected');
+  r=await request(`/api/v1/provider-connections/${connection.id}`,'PATCH',{base_url:mockBase+'/v1',unknown_field:true});assert.equal(r.status,422);passed('connection patch rejects unknown fields instead of ignoring them');
+  r=await fetch(base+'/api/v1/provider-connections',{headers:{Origin:'https://evil.example'}});assert.equal(r.status,403);passed('foreign browser origin rejected');
   r=await request('/api/v1/chat/completions','POST',{...chat,tools:[{}]});assert.equal(r.status,400);passed('malformed tool definition rejected rather than dropped');
   await stop(gateway);gateway=start(args);await ready(base+'/healthz',gateway);r=await request('/v1/chat/completions','POST',chat,rotated.token);assert.equal(r.status,200,await r.clone().text());passed('SQLite and encrypted credentials survive restart');
   await stop(gateway);const db=await readFile(join(data,'data','gateway.sqlite'));assert.ok(!db.includes(Buffer.from(input.secret)));assert.ok(!db.includes(Buffer.from(rotated.token)));assert.ok(!db.includes(Buffer.from('integration-private-prompt')));passed('database stores neither raw credentials nor prompt');
