@@ -12,6 +12,21 @@
 
 ---
 
+## 2026-12-18（控制台全元素逐点击截图复检：1028 点击 / 1028 张截图 / 0 JS 错误）
+
+- **改了什么**（仅 `scripts/ui-crawl.mjs` 与文档；产品代码零改动）：
+  - `ui-crawl.mjs` 每次点击后都截图（`SHOTS/<page>/NNN-<testid或tag>.jpg`），并写 `clicks.jsonl`；`summary.json` 增 `controlsAtLoad / clicked / remainingUnseen / overlays`，每页 `remainingUnseen: 0` 才算覆盖完。
+  - 修候选去重键：原 `tag|testid|text|hostTestId` 对无 testid 的重复行按钮（activity 60 个「详情」、同文案按钮）全部折叠成一个 key → 只点了 1 个。新 key 加 `aria-label` 与行/条目身份（`tr` 的 `code.request-id`、`article/li` 的 testid 或文本）→ activity 206 点击/200 弹层，六页共 1028 点击。
+  - CDP 每条命令 25s 超时（此前在 connection-detail 抽屉处 `Page.captureScreenshot` 不再返回，整跑无输出卡死 20+ 分钟）；关闭弹层加第二遍 Escape/关闭按钮兜底（`关闭`/`Close` + dialog 内关闭键）。
+  - 数据卫生：第一轮在已经被上一轮爬虫点坏的数据上跑（34 连接全停用、17/18 密钥停用、49/55 插件停用，overview/activity 元素塌缩）；改为每次从健康副本重跑（启用连接/密钥/分组、每包启用最新版）后，原始 ui-crawl 基线（providers 253/plugins 285/modelGroups 109/keys 78/activity 205）复现。
+- **证据**（隔离副本 18840，`--provider-dir examples/providers --plugin-dir examples/plugins`）：
+  - 逐页：overview 8 点击/0 弹层；providers 254/132；plugins 369/156；modelGroups 114/0；keys 77/36；activity 206/200。合计 **1028 点击 / 524 弹层 / 0 console error / 0 exception / remainingUnseen 全 0**，1028 张截图（`%TEMP%/gw-walk3-shots`，64MB）。
+  - 目检抽样（ViewImage）：概览 KPI+流水线、添加连接抽屉（160 平台/分类计数正确）、连接详情（模型检测列表）、连接账号面板+更多菜单、已安装/发现/Agent 三 tab、插件详情抽屉（加载态）、路由组+freed 组与新建组表单/导入/模板/开关、访问密钥页、轮换提示、删除确认弹窗、请求详情弹窗（结果/尝试 list）、高级：原包自定义实现表单 —— 无溢出、无遮挡、无错位、无乱码。
+  - `ui-audit` 健康数据 390×844 与 1440×900 仍 PASS。
+- **剩余**：Linux/容器实机验收；Linux 冒烟未跑。
+
+---
+
 ## 2026-12-18（全面复测：B1 门禁 + 49 个 API/适配器脚本 + B2 三入口 + 控制台套件与六页全元素爬取）
 
 - **改了什么**（仅 3 个测试脚本 + 文档；产品代码零改动）：
