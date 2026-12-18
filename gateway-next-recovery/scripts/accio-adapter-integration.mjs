@@ -79,9 +79,11 @@ try {
   console.log('ACCIO PLUGIN:', JSON.stringify(accio)); assert.ok(accio && accio.runnable, 'Accio must be a runnable builtin adapter');
   pass('the Accio manifest loads as a runnable adapter');
 
-  const source = await api('/sources', 'POST', {
-    name: 'accio', base_url: `http://127.0.0.1:${upstreamPort}`, auth_kind: 'bearer',
-    plugin_id: 'accio', enabled: true, allow_private: true, models: ['accio-1'], secret: TOKEN,
+  const source = await api('/provider-connections', 'POST', {
+    implementation_kind: 'first_party',
+    capabilities: ['chat', 'stream', 'models', 'tools'],
+    display_name: 'accio', base_url: `http://127.0.0.1:${upstreamPort}`, auth_kind: 'api_key',
+    provider_id: 'accio', implementation_id: 'accio', enabled: true, allow_private: true, models: ['accio-1'], secret: TOKEN,
   });
   assert.equal(source.status, 201, JSON.stringify(source.value));
   const key = await api('/keys', 'POST', { label: 'k' });

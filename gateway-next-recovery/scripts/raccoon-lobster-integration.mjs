@@ -96,9 +96,11 @@ try {
     body: JSON.stringify({ model: `${model}@${sourceId}`, stream: true, messages: [{ role: 'user', content: 'hi' }] }),
   });
 
-  const raccoonSource = await api('/sources', 'POST', {
-    name: 'raccoon', base_url: `http://127.0.0.1:${upstreamPort}`, auth_kind: 'bearer',
-    plugin_id: 'raccoon', enabled: true, allow_private: true,
+  const raccoonSource = await api('/provider-connections', 'POST', {
+    implementation_kind: 'first_party',
+    capabilities: ['chat', 'stream', 'models', 'tools'],
+    display_name: 'raccoon', base_url: `http://127.0.0.1:${upstreamPort}`, auth_kind: 'api_key',
+    provider_id: 'raccoon', implementation_id: 'raccoon', enabled: true, allow_private: true,
     models: ['sn-glm-5-3'], secret: RACCOON_TOKEN,
   });
   assert.equal(raccoonSource.status, 201, JSON.stringify(raccoonSource.value));
@@ -113,9 +115,11 @@ try {
   assert.equal(seen.raccoon.body.model, 'sn-glm-5-3');
   pass('Raccoon sends the bearer token and both required client headers');
 
-  const lobsterSource = await api('/sources', 'POST', {
-    name: 'lobster', base_url: `http://127.0.0.1:${upstreamPort}/api/proxy/v1`, auth_kind: 'bearer',
-    plugin_id: 'lobster', enabled: true, allow_private: true,
+  const lobsterSource = await api('/provider-connections', 'POST', {
+    implementation_kind: 'first_party',
+    capabilities: ['chat', 'stream', 'models', 'tools'],
+    display_name: 'lobster', base_url: `http://127.0.0.1:${upstreamPort}/api/proxy/v1`, auth_kind: 'api_key',
+    provider_id: 'lobster', implementation_id: 'lobster', enabled: true, allow_private: true,
     models: ['glm-5.3'], secret: LOBSTER_TOKEN,
   });
   assert.equal(lobsterSource.status, 201, JSON.stringify(lobsterSource.value));

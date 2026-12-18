@@ -161,9 +161,11 @@ try {
   assert.ok(plugin && plugin.runnable, JSON.stringify(plugin));
   pass('the MonkeyCode manifest loads as a runnable adapter');
 
-  const source = await api('/sources', 'POST', {
-    name: 'monkeycode', base_url: `http://127.0.0.1:${upstreamPort}`, auth_kind: 'bearer',
-    plugin_id: 'monkeycode', enabled: true, allow_private: true,
+  const source = await api('/provider-connections', 'POST', {
+    implementation_kind: 'first_party',
+    capabilities: ['chat', 'stream', 'models', 'tools'],
+    display_name: 'monkeycode', base_url: `http://127.0.0.1:${upstreamPort}`, auth_kind: 'api_key',
+    provider_id: 'monkeycode', implementation_id: 'monkeycode', enabled: true, allow_private: true,
     models: ['monkeycode-agent'], secret: SESSION,
   });
   assert.equal(source.status, 201, JSON.stringify(source.value));

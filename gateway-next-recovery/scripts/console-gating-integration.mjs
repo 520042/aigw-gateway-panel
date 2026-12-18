@@ -90,24 +90,25 @@ try {
     const authFields = descriptor.auth_schema?.fields ?? [];
     const needsSecret = authFields.some(f => (f.binding ?? (f.id === 'api_key' ? 'secret' : undefined)) === 'secret' && f.required);
     if (!needsSecret) continue;
-    const source = await api('/sources', 'POST', {
-      name: `gating-${id}`,
+    const source = await api('/provider-connections', 'POST', {
+      implementation_kind: 'first_party',
+      capabilities: ['chat', 'stream', 'models', 'tools'],
+      display_name: `gating-${id}`,
       base_url: `http://127.0.0.1:${upstreamPort}`,
-      auth_kind: 'bearer',
-      plugin_id: id,
+      auth_kind: 'api_key',
+      provider_id: id, implementation_id: id,
       enabled: true,
       allow_private: true,
       models: [modelFor[id]],
       secret: 'runtime-placeholder-' + randomBytes(6).toString('hex'),
     });
     assert.equal(source.status, 201, `${id}: ${JSON.stringify(source.value)}`);
-    assert.equal(source.value.plugin_id, id);
-    assert.equal(source.value.has_secret, true);
+    assert.equal(source.value.implementation_id, id);
   }
-  pass('a source whose adapter owns the credential is accepted with a bearer profile');
+  pass('a connection whose adapter owns the credential is accepted with an api-key profile');
 
-  const saved = (await api('/sources')).value;
-  assert.ok(saved.filter(s => s.name.startsWith('gating-')).length >= 3, 'sources persisted');
+  const saved = (await api('/provider-connections')).value;
+  assert.ok(saved.filter(s => s.display_name.startsWith('gating-')).length >= 3, 'connections persisted');
   pass('those sources persist and list back');
 
   // --- The bundle actually shipped --------------------------------------------

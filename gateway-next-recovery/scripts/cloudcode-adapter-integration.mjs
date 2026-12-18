@@ -98,9 +98,11 @@ try {
 
   // Compound credential: token is read from access_token by the adapter/probe.
   const credential = JSON.stringify({ access_token: TOKEN });
-  const source = await api('/sources', 'POST', {
-    name: 'cloudcode', base_url: `http://127.0.0.1:${upstreamPort}`, auth_kind: 'bearer',
-    plugin_id: 'cloudcode', enabled: true, allow_private: true, models: ['gemini-3-flash'], secret: credential,
+  const source = await api('/provider-connections', 'POST', {
+    implementation_kind: 'first_party',
+    capabilities: ['chat', 'stream', 'models', 'tools'],
+    display_name: 'cloudcode', base_url: `http://127.0.0.1:${upstreamPort}`, auth_kind: 'api_key',
+    provider_id: 'cloudcode', implementation_id: 'cloudcode', enabled: true, allow_private: true, models: ['gemini-3-flash'], secret: credential,
   });
   assert.equal(source.status, 201, JSON.stringify(source.value));
   const key = await api('/keys', 'POST', { label: 'k' });
@@ -138,9 +140,11 @@ try {
 
   // A credential that already carries project_id must skip the control plane.
   const ownProject = 'embedded-' + randomBytes(4).toString('hex');
-  const embedded = await api('/sources', 'POST', {
-    name: 'cloudcode-embedded', base_url: `http://127.0.0.1:${upstreamPort}`, auth_kind: 'bearer',
-    plugin_id: 'cloudcode', enabled: true, allow_private: true, models: ['gemini-3-flash'],
+  const embedded = await api('/provider-connections', 'POST', {
+    implementation_kind: 'first_party',
+    capabilities: ['chat', 'stream', 'models', 'tools'],
+    display_name: 'cloudcode-embedded', base_url: `http://127.0.0.1:${upstreamPort}`, auth_kind: 'api_key',
+    provider_id: 'cloudcode', implementation_id: 'cloudcode', enabled: true, allow_private: true, models: ['gemini-3-flash'],
     secret: JSON.stringify({ access_token: TOKEN, project_id: ownProject }),
   });
   assert.equal(embedded.status, 201, JSON.stringify(embedded.value));

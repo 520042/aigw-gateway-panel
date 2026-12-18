@@ -90,9 +90,11 @@ try {
   console.log('COZE:', JSON.stringify({runnable: coze?.runnable, reason: coze?.unavailable_reason})); assert.ok(coze && coze.runnable, JSON.stringify(coze));
   pass('the Trae manifest loads as a runnable adapter');
 
-  const source = await api('/sources', 'POST', {
-    name: 'coze', base_url: `http://127.0.0.1:${upstreamPort}`, auth_kind: 'bearer',
-    plugin_id: 'trae', enabled: true, allow_private: true, models: ['GLM-5.3'],
+  const source = await api('/provider-connections', 'POST', {
+    implementation_kind: 'first_party',
+    capabilities: ['chat', 'stream', 'models', 'tools'],
+    display_name: 'coze', base_url: `http://127.0.0.1:${upstreamPort}`, auth_kind: 'api_key',
+    provider_id: 'trae', implementation_id: 'trae', enabled: true, allow_private: true, models: ['GLM-5.3'],
     secret: JWT,
   });
   assert.equal(source.status, 201, JSON.stringify(source.value));

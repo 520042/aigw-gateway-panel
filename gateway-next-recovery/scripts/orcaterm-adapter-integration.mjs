@@ -81,9 +81,11 @@ try {
   assert.ok(plugin && plugin.runnable, JSON.stringify(plugin));
   pass('the OrcaTerm manifest loads as a runnable adapter');
 
-  const source = await api('/sources', 'POST', {
-    name: 'orcaterm', base_url: `http://127.0.0.1:${upstreamPort}`, auth_kind: 'bearer',
-    plugin_id: 'orcaterm', enabled: true, allow_private: true, models: ['orcaterm-model'], secret: TOKEN,
+  const source = await api('/provider-connections', 'POST', {
+    implementation_kind: 'first_party',
+    capabilities: ['chat', 'stream', 'models', 'tools'],
+    display_name: 'orcaterm', base_url: `http://127.0.0.1:${upstreamPort}`, auth_kind: 'api_key',
+    provider_id: 'orcaterm', implementation_id: 'orcaterm', enabled: true, allow_private: true, models: ['orcaterm-model'], secret: TOKEN,
   });
   assert.equal(source.status, 201, JSON.stringify(source.value));
   const key = await api('/keys', 'POST', { label: 'k' });

@@ -87,9 +87,11 @@ try {
   pass('the Yuanbao manifest loads as a runnable adapter');
 
   const cookie = `unrelated=drop; hy_user=${HY_USER}; hy_token=${HY_TOKEN}`;
-  const source = await api('/sources', 'POST', {
-    name: 'yuanbao', base_url: `http://127.0.0.1:${upstreamPort}`, auth_kind: 'bearer',
-    plugin_id: 'yuanbao', enabled: true, allow_private: true, models: ['yuanbao-r1'], secret: cookie,
+  const source = await api('/provider-connections', 'POST', {
+    implementation_kind: 'first_party',
+    capabilities: ['chat', 'stream', 'models', 'tools'],
+    display_name: 'yuanbao', base_url: `http://127.0.0.1:${upstreamPort}`, auth_kind: 'api_key',
+    provider_id: 'yuanbao', implementation_id: 'yuanbao', enabled: true, allow_private: true, models: ['yuanbao-r1'], secret: cookie,
   });
   assert.equal(source.status, 201, JSON.stringify(source.value));
   const key = await api('/keys', 'POST', { label: 'k' });

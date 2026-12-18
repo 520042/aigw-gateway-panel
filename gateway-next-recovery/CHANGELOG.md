@@ -12,6 +12,21 @@
 
 ---
 
+## 2026-12-18（测试脚本第二批：console-flows 25 项全过 + 23 个 adapter 脚本机械迁移）
+
+- **改了什么**（仅测试脚本与 README）：
+  - `scripts/console-flows-e2e.mjs`：`source creation` 改走 Add-connection 抽屉（`provider-new` → `add-connection-custom` → `add-connection-custom-form`，字段 `add-custom-protocol-*` / `add-custom-endpoint` / `add-custom-key`）；密码串与 OAuth 串改为先选平台再点平台自己的登录方式（`add-provider-choose-apk-loomy` → `add-connection-login-password`，`add-provider-choose-sub-claude` → `add-connection-login-oauth`）；清理阶段改删 `/provider-connections`。
+  - 新增 `scripts/_migrate_sources.py`：一次性 codemod，把仅「建源」的脚本改成建连接（`name`→`display_name`、`plugin_id`→`provider_id`+`implementation_id`、`auth_kind: bearer`→`api_key`、补 `implementation_kind`/`capabilities`）。
+  - 对 23 个脚本执行该 codemod；`console-gating-integration.mjs` 另手改两处断言（`plugin_id`→`implementation_id`、去 `has_secret`、列表改 `/provider-connections`）。
+  - `scripts/README.md` 增补第二批迁移记录与剩余清单。
+- **为什么**：`console-flows-e2e.mjs` 与 42 个 adapter/login 脚本仍打退役的 `POST /api/v1/sources`，B3 走查里有 3 段只因脚本腐坏而失败。
+- **证据**：
+  - `console-flows-e2e.mjs`（18815，headless Chrome + CDP 真事件）→ **25 项全过**：key creation 7、connection creation 5、password login 8、oauth paste 5，cleanup 正常。
+  - 23 个机械迁移脚本逐个独立跑：**20 个 EXIT=0**（accio/autoclaw/cloudcode/commandcode/console-gating/coze/deepseek/devin/doubao/glm/joycode/kuku/metaso/mimo/opencode/orcaterm/qwen/raccoon-lobster/trae/yuanbao）。
+  - 仍失败 3 个（适配器层，与迁移无关）：`kiro`（fixture 直接把 `data:` 行当 JSON 解析）、`monkeycode`（关闭 upstream 时挂住，超时 13）、`qoder`（身份跳返回 401）。
+  - 仍引用退役 API 的脚本从 42 降到 **18** 个（多为 create 之外还有 PUT/DELETE/sync 或旧导入工具）。
+- **剩余**：18 个脚本需手工迁移；kiro/monkeycode/qoder 三个 fixture 需按当前适配器行为修正。
+
 ## 2026-12-18（B3 390 宽与补点走查；B4 Windows 备份恢复演练；Linux/容器受环境阻塞）
 
 - **改了什么**：无产品代码改动，本条只记验证结果与阻塞。

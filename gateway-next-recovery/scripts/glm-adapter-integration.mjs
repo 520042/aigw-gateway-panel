@@ -107,9 +107,11 @@ try {
   // The web-glm plugin declares auth_placement=bearer; the credential is a plain
   // access token, not a browser Cookie (see examples/plugins/web-glm/plugin.toml).
   const token = 'glm-at-' + randomBytes(8).toString('hex');
-  const source = await api('/sources', 'POST', {
-    name: 'glm', base_url: `http://127.0.0.1:${upstreamPort}/chatglm`, auth_kind: 'bearer',
-    plugin_id: 'web-glm', enabled: true, allow_private: true, models: ['glm-4', 'glm-4-think'], secret: token,
+  const source = await api('/provider-connections', 'POST', {
+    implementation_kind: 'first_party',
+    capabilities: ['chat', 'stream', 'models', 'tools'],
+    display_name: 'glm', base_url: `http://127.0.0.1:${upstreamPort}/chatglm`, auth_kind: 'api_key',
+    provider_id: 'web-glm', implementation_id: 'web-glm', enabled: true, allow_private: true, models: ['glm-4', 'glm-4-think'], secret: token,
   });
   assert.equal(source.status, 201, JSON.stringify(source.value));
   const key = await api('/keys', 'POST', { label: 'k' });

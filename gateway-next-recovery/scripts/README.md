@@ -54,3 +54,27 @@ Behaviour notes recorded while migrating (current semantics, not regressions):
 
 Still stale: 42 other scripts under `scripts/` (adapter and login fixtures) keep
 calling `POST /api/v1/sources` and fail at their first source call by design.
+
+## Second migration batch (2026-12-18, evening)
+
+- `console-flows-e2e.mjs` now drives the Add-connection drawer: platform groups
+  (`add-connection-group-*`), provider rows (`add-provider-choose-*`), the
+  platform's own sign-in method button (`add-connection-login-password|oauth`)
+  and then the unchanged `login-*` step ids. It passes 25 checks: key creation,
+  custom-endpoint form (protocol/endpoint/key, no name field), password gating
+  and refusal, OAuth code paste and row spacing.
+- `scripts/_migrate_sources.py` is the one-shot codemod used for the mechanical
+  part (`name` → `display_name`, `plugin_id` → `provider_id` + `implementation_id`,
+  `auth_kind: 'bearer'` → `'api_key'`, plus `implementation_kind`/`capabilities`).
+  It only touches scripts whose sole legacy call is the create; scripts that also
+  PUT/DELETE/sync a source were left alone.
+- 20 of the 23 migrated scripts pass: `accio, autoclaw, cloudcode, commandcode,
+  console-gating, coze, deepseek, devin, doubao, glm, joycode, kuku, metaso,
+  mimo, opencode, orcaterm, qwen, raccoon-lobster, trae, yuanbao`.
+- Three still fail for adapter-level reasons, not the migration:
+  `kiro` (fixture parses a chunk as JSON without stripping `data:`),
+  `monkeycode` (hangs closing its upstream), `qoder` (401 on the identity hop).
+- 18 scripts still reference the retired API (`account-pool, adjust, auth-shapes,
+  codex-cline, cookie-auth, device-login, endpoint-probe, import-sources,
+  plugin, reverse-proxy, signing, snapshot, ...`); they need a manual pass
+  because they combine create with PUT/DELETE/sync or legacy import helpers.
