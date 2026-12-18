@@ -12,6 +12,20 @@
 
 ---
 
+## 2026-12-18（B1 全量门禁：全 workspace 测试 799 绿 + 契约产物漂移修复）
+
+- **改了什么**：
+  - `openapi.json` 重新生成：`/api/v1/groups/{name}/plan` 的 5 个查询参数 `session` / `tokens` / `images` / `effort` / `agent` 在 `scripts/openapi.mjs` 已声明但上次生成的 `openapi.json` 漏了（产物与脚本漂移），本次补回（+54 行，无其它差异）。
+  - 其余 B1 仅执行验证，未改代码。
+- **为什么**：用户问“有完全测试吗”，决定按 B1 全量构建与门禁跑一遍，把“只跑过改动 crate”升级为“全 workspace 真绿”；重生成 OpenAPI 时发现上述漂移。
+- **证据**（newpanel `3e373c5` 工作树，MSVC、`CARGO_TARGET_DIR=D:/gw-target`、`NODE_OPTIONS=` 清空、`--offline`）：
+  - `cargo test --workspace --no-fail-fast` → **799 passed / 0 failed / 0 ignored**（58 个 test binary；基线 793 + 新增 6：anthropic 3、aggregate 1、packages 2），EXIT=0（5m13s）。
+  - `cargo clippy --workspace --all-targets -- -D warnings` → 0 warning，EXIT=0（59s）。
+  - `cargo fmt --all -- --check` → EXIT=0。
+  - 前端：`tsc --noEmit` 通过；`vitest run` **34 文件 / 269 项绿**；`vite build` 通过（`index-DZCBy_-T.js` 439.94 kB / gzip 142.84 kB）。
+  - `node scripts/openapi.mjs` 重生成；`node scripts/contracts.mjs` → PASS 110 API paths / 129 operations。
+- **剩余**：B2（三入口 + 流式真/回环验收）、B3（UI 走查补完 + 390 宽）、B4（Linux/容器 + schema 45 备份恢复演练）未做；真上游凭据缺失。
+
 ## 2026-12-18（UI 走查修复续：复制分组改应用内输入框 + 插件方式数单复数）
 
 - **改了什么**：
