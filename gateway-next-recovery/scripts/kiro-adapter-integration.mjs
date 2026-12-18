@@ -112,9 +112,11 @@ try {
   pass('the Kiro manifest loads as a runnable adapter');
 
   const credential = JSON.stringify({ accessToken: TOKEN, profileArn: ARN });
-  const source = await api('/sources', 'POST', {
-    name: 'kiro', base_url: `http://127.0.0.1:${upstreamPort}`, auth_kind: 'bearer',
-    plugin_id: 'kiro', enabled: true, allow_private: true, models: ['claude-sonnet-4.5'], secret: credential,
+  const source = await api('/provider-connections', 'POST', {
+    implementation_kind: 'first_party',
+    capabilities: ['chat', 'stream', 'models', 'tools'],
+    display_name: 'kiro', base_url: `http://127.0.0.1:${upstreamPort}`, auth_kind: 'api_key',
+    provider_id: 'kiro', implementation_id: 'kiro', enabled: true, allow_private: true, models: ['claude-sonnet-4.5'], secret: credential,
   });
   assert.equal(source.status, 201, JSON.stringify(source.value));
   const key = await api('/keys', 'POST', { label: 'k' });

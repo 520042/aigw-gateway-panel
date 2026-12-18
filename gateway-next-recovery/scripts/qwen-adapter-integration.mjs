@@ -95,9 +95,11 @@ try {
   assert.ok(plugin && plugin.runnable, JSON.stringify(plugin));
   pass('the Qwen manifest loads as a runnable adapter');
 
-  const source = await api('/sources', 'POST', {
-    name: 'qwen', base_url: `http://127.0.0.1:${upstreamPort}`, auth_kind: 'bearer',
-    plugin_id: 'web-qwen', enabled: true, allow_private: true, models: ['qwen3'], secret: TOKEN,
+  const source = await api('/provider-connections', 'POST', {
+    implementation_kind: 'first_party',
+    capabilities: ['chat', 'stream', 'models', 'tools'],
+    display_name: 'qwen', base_url: `http://127.0.0.1:${upstreamPort}`, auth_kind: 'api_key',
+    provider_id: 'web-qwen', implementation_id: 'web-qwen', enabled: true, allow_private: true, models: ['qwen3'], secret: TOKEN,
   });
   console.log('SOURCE STATUS:', source.status); assert.equal(source.status, 201, JSON.stringify(source.value));
   const key = await api('/keys', 'POST', { label: 'k' });

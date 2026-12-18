@@ -105,9 +105,11 @@ try {
   pass('the DeepSeek manifest loads as a runnable adapter');
 
   const credential = JSON.stringify({ token: TOKEN });
-  const source = await api('/sources', 'POST', {
-    name: 'deepseek', base_url: `http://127.0.0.1:${upstreamPort}`, auth_kind: 'bearer',
-    plugin_id: 'deepseek', enabled: true, allow_private: true, models: ['deepseek-chat'], secret: credential,
+  const source = await api('/provider-connections', 'POST', {
+    implementation_kind: 'first_party',
+    capabilities: ['chat', 'stream', 'models', 'tools'],
+    display_name: 'deepseek', base_url: `http://127.0.0.1:${upstreamPort}`, auth_kind: 'api_key',
+    provider_id: 'deepseek', implementation_id: 'deepseek', enabled: true, allow_private: true, models: ['deepseek-chat'], secret: credential,
   });
   assert.equal(source.status, 201, JSON.stringify(source.value));
   const key = await api('/keys', 'POST', { label: 'k' });

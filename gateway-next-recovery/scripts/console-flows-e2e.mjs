@@ -304,98 +304,79 @@ else {
 await shoot('11-keys-page');
 
 // ── 2. Source creation: three fields, and a credential is required ────────────
-console.log('source creation');
-// Navigating by hash alone does not reload the document, so the page component for
-// `#sources` may not have mounted yet even though the keys page is still on screen.
-// Waiting for the control is the only reliable signal.
-if (!await goto('#sources')) { console.log('FAIL: sources page never loaded'); process.exit(1); }
+console.log('connection creation');
+// The console's create flow is the Add connection drawer: platform groups, or a
+// custom endpoint with protocol, address, key and optional model ids.
+if (!await goto('#providers')) { console.log('FAIL: providers page never loaded'); process.exit(1); }
 for (let attempt = 0; attempt < 30; attempt++) {
-  if (await exists('[data-testid="source-add"]')) break;
+  if (await exists('[data-testid="provider-new"]')) break;
   await sleep(200);
 }
-if (!await exists('[data-testid="source-add"]')) {
+if (!await exists('[data-testid="provider-new"]')) {
   const diag = await evaluate(`({
     hash: location.hash,
     heading: document.querySelector('h1')?.textContent ?? null,
-    addButtons: [...document.querySelectorAll('button')].map(b => (b.textContent || '').trim().slice(0, 10)).slice(0, 12),
-    text: document.body.innerText.slice(0, 100),
+    buttons: [...document.querySelectorAll('button')].map(b => (b.textContent || '').trim().slice(0, 10)).slice(0, 10),
   })`);
-  console.log(`  FAIL: the sources page did not render 添加源 ${JSON.stringify(diag)}`);
+  console.log(`  FAIL: the providers page did not render 新建连接 ${JSON.stringify(diag)}`);
   failures++;
-} else if (!await click('[data-testid="source-add"]')) fail('the add-source button could not be clicked');
-await sleep(500);
-if (!await click('[data-testid="drawer-custom"]')) fail('the custom endpoint row is missing');
-await sleep(700);
-// The custom drawer is exactly three fields — protocol, endpoint, key. That was the
-// operator's explicit requirement, so the count is measured rather than assumed.
-if (!await exists('[data-testid="custom-endpoint-form"]')) {
-  fail('the custom endpoint form did not open');
 } else {
-  const fields = await evaluate(`(() => {
-    const form = document.querySelector('[data-testid="custom-endpoint-form"]');
-    const inputs = [...form.querySelectorAll('input, textarea')].filter(el => !el.disabled && el.type !== 'hidden');
-    return { count: inputs.length, testids: inputs.map(el => el.getAttribute('data-testid')) };
-  })()`);
-  // "Three fields" means exactly three things the operator decides: protocol,
-  // endpoint, key. The protocol is a card rather than an input and the name is
-  // derived from the URL, so counting DOM inputs alone gets the number wrong in both
-  // directions — it misses the card and would count a name field that should not
-  // exist. Measured by test id, which is what the component guarantees.
-  const decided = await evaluate(`(() => {
-    const form = document.querySelector('[data-testid="custom-endpoint-form"]');
-    return {
-      url: Boolean(form.querySelector('[data-testid="custom-endpoint-url"]')),
-      key: Boolean(form.querySelector('[data-testid="custom-endpoint-key"]')),
-      protocolCard: [...form.querySelectorAll('[role="radio"], button')]
-        .some(el => /openai|anthropic/i.test(el.textContent || '')),
-      nameField: [...form.querySelectorAll('input')]
-        .some(el => el.getAttribute('data-testid') === 'source-name' || el.name === 'name'),
-    };
-  })()`);
-  const decisions = [decided.url, decided.key, decided.protocolCard].filter(Boolean).length;
-  decisions === 3
-    ? pass('the drawer asks for exactly three things: protocol, endpoint, key')
-    : fail(`the drawer asks for ${decisions} of the three (url=${decided.url}, key=${decided.key}, protocol=${decided.protocolCard})`);
-  // Deriving the name is what keeps it at three rather than four.
-  !decided.nameField ? pass('no name field is asked for (derived from the URL)') : fail('the drawer asks for a name as well');
+  await click('[data-testid="provider-new"]');
+  await sleep(600);
+  if (!await click('[data-testid="add-connection-custom"]')) fail('the custom endpoint row is missing');
+  await sleep(700);
+  if (!await exists('[data-testid="add-connection-custom-form"]')) {
+    fail('the custom endpoint form did not open');
+  } else {
+    const decided = await evaluate(`(() => {
+      const form = document.querySelector('[data-testid="add-connection-custom-form"]');
+      return {
+        url: Boolean(form.querySelector('[data-testid="add-custom-endpoint"]')),
+        key: Boolean(form.querySelector('[data-testid="add-custom-key"]')),
+        protocolCard: Boolean(form.querySelector('[data-testid="add-custom-protocol-openai"]')),
+        nameField: [...form.querySelectorAll('input')]
+          .some(el => el.getAttribute('data-testid') === 'add-custom-name' || el.name === 'name'),
+      };
+    })()`);
+    const decisions = [decided.url, decided.key, decided.protocolCard].filter(Boolean).length;
+    decisions === 3
+      ? pass('the drawer asks for protocol, endpoint and key')
+      : fail(`the drawer asks for ${decisions} of the three (url=${decided.url}, key=${decided.key}, protocol=${decided.protocolCard})`);
+    !decided.nameField ? pass('no name field is asked for (derived from the endpoint)') : fail('the drawer asks for a name as well');
 
-  // An unusable endpoint must be refused, and say why. Silently closing the drawer
-  // after creating nothing is the failure mode this checks for.
-  await type('[data-testid="custom-endpoint-url"]', 'not-a-url');
-  await type('[data-testid="custom-endpoint-key"]', `sk-probe-${stamp}`);
-  await shoot('12-custom-invalid');
-  await click('[data-testid="custom-endpoint-save"]');
-  await sleep(1200);
-  const afterInvalid = await evaluate(`({
-    stillOpen: Boolean(document.querySelector('[data-testid="custom-endpoint-form"]')),
-    text: document.body.innerText.slice(0, 400),
-  })`);
-  afterInvalid.stillOpen
-    ? pass('an unusable endpoint does not save silently')
-    : fail('the drawer closed on an unusable endpoint and created something');
+    // An unusable endpoint must be refused, and say why. Silently closing the drawer
+    // after creating nothing is the failure mode this checks for.
+    await type('[data-testid="add-custom-endpoint"]', 'not-a-url');
+    await type('[data-testid="add-custom-key"]', `sk-probe-${stamp}`);
+    await shoot('12-custom-invalid');
+    await click('[data-testid="add-custom-submit"]');
+    await sleep(1200);
+    const afterInvalid = await evaluate(`({
+      stillOpen: Boolean(document.querySelector('[data-testid="add-connection-custom-form"]')),
+      text: document.body.innerText.slice(-400),
+    })`);
+    afterInvalid.stillOpen
+      ? pass('an unusable endpoint does not save silently')
+      : fail('the drawer closed on an unusable endpoint and created something');
 
-  // A valid one: the row must actually appear afterwards.
-  await evaluate(`(() => {
-    const el = document.querySelector('[data-testid="custom-endpoint-url"]');
-    if (el) { el.value = ''; el.dispatchEvent(new Event('input', { bubbles: true })); }
-    return true;
-  })()`);
-  await sleep(150);
-  await type('[data-testid="custom-endpoint-url"]', 'https://example.invalid/v1');
-  await sleep(200);
-  await click('[data-testid="custom-endpoint-save"]');
-  await sleep(1500);
-  const created = await evaluate(`({
-    drawerClosed: !document.querySelector('[data-testid="custom-endpoint-form"]'),
-    hasRow: document.body.innerText.includes('example.invalid'),
-  })`);
-  created.drawerClosed ? pass('a complete endpoint closes the drawer') : fail('a complete endpoint left the drawer open');
-  // With several sources the list is folded by default, so its text is not in the
-  // DOM. The save notice is the observable signal here; source creation itself is
-  // covered by the integration tests.
-  const savedNotice = await evaluate(`document.body.innerText.includes('上游已保存')`);
-  savedNotice ? pass('the console confirms the source was saved') : fail('no save confirmation after creating the source');
-  await shoot('13-custom-saved');
+    await evaluate(`(() => {
+      const el = document.querySelector('[data-testid="add-custom-endpoint"]');
+      if (el) { el.value = ''; el.dispatchEvent(new Event('input', { bubbles: true })); }
+      return true;
+    })()`);
+    await sleep(150);
+    await type('[data-testid="add-custom-endpoint"]', 'https://example.invalid/v1');
+    await sleep(200);
+    await click('[data-testid="add-custom-submit"]');
+    await sleep(1800);
+    const created = await evaluate(`({
+      drawerClosed: !document.querySelector('[data-testid="add-connection-custom-form"]'),
+      listed: document.body.innerText.includes('example.invalid'),
+    })`);
+    created.drawerClosed ? pass('a complete endpoint closes the drawer') : fail('a complete endpoint left the drawer open');
+    created.listed ? pass('the new connection appears in the list') : fail('the created connection is not listed after saving');
+    await shoot('13-custom-saved');
+  }
 }
 
 // ── 3. Password login: the one flow that handles a password ──────────────────
@@ -417,30 +398,25 @@ onEvent = message => {
     body: Buffer.from(JSON.stringify({ error: { code: 'LOGIN_REFUSED_BY_PLATFORM', message: 'refused' } })).toString('base64'),
   }).catch(() => {});
 };
-await goto('#sources');
+await goto('#providers');
 for (let attempt = 0; attempt < 25; attempt++) {
-  if (await exists('[data-testid="source-add"]')) break;
+  if (await exists('[data-testid="provider-new"]')) break;
   await sleep(200);
 }
-await click('[data-testid="source-add"]');
+await click('[data-testid="provider-new"]');
+await sleep(600);
+await click('[data-testid="add-connection-group-client"]');
 await sleep(500);
-await click('[data-testid="drawer-group-client"]');
-await sleep(500);
-let loomy = await exists('[data-testid="drawer-provider-apk-loomy"]');
-if (!loomy) {
-  const all = await evaluate(`(() => {
-    const el = document.querySelector('[data-testid="drawer-show-all"]');
-    if (el) { el.click(); return true; }
-    return false;
-  })()`);
-  if (all) await sleep(500);
-  loomy = await exists('[data-testid="drawer-provider-apk-loomy"]');
-}
+const loomy = await exists('[data-testid="add-provider-choose-apk-loomy"]');
 if (!loomy) {
   fail('apk-loomy is not listed in the client group');
 } else {
-  await click('[data-testid="drawer-provider-apk-loomy"]');
-  await sleep(1000);
+  await click('[data-testid="add-provider-choose-apk-loomy"]');
+  await sleep(900);
+  // The platform setup panel lists its sign-in methods; the password form is one
+  // step further in.
+  await click('[data-testid="add-connection-login-password"]');
+  await sleep(1200);
   if (!await exists('[data-testid="login-password-form"]')) {
     fail('the password form did not open for apk-loomy');
   } else {
@@ -477,32 +453,31 @@ if (!loomy) {
 
 // ── 4. OAuth code paste (sub-claude) ────────────────────────────────────────
 console.log('oauth code paste (sub-claude)');
+// Whatever the password flow left open must be gone before the list is reachable.
 await click('[data-testid="login-cancel"]').catch(() => false);
-await sleep(600);
-await goto('#sources');
+await sleep(400);
+await click('[data-testid="drawer-close"]').catch(() => false);
+await sleep(400);
+await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+await sleep(400);
+await goto('#providers');
 for (let attempt = 0; attempt < 25; attempt++) {
-  if (await exists('[data-testid="source-add"]')) break;
+  if (await exists('[data-testid="provider-new"]')) break;
   await sleep(200);
 }
-await click('[data-testid="source-add"]');
-await sleep(500);
-await click('[data-testid="drawer-group-sub"]');
+await click('[data-testid="provider-new"]');
 await sleep(600);
-let codex = await exists('[data-testid="drawer-provider-sub-claude"]');
-if (!codex) {
-  const all = await evaluate(`(() => {
-    const el = document.querySelector('[data-testid="drawer-show-all"]');
-    if (el) { el.click(); return true; }
-    return false;
-  })()`);
-  if (all) await sleep(500);
-  codex = await exists('[data-testid="drawer-provider-sub-claude"]');
-}
+await click('[data-testid="add-connection-group-sub"]');
+await sleep(600);
+const codex = await exists('[data-testid="add-provider-choose-sub-claude"]');
 if (!codex) {
   fail('sub-claude is not listed in the subscription group');
 } else {
-  await click('[data-testid="drawer-provider-sub-claude"]');
-  await sleep(1200);
+  await click('[data-testid="add-provider-choose-sub-claude"]');
+  await sleep(900);
+  await click('[data-testid="add-connection-login-oauth"]');
+  await sleep(1500);
   if (!await exists('[data-testid="login-preset"]')) {
     fail('the code-paste step did not open for sub-claude');
   } else {
@@ -549,10 +524,10 @@ const removed = await evaluate(`(async () => {
       if (r.ok) out.keys++;
     }
   }
-  const sources = await (await fetch('/api/v1/sources', { headers: header })).json();
-  for (const source of (Array.isArray(sources) ? sources : sources.sources ?? [])) {
-    if (String(source.name ?? '').startsWith('probe-') || String(source.base_url ?? '').includes('example.invalid')) {
-      const r = await fetch('/api/v1/sources/' + encodeURIComponent(source.id), { method: 'DELETE', headers: header });
+  const connections = await (await fetch('/api/v1/provider-connections', { headers: header })).json();
+  for (const connection of (Array.isArray(connections) ? connections : connections.connections ?? [])) {
+    if (String(connection.display_name ?? '').startsWith('probe-') || String(connection.base_url ?? '').includes('example.invalid')) {
+      const r = await fetch('/api/v1/provider-connections/' + encodeURIComponent(connection.id), { method: 'DELETE', headers: header });
       if (r.ok) out.sources++;
     }
   }

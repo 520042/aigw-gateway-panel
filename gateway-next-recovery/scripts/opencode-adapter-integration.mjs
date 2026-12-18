@@ -74,9 +74,11 @@ try {
   pass('the OpenCode manifest loads as a runnable adapter');
 
   // Credential-free lane: no secret at all.
-  const source = await api('/sources', 'POST', {
-    name: 'opencode', base_url: `http://127.0.0.1:${upstreamPort}`, auth_kind: 'none',
-    plugin_id: 'opencode', enabled: true, allow_private: true, models: ['glm-5.3-flash-free'],
+  const source = await api('/provider-connections', 'POST', {
+    implementation_kind: 'first_party',
+    capabilities: ['chat', 'stream', 'models', 'tools'],
+    display_name: 'opencode', base_url: `http://127.0.0.1:${upstreamPort}`, auth_kind: 'none',
+    provider_id: 'opencode', implementation_id: 'opencode', enabled: true, allow_private: true, models: ['glm-5.3-flash-free'],
   });
   assert.equal(source.status, 201, JSON.stringify(source.value));
   const key = await api('/keys', 'POST', { label: 'k' });

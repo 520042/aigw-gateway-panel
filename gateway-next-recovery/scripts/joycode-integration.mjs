@@ -62,9 +62,11 @@ const api = async (p, m = 'GET', b) => {
   const t = await r.text(); let v = null; try { v = t ? JSON.parse(t) : null } catch { v = t } return { status: r.status, value: v };
 };
 
-const src = await api('/sources', 'POST', {
-  name: 'joycode', base_url: `http://127.0.0.1:${upPort}`, auth_kind: 'bearer',
-  plugin_id: 'joycode', enabled: true, allow_private: true, models: ['joy-1'],
+const src = await api('/provider-connections', 'POST', {
+  implementation_kind: 'first_party',
+  capabilities: ['chat', 'stream', 'models', 'tools'],
+  display_name: 'joycode', base_url: `http://127.0.0.1:${upPort}`, auth_kind: 'api_key',
+  provider_id: 'joycode', implementation_id: 'joycode', enabled: true, allow_private: true, models: ['joy-1'],
   secret: 'ptkey-' + randomBytes(6).toString('hex'),
 });
 assert.equal(src.status, 201, JSON.stringify(src.value));
