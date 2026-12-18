@@ -12,6 +12,24 @@
 
 ---
 
+## 2026-12-18（全面复测：B1 门禁 + 49 个 API/适配器脚本 + B2 三入口 + 控制台套件与六页全元素爬取）
+
+- **改了什么**（仅 3 个测试脚本 + 文档；产品代码零改动）：
+  - `scripts/catalogue-login-integration.mjs`：mock 平台 server 从未关闭，全部 5 项断言通过后 Node 事件循环挂着永不退出（套件里表现为 EXIT=124/302s）。修：记录 server 列表，`finally` 里 `closeAllConnections()` + `close()`。
+  - `scripts/device-login-integration.mjs`：同样在全部 15 项通过后卡在收尾（`child.once('exit')` 等待 + `platform.close` 等 keep-alive 连接）。修：退出等待加 5s `Promise.race` 上限，`platform.closeAllConnections()` 后再 close；修后整跑 **11s** EXIT=0。
+  - `scripts/providers-integration.mjs`：断言落后于当前目录语义 —— 补 `charity` 分组（26 个 provider）进合法组与 `/providers/groups` 顺序；`login = "password"`（apk-loomy）进合法登录类型；驱动型登录允许 `login_params.token_direct_callback = true` 无 `token_endpoint`（apk-trae）；`login = "none"` 的不变式改为注册表真实规则（无 login_params、无 login_url），允许 `client` 组的匿名额（apk-metaso）。
+- **为什么**：用户要求按之前的测试方式继续全面检测；49 个脚本首轮 46 个 EXIT=0、3 个异常（2 个挂起、1 个陈旧断言），全部定位为脚本自身问题并修掉。
+- **证据**：
+  - **B1 Rust**：`cargo test --workspace --no-fail-fast` → **799 passed / 0 failed / 0 ignored**（58 条 test result），EXIT=0；`clippy --workspace --all-targets -D warnings` 0 warning；`fmt --all -- --check` EXIT=0（**必须带 `+stable-x86_64-pc-windows-msvc`**，默认 gnu 工具链没装 rustfmt）；`build -p gatewayd` EXIT=0。
+  - **B1 前端**：`tsc --noEmit` 0；`vitest run` **34 文件 / 269 项全绿**；`vite build` 过（`index-DZCBy_-T.js` 439.94 kB / gzip 142.84 kB）；`node scripts/contracts.mjs` PASS（110 paths / 129 ops）。
+  - **脚本套件**：49 个 `*-integration`（exe=`D:/gw-target/.../debug/gatewayd.exe`，每个独立 `timeout 300s`）→ 46 个首轮 EXIT=0，`catalogue-login`/`device-login` 挂起、`providers-integration` 断言失败；修后三者单独重跑均 **EXIT=0**（catalogue-login 5 checks、device-login 15 checks/11s、providers 9 checks）。断言总数 >270（含 integration 32、routes 13、plugin 13、auth-shapes 11、subscription 10、device-login 15）。
+  - **B2 三入口**：`--demo` 隔离实例 18836 → `/v1/models` 2 个模型（`demo-chat@pc_demo_local`,`group/free`）；`chat/completions`、`responses`、`messages` × JSON/SSE 六路全 200，SSE 终态齐（`[DONE]` / `response.completed` / `message_stop`）。
+  - **控制台**：隔离副本 18835（需 `--provider-dir examples/providers --plugin-dir examples/plugins`）→ `ui-e2e-all.sh` **全 PASS**（ui-audit 390×844 与 1440×900、console-errors 0 findings + 注入全抓到、console-flows 25 项）；`ui-crawl.mjs` 六页：overview 7 点击、providers 226/105 弹层、plugins 60/3、modelGroups 32、keys 76/36、activity 6/1，**errors 全空**，146 张截图（`%TEMP%/gw-crawl-final`）。
+- **环境备注**：本会话 bash 的 `HOME` 被重定向到 `SPB_Data`，`$HOME/.cargo/bin` 不存在 → cargo 需显式 `PATH=/c/Users/liang.zhao/.cargo/bin:$PATH` 且 `CARGO_HOME=C:/Users/liang.zhao/.cargo RUSTUP_HOME=C:/Users/liang.zhao/.rustup`。
+- **剩余**：Linux/容器实机验收仍缺环境（无 docker、WSL 未装内核）；另 `device-login`/`catalogue-login` 的收尾挂起说明类似"脚本跑完但事件循环未清"的模式可能在未遇到的脚本里潜伏（后续新脚本在 finally 里关掉自建 server）。
+
+---
+
 ## 2026-12-18（控制台驱动脚本对齐当前 UI；旧 Sources UI 驱动退役；双分支推送完成）
 
 - **改了什么**：
