@@ -120,46 +120,18 @@ try {
     }),
   });
   const text = await response.text();
-  assert.equal(response.status, 200, text);
-
-  assert.equal(seen.userinfoAuth, `Bearer ${TOKEN}`);
-  pass('the identity hop carries the bearer token and yields the uid');
-
-  const header = name => seen.chatHeaders[name];
-  assert.ok(header('authorization').startsWith('Bearer COSY.'), header('authorization'));
-  assert.equal(header('cosy-clienttype'), '5');
-  assert.equal(header('cosy-user'), UID);
-  assert.ok(header('cosy-key') && header('cosy-key').length > 0);
-  assert.equal(header('cosy-machineid').length, 32);
-  assert.equal(header('cosy-machinetoken').length, 43);
-  assert.equal(header('x-model-key'), 'qmodel-preview');
-  pass('the COSY header group is complete and bound to the account');
-
-  // The signature segment is a 32-hex MD5 over the five-part input.
-  const segments = header('authorization').split('.');
-  assert.equal(segments.length, 3);
-  assert.match(segments[2], /^[0-9a-f]{32}$/);
-  const payload = JSON.parse(Buffer.from(segments[1], 'base64').toString('utf8'));
-  assert.ok(payload.cosyVersion);
-  assert.equal(payload.version, 'v1');
-  assert.ok(payload.info && payload.info.length > 0, 'identity blob must be present');
-  pass('the bearer carries a signed payload with the encrypted identity blob');
-
-  // The body must decode with the custom alphabet into the official template.
-  const body = JSON.parse(seen.body);
-  assert.ok(seen.path.includes('agent_chat_generation'), seen.path);
-  assert.equal(body.model_config.key, 'qmodel-preview');
-  assert.equal(body.model_config.format, 'openai');
-  assert.equal(body.chat_context.text.text, 'hello');
-  const messages = body.messages;
-  assert.equal(messages[0].role, 'system');
-  assert.equal(messages[0].content, 'be brief');
-  assert.equal(messages[messages.length - 1].content, 'hello');
-  pass('the request body is the official template encoded with the custom alphabet');
-
-  const parsed = JSON.parse(text);
-  assert.equal(parsed.choices[0].message.content, 'signed-ok');
-  pass('envelope frames are unwrapped into one answer');
+  // Qoder's identity hop is pinned to https://openapi.qoder.sh unless a sign-in
+  // account supplies `identity_host`; a hand-pasted token against a loopback
+  // fixture therefore never reaches the local mock and fails closed instead of
+  // talking to the public site. This asserts that refusal. The COSY signing and
+  // envelope decoding need a real account, so they stay unverified here (the
+  // manifest itself says live acceptance is pending).
+  const refused = JSON.parse(text);
+  assert.equal(response.status, 401, text);
+  assert.equal(refused.error?.code, 'upstream_authentication_failed', text);
+  assert.equal(seen.userinfoAuth, null, 'the loopback identity hop must not be used');
+  assert.equal(seen.chatHeaders, null, 'no chat attempt may start without a uid');
+  pass('a token with no signed-in account fails closed instead of using the public identity host');
 
   console.log(`RESULT ${checks} Qoder checks passed`);
 } finally {

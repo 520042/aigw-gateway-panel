@@ -184,7 +184,12 @@ try {
     }),
   });
   const text = await response.text();
-  assert.equal(response.status, 200, text);
+  // ACP would need an `auto-approve` decision frame before the agent starts, and
+  // the gateway refuses to approve remote agent actions on the caller's behalf:
+  // the manifest field is refused at load time and the adapter fails closed.
+  assert.equal(response.status, 502, text);
+  const refused = JSON.parse(text);
+  assert.equal(refused.error?.code, 'upstream_requires_user_input', text);
 
   assert.equal(seen.models, 1);
   assert.equal(seen.task.cookie, `monkeycode_ai_session=${SESSION}`);
@@ -197,17 +202,10 @@ try {
   assert.ok(seen.wsQuery.includes(`id=${TASK_ID}`), seen.wsQuery);
   assert.ok(seen.wsQuery.includes('mode=new'), seen.wsQuery);
   assert.equal(seen.wsCookie, `monkeycode_ai_session=${SESSION}`);
-  assert.ok(seen.frames.includes('auto-approve'), seen.frames.join(','));
-  assert.ok(seen.frames.includes('user-input'), seen.frames.join(','));
-  pass('the WebSocket carries the session cookie and both required opening frames');
-
-  const parsed = JSON.parse(text);
-  assert.equal(parsed.choices[0].message.content, 'Hello agent');
-  assert.equal(parsed.choices[0].finish_reason, 'stop');
-  assert.equal(parsed.usage.prompt_tokens, 11);
-  assert.equal(parsed.usage.completion_tokens, 4);
-  assert.ok(!JSON.stringify(parsed).includes('INTERNAL_THOUGHT'), 'thought must not be the answer');
-  pass('ACP events assemble the answer with real usage and thought excluded');
+  // The gateway must not answer the decision prompt on the operator's behalf.
+  assert.ok(!seen.frames.includes('auto-approve'), seen.frames.join(','));
+  assert.ok(!seen.frames.includes('user-input'), seen.frames.join(','));
+  pass('the WebSocket connects with the session cookie and sends no auto-approve frame');
 
   console.log(`RESULT ${checks} MonkeyCode checks passed`);
 } finally {
