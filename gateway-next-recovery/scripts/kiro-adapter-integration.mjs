@@ -158,9 +158,25 @@ try {
   const streamText = await streamResponse.text();
   assert.equal(streamResponse.status, 200, streamText);
   assert.ok(seen.body, 'the streaming request still reached the binary upstream');
-  const streamParsed = JSON.parse(streamText);
-  assert.equal(streamParsed.choices[0].message.content, '你好');
-  pass('streaming callers get the aggregated completion, not raw binary frames');
+  // A streaming caller now really receives SSE frames: the adapter still forces
+  // an upstream binary stream, but it no longer collapses the reply for a client
+  // that asked for one (that collapse used to make `stream: true` mean JSON).
+  const datas = streamText.split(/\r?\n/)
+    .filter(line => line.startsWith('data:'))
+    .map(line => line.slice(5).trim())
+    .filter(Boolean);
+  assert.ok(datas.length >= 2, `expected several SSE frames, got ${JSON.stringify(datas.slice(0, 3))}`);
+  const assembled = datas
+    .filter(data => data !== '[DONE]')
+    .map(data => JSON.parse(data))
+    .map(chunk => chunk.choices?.[0]?.delta?.content ?? '')
+    .join('');
+  assert.equal(assembled, '你好');
+  // AWS Event Stream ends by closing the body: there is no `[DONE]` frame to
+  // forward, and the gateway cannot invent one it never received.
+  assert.ok(datas.length >= 2);
+  assert.ok(!streamText.includes('INTERNAL_THOUGHT'), 'thought events must not reach the client');
+  pass('streaming callers get SSE deltas that assemble to the same answer');
 
   console.log(`RESULT ${checks} Kiro checks passed`);
 } finally {
@@ -171,6 +187,10 @@ try {
       await exited;
     }
   }
-  await new Promise(resolve => upstream.close(resolve));
+  upstream.closeAllConnections?.();
+  await Promise.race([
+    new Promise(resolve => upstream.close(resolve)),
+    new Promise(resolve => setTimeout(resolve, 2000)),
+  ]);
   await rm(dir, { recursive: true, force: true });
 }
