@@ -12,6 +12,17 @@
 
 ---
 
+## 2026-12-18（B3 390 宽与补点走查；B4 Windows 备份恢复演练；Linux/容器受环境阻塞）
+
+- **改了什么**：无产品代码改动，本条只记验证结果与阻塞。
+- **证据**：
+  - **390 宽**：headless Chrome + CDP `Emulation.setDeviceMetricsOverride(390×844, dsf2)`，登录态用 `Page.addScriptToEvaluateOnNewDocument` 注入 `sessionStorage.gateway.console.admin`。六页（overview / providers / plugins / modelGroups / keys / activity）均为 `clientWidth=390`、`scrollWidth=390`、溢出元素 0；整页截图落在 `%TEMP%/b3-mobile/*.png`。
+  - **走查补点**（CDP 真实点击事件）：插件页 `plugins-tab-agents` 可切（0 项空态）；`plugin-open-<pkg>` 打开插件详情抽屉（包标识/0.1.24/sha512/安装时间、版本列表含「已启用 · 活动版本」、登录方式、README 内滚动），Esc 可关闭。此前已覆盖：密钥创建（`console-flows-e2e` 6 项通过）、删除确认弹窗、复制分组输入框、模板草稿滚动、成员折叠、KPI 文案。
+  - `scripts/console-flows-e2e.mjs` 现状：key creation 6 项通过；`source creation`（`#sources` 页面已不存在）、`password login (apk-loomy)`、`oauth paste (sub-claude)` 失败——脚本腐坏，不是 UI 回归。
+  - **B4（Windows 部分）**：`%TEMP%/b4-src`（`--demo` + 一条 `api_key` 连接）→ `powershell -File scripts/backup.ps1 -Task backup`（VACUUM INTO、`integrity_check: ok`、标注 `vault: windows-dpapi-machine-bound`、无 key 文件）→ `-Task verify` 通过 → `-Task restore` 到 `%TEMP%/b4-restore` → 起 18819：`/api/v1/health` 200、连接 2 条（含带密钥那条）、`/v1/chat/completions` 200、`PRAGMA user_version = 45`、`access_keys = 1`。
+  - **B4（Linux/容器）阻塞**：本机无 `docker`，`wsl -l -v` 提示未安装 WSL 内核 → Dockerfile 与 `gatewayd.service` 无法实机验收。
+- **剩余**：Linux/容器实机需要一台 Linux 或 Docker 主机；`console-flows-e2e.mjs` 的三段流程（源创建 → 连接抽屉、平台命名）待迁移；`scripts/` 下 42 个旧脚本仍调 `POST /api/v1/sources`。
+
 ## 2026-12-18（B2 续：5 个三入口/流式回环脚本迁到 Provider connections，61 项检查全过）
 
 - **改了什么**（只改测试脚本与 `scripts/README.md`，产品代码未动）：
