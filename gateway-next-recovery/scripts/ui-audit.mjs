@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Runs the layout probes in scripts/ui-probes.mjs against a running console.
 //
-//   node scripts/ui-audit.mjs --port 18815 --token <admin token> [--width 390 --height 844] [--path '#sources'] [--all-states]
+//   node scripts/ui-audit.mjs --port 18815 --token <admin token> [--width 390 --height 844] [--path '#providers']
 //
 // Zero dependencies: the DevTools Protocol is spoken over a raw WebSocket that this
 // file implements, because adding `ws` to a project whose only runtime is a Rust
@@ -249,6 +249,10 @@ const PROBES = {
     const inFlow = k => { const s = getComputedStyle(k); return s.position !== 'absolute' && s.position !== 'fixed'; };
     for (const el of root.querySelectorAll('*')) {
       if (el.tagName.toLowerCase() === 'svg') continue;
+      // An avatar stack (group-avatars) deliberately overlaps its 22px circles by
+      // -4px to show "which accounts this group uses"; it is decoration inside an
+      // aria-hidden wrapper, not two controls colliding.
+      if (el.classList.contains('group-avatars')) continue;
       const kids = [...el.children].filter(k => { const s = getComputedStyle(k); return s.display !== 'none' && s.visibility !== 'hidden' && k.getBoundingClientRect().height > 0; });
       const flow = kids.filter(inFlow);
       if (flow.length < 2) continue;
@@ -265,8 +269,9 @@ const PROBES = {
 
 const STATES = [
   { name: 'overview', path: '#overview' },
-  { name: 'sources', path: '#sources' },
-  { name: 'models', path: '#modelGroups' },
+  { name: 'providers', path: '#providers' },
+  { name: 'plugins', path: '#plugins' },
+  { name: 'modelGroups', path: '#modelGroups' },
   { name: 'keys', path: '#keys' },
   { name: 'activity', path: '#activity' },
 ];
@@ -308,34 +313,6 @@ for (const state of STATES) {
   await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 760 });
   await sleep(400);
   await assertLoaded(state);
-  if (process.env.UI_AUDIT_DUMP && state.name === 'sources') {
-    const dump = await evaluate(`(() => {
-      const card = document.querySelector('article.source-card');
-      if (!card) return null;
-      return [...card.children].map(el => {
-        const r = el.getBoundingClientRect();
-        const s = getComputedStyle(el);
-        return { tag: el.tagName, cls: (el.className||'').toString(), rect: [r.left,r.top,r.width,r.height].map(Math.round), position: s.position, display: s.display, overflow: s.overflow, marginTop: s.marginTop, order: s.order };
-      });
-    })()`);
-    const buttons = await evaluate(`(() => [...document.querySelectorAll('button.model-heading-test,button.model-row-test')].map(el => {
-      const r = el.getBoundingClientRect();
-      const card = el.closest('article.source-card');
-      const actions = card?.querySelector('.source-actions');
-      const ar = actions?.getBoundingClientRect();
-      return { test: el.dataset.testid, rect: [r.left,r.top,r.width,r.height].map(Math.round), card: card?.dataset.testid, actions: ar ? [ar.left,ar.top,ar.width,ar.height].map(Math.round) : null };
-    }))()`);
-    const details = await evaluate(`(() => {
-      const d = document.querySelector('article.source-card details.source-models');
-      if (!d) return null;
-      const r = d.getBoundingClientRect();
-      const c = d.querySelector('.model-list');
-      const cr = c?.getBoundingClientRect();
-      const s = getComputedStyle(d);
-      return { open: d.open, rect: [r.left,r.top,r.width,r.height].map(Math.round), scrollHeight: d.scrollHeight, clientHeight: d.clientHeight, display: s.display, height: s.height, overflow: s.overflow, list: cr ? [cr.left,cr.top,cr.width,cr.height].map(Math.round) : null };
-    })()`);
-    console.log('DETAILS ' + JSON.stringify(details));
-  }
   for (const [label, probe] of Object.entries(PROBES)) {
     const found = await evaluate(probe);
     if (Array.isArray(found) && found.length) {
@@ -350,55 +327,56 @@ for (const state of STATES) {
   console.log(`ok   ${state.name} (${width}x${height}, document ${documentHeight}px)`);
 }
 
-// The drawers are where the layout defects actually were: a category strip that
-// pushed the list to 59% width, and a sticky header over a field. Scanning only the
-// five page shells would have reported PASS through both, so each drawer is opened
-// and probed in the same pass.
+// The drawers are where the layout defects actually were, so each one is opened
+// on the page that owns it and probed scoped to the panel. A step that opens a
+// drawer from the wrong page is a broken step, not a passing one.
 const DRAWERS = [
-  // Every step opens what it needs. Each step closes its drawer when it finishes
-  // (see the cleanup below), so a step that assumed the picker was still open from
-  // the previous one reported "did not open" the moment that cleanup started
-  // working — the failure was in the step's precondition, not in the UI.
-  { name: 'drawer-picker', open: `document.querySelector('[data-testid="source-add"]')?.click()`, ready: '[data-testid="add-source-drawer"]' },
-  { name: 'drawer-picker-charity', open: `document.querySelector('[data-testid="source-add"]')?.click(); setTimeout(() => document.querySelector('[data-testid="drawer-group-charity"]')?.click(), 350)`, ready: '[data-testid="add-source-drawer"] .drawer-item', wait: 1600 },
-  // The keyless platform lives in a different category than the charity one above,
-  // so the category has to be switched first. A drawer step that cannot reach its
-  // platform is a broken step, not a passing one.
-  { name: 'drawer-form-keyless', open: `document.querySelector('[data-testid="source-add"]')?.click(); setTimeout(() => document.querySelector('[data-testid="drawer-group-free"]')?.click(), 350); setTimeout(() => document.querySelector('[data-testid="drawer-provider-anon-ovh"]')?.click(), 700)`, ready: '[data-testid="source-form-drawer"]', wait: 2400 },
-  // The custom endpoint is its own three-field drawer, not the source form. It is
-  // scanned separately because it has a different field set — a defect specific to
-  // it (a wrapped protocol card, a status line under the fetch button) would not
-  // appear in the source-form scan.
-  // The custom row lives in the picker, and the step before this one replaced the
-  // picker with the platform form. Opening the picker again is part of reaching
-  // this drawer, not a workaround: without it the step clicks a row that is not in
-  // the document and reports "did not open".
-  { name: 'drawer-custom-endpoint', open: `document.querySelector('[data-testid="source-add"]')?.click(); setTimeout(() => document.querySelector('[data-testid="drawer-custom"]')?.click(), 400)`, ready: '[data-testid="custom-endpoint-drawer"]', wait: 2000 },
-  // The password drawer is the one screen that asks for an account password. It has
-  // its own layout (two fields and a submit inside the drawer), so a defect specific
-  // to it would not appear in any other scan.
-  { name: 'drawer-login-password', open: `document.querySelector('[data-testid="source-add"]')?.click(); setTimeout(() => { const el = document.querySelector('[data-testid="drawer-search"]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,'Loomy'); el.dispatchEvent(new Event('input',{bubbles:true})); }, 350); setTimeout(() => document.querySelector('[data-testid="drawer-provider-apk-loomy"]')?.click(), 800)`, ready: '[data-testid="login-password-form"]', wait: 2600 },
-  // Module facts and the account pool are opened from a source card, not from the
-  // add picker. Both are dense: a definition list plus a wrapping action row, and
-  // an ordered list whose move/remove controls sit at the far end of each row.
-  { name: 'drawer-module-detail', open: `document.querySelector('[data-testid^="source-module-"]')?.click()`, ready: '[data-testid="module-detail-drawer"]', wait: 1400 },
-  { name: 'drawer-account-pool', open: `document.querySelector('[data-testid^="source-pool-"]')?.click()`, ready: '[data-testid="account-pool-drawer"]', wait: 1600 },
-  // The community market is a wide drawer with a long list. It is scanned separately
-  // so its search/category strip cannot hide behind the picker's scan.
-  { name: 'drawer-market', open: `document.querySelector('[data-testid="market-open"]')?.click()`, ready: '[data-testid="market-drawer"]', wait: 2600 },
+  { name: 'drawer-add-connection', page: '#providers', opener: '[data-testid="provider-new"]', open: `document.querySelector('[data-testid="provider-new"]')?.click()`, ready: '[data-testid="add-connection-group-all"]' },
+  { name: 'drawer-add-custom', page: '#providers', opener: '[data-testid="provider-new"]', open: `document.querySelector('[data-testid="provider-new"]')?.click(); setTimeout(() => document.querySelector('[data-testid="add-connection-custom"]')?.click(), 500)`, ready: '[data-testid="add-connection-custom-form"]', wait: 2400 },
+  { name: 'drawer-plugin-detail', page: '#plugins', opener: '[data-testid^="plugin-open-"]', open: `document.querySelector('[data-testid^="plugin-open-"]')?.click()`, ready: '[data-testid="plugin-detail"]', wait: 4000 },
 ];
 
-await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 760 });
-await send('Page.navigate', { url: `http://127.0.0.1:${port}/app/#sources` });
-await sleep(1800);
-await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 760 });
-await sleep(400);
-for (const drawer of DRAWERS) {
-  await evaluate(drawer.open);
-  await sleep(drawer.wait ?? 1200);
+const sleepMs = ms => new Promise(resolve => setTimeout(resolve, ms));
+async function gotoPage(hash) {
+  await send('Page.navigate', { url: `http://127.0.0.1:${port}/app/${hash}` });
+  await sleep(1800);
+  // The override is cleared by navigation; re-apply before measuring.
   await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 760 });
   await sleep(300);
-  const present = await evaluate(`Boolean(document.querySelector(${JSON.stringify(drawer.ready)}))`);
+}
+async function waitFor(selector, budget) {
+  const deadline = Date.now() + budget;
+  while (Date.now() < deadline) {
+    if (await evaluate(`Boolean(document.querySelector(${JSON.stringify(selector)}))`).catch(() => false)) return true;
+    await sleep(150);
+  }
+  return false;
+}
+
+for (const drawer of DRAWERS) {
+  await gotoPage(drawer.page);
+  await evaluate(`(() => {
+    for (const panel of document.querySelectorAll('.drawer')) panel.querySelector('[data-testid="drawer-close"]')?.click();
+    window.__auditRoot = null;
+    return null;
+  })()`);
+  await sleep(300);
+  const pageLoaded = await evaluate(`Boolean(document.querySelector('.app-shell')) && Boolean(document.querySelector('main'))`);
+  if (!pageLoaded) {
+    failures += 1;
+    console.log(`FAIL ${drawer.name}: page ${drawer.page} did not render`);
+    continue;
+  }
+  // The opener button itself appears only after the page's data loads (the
+  // plugin list can hold dozens of installed packages), so wait for it first;
+  // clicking too early is a no-op and reads as "the drawer is broken".
+  if (drawer.opener && !(await waitFor(drawer.opener, 8000))) {
+    failures += 1;
+    console.log(`FAIL ${drawer.name}: opener ${drawer.opener} never appeared on ${drawer.page}`);
+    continue;
+  }
+  await evaluate(drawer.open);
+  const present = await waitFor(drawer.ready, drawer.wait ?? 4000);
   if (!present) {
     // A drawer that did not open is not a pass: it is an untested surface.
     failures += 1;
@@ -408,27 +386,17 @@ for (const drawer of DRAWERS) {
   // Scope the probes to the open panel: the page behind a translucent backdrop
   // yields "overlaps" that are only dimmed text.
   const panelSelector = await evaluate(`(() => {
-    // Every drawer this file opens must be reachable here, or the probes scan the
-    // page behind the panel and report the panel's own controls as "covered" by
-    // whatever is now on top of them. The custom-endpoint drawer was added to
-    // DRAWERS without being added to this list, which produced exactly that: 13
-    // findings for a drawer that was drawing correctly.
-    // (No backticks in this comment: it lives inside a template literal.)
-    const d = document.querySelector('[data-testid="source-form-drawer"]')
-      || document.querySelector('[data-testid="custom-endpoint-drawer"]')
-      || document.querySelector('[data-testid="login-drawer"]')
-      || document.querySelector('[data-testid="module-detail-drawer"]')
-      || document.querySelector('[data-testid="account-pool-drawer"]')
-      || document.querySelector('[data-testid="market-drawer"]')
-      || document.querySelector('[data-testid="add-source-drawer"]');
+    const d = document.querySelector('.drawer') || document.querySelector(${JSON.stringify(drawer.ready)})?.closest('[role="dialog"]');
     if (!d) return null;
     d.dataset.auditScope = '1';
     return '[data-audit-scope="1"]';
   })()`);
+  if (!panelSelector) {
+    failures += 1;
+    console.log(`FAIL ${drawer.name}: no drawer panel found to scope probes to`);
+    continue;
+  }
   for (const [label, probe] of Object.entries(PROBES)) {
-    // The scoped root is applied by the probe itself; set it before each call.
-    // The trailing `null` matters: assigning a DOM node makes Runtime.evaluate try
-    // to serialise it by value, which fails with "object reference chain is too long".
     await evaluate(`window.__auditRoot = document.querySelector(${JSON.stringify(panelSelector)}); null`);
     const found = await evaluate(probe);
     if (Array.isArray(found) && found.length) {
@@ -443,22 +411,8 @@ for (const drawer of DRAWERS) {
     return JSON.stringify({ panel: Math.round(root.getBoundingClientRect().width), card: list ? Math.round(list.getBoundingClientRect().width) : null });
   })()`);
   console.log(`ok   ${drawer.name} ${widths}`);
-  // Close whatever opened by pressing its own close button. Located by class, not by
-  // aria-label: that label is translated ("关闭" / "Close"), so a selector pinned to
-  // it silently matched nothing — and a drawer that never closed left a backdrop
-  // over the page, so every later step failed for a reason unrelated to the layout
-  // it was measuring.
   await evaluate(`(() => {
-    for (const panel of document.querySelectorAll('.drawer')) {
-      // A dedicated test id, because the close button's only other identifier is
-      // its translated aria-label. Selecting the last icon-button in .drawer-tools
-      // does not work either: last-of-type matches the last button element, and the
-      // theme toggle comes after the language select — so the selector hit the theme
-      // button and the drawer never closed.
-      // (No backticks anywhere in this comment: it lives inside a template literal,
-      // where one would end the string and break the file.)
-      panel.querySelector('[data-testid="drawer-close"]')?.click();
-    }
+    for (const panel of document.querySelectorAll('.drawer')) panel.querySelector('[data-testid="drawer-close"]')?.click();
     window.__auditRoot = null;
     return null;
   })()`);
@@ -468,7 +422,7 @@ for (const drawer of DRAWERS) {
     failures += 1;
     console.log(`FAIL ${drawer.name}: a drawer stayed open, so the next step cannot reach its target`);
   }
-  await sleep(600);
+  await sleep(400);
 }
 
 console.log(failures === 0 ? 'PASS ui-audit: no overflow, no covered controls, no sibling overlap.' : `FAIL ui-audit: ${failures} finding(s).`);

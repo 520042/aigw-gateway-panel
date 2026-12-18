@@ -12,6 +12,26 @@
 
 ---
 
+## 2026-12-18（控制台驱动脚本对齐当前 UI；旧 Sources UI 驱动退役；双分支推送完成）
+
+- **改了什么**：
+  - `scripts/ui-audit.mjs`：STATES 改为 6 页（overview/providers/plugins/modelGroups/keys/activity）；DRAWERS 改为当前控制台的 3 个抽屉（add-connection picker、add-custom form、plugin detail），打开前等 opener 出现（`provider-new` / `plugin-open-*` 需等页面数据加载），抽屉用 `.drawer` + `drawer-close` 收口；删除只对旧 `article.source-card` 生效的 `UI_AUDIT_DUMP` 调试块；sibling 探针忽略 `.group-avatars`（22px 头像圆 -4px 叠放是设计）。
+  - `scripts/console-errors-e2e.mjs`：PAGES 改为 6 页（加 plugins/providers）；抽屉段改为 provider-new → add-connection → add-connection-custom 与 plugins 的 plugin-open → plugin-detail；tunnel 段改 `#providers`。`Network.loadingFailed` 排除跨源远程图标（`Image` + `ERR_ACCESS_DENIED/ERR_BLOCKED_BY_ORB`，控制台本就有 initials 兜底，属环境事实）。
+  - `scripts/ui-e2e-all.sh` 改为跑当前套件：ui-audit 390×844 + 1440×900、console-errors-e2e（+可选 tunnel）、console-flows-e2e、`UI_E2E_CRAWL=1` 时可选 ui-crawl。
+  - 退役并 git rm：`login-drawer-audit.mjs`、`login-paste-e2e.mjs`、`model-test-e2e.mjs`、`remaining-flows-e2e.mjs`、`free-group-e2e.mjs`、`create-sources-from-main.py`、`test-account-model-sync.py`（全部驱动已删除的 Sources/free 分组 UI 或一次性迁移工具）。
+  - `scripts/README.md` 增补「Console-era drivers」段。
+- **为什么**：剩余脚本仍指向被删除的 UI（`#sources`、`source-add`、`group-free` 等），跑起来必红；需要把可用的几何/控制台错误门禁迁到今天控制台。
+- **证据**（隔离副本 `%TEMP%/gw-audit-run*`，`gatewayd.exe` 带 `--provider-dir examples/providers --plugin-dir examples/plugins`）：
+  - `ui-audit --width 390 --height 844`：6 页 + 3 抽屉 **PASS**（0 overflow / 0 covered / 0 sibling；发现并排除 1 例 `group-avatars` 设计叠放）。
+  - `ui-audit --width 1440 --height 900`：**PASS**（抽屉面板宽 860）。
+  - `console-errors-e2e`：6 页 + 抽屉 **0 条**控制台/网络发现；注入式 console.error/warn/uncaught 全部被抓到。
+  - `ui-e2e-all.sh 18832`：**全部 PASS**（console-flows 25 项：key creation 7、connection creation 5、password login 8、oauth paste 5）。
+  - 注：不带 `--provider-dir` 起的实例 Add-connection 列表没有 `apk-loomy`/`sub-claude`，console-flows 会报「is not listed」——是实例参数缺省目录，不是脚本问题。
+  - 推送：`origin/newpanel` = `68b8110`、`origin/main` = `029e229`（本机代理恢复后已推，`7625d9b` 与 `68b8110` 两轮一并上远端）。
+- **剩余**：Linux/容器实机验收仍缺环境；本批纯脚本/文档改动，产品代码未动。
+
+---
+
 ## 2026-12-18（测试脚本第四批：API 级集成脚本全部迁到 Provider connections，退役 4 个失去功能的套件）
 
 - **改了什么**（只改 `scripts/` 与 README/CHANGELOG，产品代码未动）：
