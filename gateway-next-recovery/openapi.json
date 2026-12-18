@@ -3519,6 +3519,60 @@
             "type": "string"
           },
           "description": "Read the hold a conversation is kept on; a bare value is treated as its X-Gateway-Session header. Reading never writes a hold."
+        },
+        {
+          "name": "tokens",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "description": "Preview the rules against a turn of this estimated length."
+        },
+        {
+          "name": "images",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "boolean"
+          },
+          "description": "Preview with an image in the turn."
+        },
+        {
+          "name": "effort",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "enum": [
+              "off",
+              "none",
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ]
+          },
+          "description": "Preview the reasoning level the caller states."
+        },
+        {
+          "name": "agent",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          },
+          "description": "Preview the caller agent label a rule matches."
+        },
+        {
+          "name": "session",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          },
+          "description": "Read the hold a conversation is kept on; a bare value is treated as its X-Gateway-Session header. Reading never writes a hold."
         }
       ],
       "get": {
