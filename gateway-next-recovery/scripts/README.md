@@ -83,13 +83,27 @@ calling `POST /api/v1/sources` and fail at their first source call by design.
 ## ui-crawl.mjs
 
 `ADMIN_TOKEN=<token> BASE=http://127.0.0.1:18815 PAGES=providers,plugins,modelGroups \
-  BUDGET_MS=300000 SHOTS=<dir> node scripts/ui-crawl.mjs` clicks every visible
-control on each page once (buttons, tabs, switches, summaries, selects, checkboxes,
-row menus), screenshots every dialog/drawer/menu it opens and dismisses it, and
-prints one JSON line per page plus console-error / page-exception counts. Reloads a
-page whenever a click empties the list (filters, tabs). Only run it against a
-throwaway copy of a data directory.
-- The 18 scripts listed here were handled in the third batch below.
+  SHOTS=<dir> BUDGET_MS=600000 node scripts/ui-crawl.mjs` clicks every visible control
+on each listed page once. Per click it writes one JPEG under `SHOTS/<page>/NNN-<testid-or-tag>.jpg`
+and one line to `SHOTS/clicks.jsonl` (`{page, step, tag, testid, text, overlay, shot}`), so every
+clicked element has a picture to inspect, not only dialogs. It screenshots and dismisses whatever
+dialog / drawer / menu a click opens, records console errors and page exceptions, and prints one
+JSON line per page; `summary.json` carries `controlsAtLoad`, `clicked`, `remainingUnseen`,
+`overlays`, `reloads`, `errors`, `secs` per page. `remainingUnseen: 0` on every page is the
+coverage proof.
+
+Candidate identity is `tag|testid|aria-label|text|row-or-item identity` — two lessons pinned here:
+a repeated row button with identical text ("详情" × 60) must not collapse into one key, and the
+row's request id / item test id is what makes each row distinct. CDP calls time out at 25s (a
+stuck screenshot otherwise freezes the run silently); a drawer or modal that survives the first
+close pass gets a second Escape/close pass so its backdrop does not eat later clicks.
+
+The crawl really clicks switches, so run it against a throwaway copy, and rebuild the copy from a
+healthy database before each run: after one pass the preview copy had all 34 connections, 17 of 18
+keys and 49 of 55 packages toggled off, and the next crawl saw far fewer controls because rows
+collapsed to their disabled state. `SQLite backup API` copies live preview data safely; heal
+`provider_connections.enabled`, `access_keys.enabled`, `route_groups.enabled` and one active
+version per `installed_packages.package` before starting the instance.
 
 ## Third migration batch (2026-12-18, night)
 

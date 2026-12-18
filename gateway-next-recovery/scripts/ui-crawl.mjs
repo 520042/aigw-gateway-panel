@@ -47,7 +47,18 @@ ws.onmessage = ev => {
   if (m.method === 'Runtime.exceptionThrown') errors.push({ kind: 'exception', text: (m.params.exceptionDetails?.exception?.description ?? m.params.exceptionDetails?.text ?? '').slice(0, 160) });
   if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') errors.push({ kind: 'console', text: (m.params.args ?? []).map(a => a.value ?? a.description ?? '').join(' ').slice(0, 160) });
 };
-const send = (method, params = {}) => new Promise((resolve, reject) => { const id = ++seq; waiting.set(id, { resolve, reject }); ws.send(JSON.stringify({ id, method, params })); });
+// Every CDP call is bounded: one capture/screenshot that Chrome never answers
+// otherwise freezes the whole crawl with no output (seen on a connection-detail
+// drawer with a stuck paint). A timeout turns it into a logged finding.
+const send = (method, params = {}) => new Promise((resolve, reject) => {
+  const id = ++seq;
+  const timer = setTimeout(() => { waiting.delete(id); reject(new Error('cdp timeout: ' + method)); }, 25000);
+  waiting.set(id, {
+    resolve: value => { clearTimeout(timer); resolve(value); },
+    reject: error => { clearTimeout(timer); reject(error); },
+  });
+  ws.send(JSON.stringify({ id, method, params }));
+});
 const evaluate = async expression => { const r = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.text); return r.result.value; };
 const shoot = async name => { try { const { data } = await send('Page.captureScreenshot', { format: 'jpeg', quality: 55 }); writeFileSync(join(out, name + '.jpg'), Buffer.from(data, 'base64')); } catch { /* ignore */ } };
 
@@ -82,8 +93,23 @@ const STEP = (seen) => `(() => {
     const text = (el.textContent || '').trim().replace(/\\s+/g, ' ').slice(0, 36);
     if (skip.test(text) || skip.test(testid)) continue;
     const host = el.closest('[data-testid]');
-    const hostId = host && host !== el ? (host.getAttribute('data-testid') || '') : '';
-    const key = el.tagName + '|' + testid + '|' + text + '|' + hostId;
+    let hostId = host && host !== el ? (host.getAttribute('data-testid') || '') : '';
+    // Repeated rows carry buttons with identical text ("详情" / "展开") and no
+    // per-row test id. Keying them by tag|testid|text|host collapses all 60 rows
+    // into ONE candidate and the other 59 are never clicked. The row's own
+    // request id / item text is what makes each row button distinct.
+    if (!hostId) {
+      const row = el.closest('tr');
+      if (row) {
+        const rid = row.querySelector('code.request-id');
+        hostId = 'tr:' + ((rid && rid.textContent) || row.rowIndex || '');
+      } else {
+        const item = el.closest('article, li');
+        if (item) hostId = 'item:' + ((item.getAttribute('data-testid') || item.textContent || '').trim().slice(0, 28));
+      }
+    }
+    const aria = (el.getAttribute('aria-label') || '').slice(0, 60);
+    const key = el.tagName + '|' + testid + '|' + aria + '|' + text + '|' + hostId;
     total++;
     if (seen.has(key)) continue;
     cands.push({ el, key, tag: el.tagName.toLowerCase(), testid, text });
@@ -93,6 +119,43 @@ const STEP = (seen) => `(() => {
   c.el.scrollIntoView({ block: 'center' });
   c.el.click();
   return { total, left: cands.length, key: c.key, tag: c.tag, testid: c.testid, text: c.text };
+})()`;
+
+// Same candidate list as STEP, without clicking: used to measure what was
+// covered and what is still unseen when a page finishes.
+const CANDIDATES = `(() => {
+  const skip = ${SKIP.toString()};
+  const sel = 'button, [role="tab"], [role="switch"], summary, select, a[href^="#"], input[type="checkbox"], [data-testid^="connection-more-"], [data-testid$="-toggle"]';
+  const routes = ['#overview','#providers','#plugins','#modelGroups','#keys','#activity'];
+  const out = [];
+  for (const el of document.querySelectorAll(sel)) {
+    const r = el.getBoundingClientRect();
+    const s = getComputedStyle(el);
+    if (r.width <= 2 || r.height <= 2 || s.visibility === 'hidden' || s.display === 'none' || el.disabled) continue;
+    const href = el.getAttribute('href') || '';
+    if (el.tagName === 'A' && routes.includes(href)) continue;
+    const anchor = el.closest('a[href]');
+    if (anchor && !(anchor.getAttribute('href') || '').startsWith('#')) continue;
+    const testid = el.getAttribute('data-testid') || '';
+    if (testid.startsWith('nav-')) continue;
+    const text = (el.textContent || '').trim().replace(/\\s+/g, ' ').slice(0, 36);
+    if (skip.test(text) || skip.test(testid)) continue;
+    const host = el.closest('[data-testid]');
+    let hostId = host && host !== el ? (host.getAttribute('data-testid') || '') : '';
+    if (!hostId) {
+      const row = el.closest('tr');
+      if (row) {
+        const rid = row.querySelector('code.request-id');
+        hostId = 'tr:' + ((rid && rid.textContent) || 0);
+      } else {
+        const item = el.closest('article, li');
+        if (item) hostId = 'item:' + ((item.getAttribute('data-testid') || item.textContent || '').trim().slice(0, 28));
+      }
+    }
+    const aria = (el.getAttribute('aria-label') || '').slice(0, 60);
+    out.push(el.tagName + '|' + testid + '|' + aria + '|' + text + '|' + hostId);
+  }
+  return out;
 })()`;
 
 const COUNT = `(() => {
@@ -106,6 +169,7 @@ const COUNT = `(() => {
 })()`;
 
 const summary = [];
+const clickLog = [];
 for (const [pi, hash] of pages.entries()) {
   const url = `${base}/app/?t=v6${pi}#${hash}`;
   let reload = 0;
@@ -119,11 +183,21 @@ for (const [pi, hash] of pages.entries()) {
   const seen = new Set();
   const before = errors.length;
   let clicked = 0, overlays = 0, reloads = 0;
+  const pageDir = hash;
+  mkdirSync(join(out, pageDir), { recursive: true });
+  const initialKeys = new Set(await evaluate(CANDIDATES));
   const t0 = Date.now();
   const budget = Number(process.env.BUDGET_MS ?? 240000);
-  for (let step = 0; step < 600; step++) {
+  for (let step = 0; step < 1500; step++) {
     if (Date.now() - t0 > budget) { console.log(`  (${hash}) time budget reached after ${clicked} clicks`); break; }
-    let res = await evaluate(STEP([...seen]));
+    let res;
+    try { res = await evaluate(STEP([...seen])); }
+    catch (error) {
+      errors.push({ kind: 'cdp', text: (String(error?.message ?? error)).slice(0, 160) });
+      console.log(`  (${hash}) cdp error at ${clicked} clicks: ${error?.message ?? error}`);
+      await load();
+      continue;
+    }
     if (!res || res.left === 0) {
       // A filter/tab may have emptied the list: reload restores it. Only if the
       // fresh page has nothing new either is the page really finished.
@@ -134,6 +208,7 @@ for (const [pi, hash] of pages.entries()) {
     }
     seen.add(res.key);
     clicked++;
+    if (clicked % 25 === 0) console.log(`  (${hash}) clicked=${clicked}...`);
     await sleep(380);
     const state = await evaluate(`(() => ({
       hash: location.hash,
@@ -141,18 +216,39 @@ for (const [pi, hash] of pages.entries()) {
       drawer: !!document.querySelector('[data-testid="add-connection-drawer"], .drawer, [data-testid$="-drawer"]'),
       menu: !!document.querySelector('[role="menu"], [data-testid$="-menu"]'),
     }))()`);
-    if (state.dialog || state.drawer || state.menu) {
+    const isOverlay = Boolean(state.dialog || state.drawer || state.menu);
+    // One screenshot per click, named by its sequence and the control it hit:
+    // every element has a picture to inspect, not only the ones that opened a panel.
+    const label = (res.testid || res.tag || 'el').replace(/[^a-z0-9_-]/gi, '_').slice(0, 28);
+    const shotFile = join(pageDir, String(clicked).padStart(3, '0') + '-' + label);
+    await shoot(shotFile);
+    clickLog.push({ page: hash, step: clicked, tag: res.tag, testid: res.testid, text: res.text, overlay: isOverlay, shot: shotFile + '.jpg' });
+    if (isOverlay) {
       overlays++;
-      await shoot(`${hash}-${String(clicked).padStart(3, '0')}-${(res.testid || res.tag).replace(/[^a-z0-9_-]/gi, '_').slice(0, 24)}`);
       await evaluate(`(() => {
-        const close = document.querySelector('[data-testid="drawer-close"], [data-testid="confirm-cancel"], [data-testid="prompt-cancel"], button[aria-label="Close"]');
+        const close = document.querySelector('[data-testid="drawer-close"], [data-testid="confirm-cancel"], [data-testid="prompt-cancel"], button[aria-label="Close"], button[aria-label="关闭"]');
         if (close) close.click();
         return true;
       })()`);
       await sleep(150);
-      await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
-      await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+      for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
       await sleep(150);
+      // A drawer without a drawer-close button (connection-detail) or a modal
+      // whose close icon sits inside the dialog needs a second pass; without it
+      // the backdrop stays up and every later click hits the overlay.
+      const stuck = await evaluate(`Boolean(document.querySelector('.drawer, dialog[open], .modal[open], [role="menu"]'))`).catch(() => false);
+      if (stuck) {
+        await evaluate(`(() => {
+          for (const dialog of document.querySelectorAll('dialog[open]')) {
+            const btn = dialog.querySelector('button[aria-label="关闭"], button[aria-label="Close"], [data-testid="drawer-close"]');
+            if (btn) btn.click();
+          }
+          return true;
+        })()`).catch(() => {});
+        await sleep(120);
+        for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }).catch(() => {});
+        await sleep(150);
+      }
     }
     // list collapsed (filter/tab) or navigated away: reload to restore the full list
     const left = await evaluate(COUNT);
@@ -161,10 +257,22 @@ for (const [pi, hash] of pages.entries()) {
       await load();
     }
   }
-  const row = { page: hash, clicked, overlays, reloads, errors: errors.slice(before).slice(0, 5), secs: Math.round((Date.now() - t0) / 1000) };
+  const endKeys = await evaluate(CANDIDATES).catch(() => []);
+  const remaining = endKeys.filter(k => !seen.has(k));
+  const row = {
+    page: hash,
+    controlsAtLoad: initialKeys.size,
+    clicked,
+    remainingUnseen: remaining.length,
+    overlays,
+    reloads,
+    errors: errors.slice(before).slice(0, 5),
+    secs: Math.round((Date.now() - t0) / 1000),
+  };
   summary.push(row);
   console.log(JSON.stringify(row));
 }
 writeFileSync(join(out, 'summary.json'), JSON.stringify({ summary, errors }, null, 2));
+writeFileSync(join(out, 'clicks.jsonl'), clickLog.map(entry => JSON.stringify(entry)).join('\n') + '\n');
 child.kill();
 process.exit(0);
