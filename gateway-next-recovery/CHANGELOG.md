@@ -12,6 +12,22 @@
 
 ---
 
+## 2026-12-18（B2 三入口 + 流式回环；修 `--demo` 重启后演示连接指向死端口）
+
+- **改了什么**：
+  - `crates/gatewayd/src/main.rs`：`--demo` 下若 `pc_demo_local` 已存在，也把它 `base_url` 重指到本次 mock 监听地址（`store.update_provider_connection`，`capability_changed=false`、`credential_ref=None`，其它字段不动）。
+  - 其余为验证，无其它改动。
+- **为什么**：B2 回环时，带既有 data 目录的 `--demo` 实例（18815）三入口全部 502 `upstream_connection_failed`。根因：mock 每次启动绑新临时端口，而种子连接只在 `provider_connection("pc_demo_local")?.is_none()` 时写入 → 旧 data 里的 `pc_demo_local.base_url` 指向上一次的已死端口。
+- **证据**（`gatewayd.exe` = `D:/gw-target/.../debug/gatewayd.exe`，12-18 构建）：
+  - 4 个现行回环冒烟脚本全过：`tool-usage-integration` 5 项、`response-map-integration` 6 项、`observability-integration` 5 项、`provider-model-check-integration` 6 项。
+  - 全新隔离实例（18816，新 data，`--demo`）实时三入口回环 `demo-chat@pc_demo_local`：chat / responses / messages 非流式 → 200 且形状正确（`choices[].message` / `object=response,output[]+output_text` / `content[].text,stop_reason=end_turn`）；三者流式 → 200 SSE，终态标记齐全（`[DONE]` / `response.completed` / `message_stop`）；`/v1/chat/completions` 读首块后 abort → `/api/v1/requests` 记 `status=cancelled,status_code=499,error_code=CLIENT_CANCELLED`，`/requests/{id}/attempts` 可查。
+  - 修复后重启 18815（旧 data，修前同脚本 7 个请求全 502）→ 三入口 JSON/SSE 全 200。
+  - 门禁：`cargo test -p gatewayd` 2 passed；`clippy -p gatewayd --all-targets -D warnings` 0；`fmt --check` 过。
+- **剩余**：
+  - 5 个旧回环脚本（`integration.mjs`、`anthropic-integration.mjs`、`aggregate-integration.mjs`、`request-map-integration.mjs`、`routes-integration.mjs`）仍调已退役的 `POST /api/v1/sources`（410 `LEGACY_SOURCES_RETIRED`）→ 脚本腐坏，不是产品回归；未迁到 `/api/v1/provider-connections` 前，Anthropic 转换 / 流聚合截断 / 路由歧义的「回环级」覆盖缺失（Rust 单测仍覆盖一部分）。
+  - 真上游凭据未测（demo mock 用量恒 `null`，真实 token 计数只由 tool-usage / response-map 的 fixture 覆盖）。
+  - `/api/v1/requests` 行里没有 entry 字段（chat/messages/responses），三入口归属目前只能从 stderr 结构化日志看。
+
 ## 2026-12-18（B1 全量门禁：全 workspace 测试 799 绿 + 契约产物漂移修复）
 
 - **改了什么**：

@@ -98,6 +98,7 @@ async fn main() -> anyhow::Result<()> {
         // G6: demo mode uses the same routing path as every other connection.
         // It creates no legacy source row, so `--demo` cannot resurrect the old
         // stack after the switch.
+        let demo_base_url = format!("http://{address}/v1");
         if store.provider_connection("pc_demo_local")?.is_none() {
             let now = now_ms();
             store.create_provider_connection(
@@ -112,7 +113,7 @@ async fn main() -> anyhow::Result<()> {
                     package_version: None,
                     package_sha256: None,
                     execution_fingerprint: None,
-                    base_url: Some(format!("http://{address}/v1")),
+                    base_url: Some(demo_base_url.clone()),
                     allow_private: true,
                     auth_kind: "none".into(),
                     credential_ref: None,
@@ -126,6 +127,21 @@ async fn main() -> anyhow::Result<()> {
                     checkin_enabled: true,
                 },
                 None,
+            )?;
+        } else {
+            // The mock binds a new ephemeral port every start. A connection
+            // seeded by an earlier demo run would still point at the dead port
+            // and every call would fail with upstream_connection_failed, so
+            // re-point the existing row at this run's listener.
+            store.update_provider_connection(
+                "pc_demo_local",
+                &[],
+                false,
+                None,
+                Some(&demo_base_url),
+                true,
+                "ready",
+                now_ms(),
             )?;
         }
         store.replace_provider_connection_models(
