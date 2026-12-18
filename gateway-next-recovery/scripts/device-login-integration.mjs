@@ -273,11 +273,12 @@ try {
   // The login succeeded, but with no provider entry there is nothing to attach
   // the account to. That must be a named outcome, not `null` and not a fake
   // "synced": the operator needs to know the account is saved but unusable.
-  const sync = authorized.value.account?.model_sync;
+  const authorizedAccount = authorized.value.account ?? authorized.value;
+  const sync = authorizedAccount.model_sync;
   assert.ok(sync, 'model_sync must never be null');
   assert.equal(sync.status, 'unavailable', JSON.stringify(sync));
-  assert.equal(sync.error_code, 'SOURCE_ATTACH_UNAVAILABLE', JSON.stringify(sync));
-  assert.equal((await api('/sources')).value.length, 0, 'no provider entry means no source');
+  assert.equal(sync.error_code, 'NO_PROVIDER_CONNECTION', JSON.stringify(sync));
+  assert.equal((await api('/provider-connections')).value.length, 0, 'an unbound login creates no connection');
   pass('a successful login reports an un-attachable account instead of a null sync');
 
   // 6. The grant is consumed: a replayed poll cannot mint a second account.
@@ -292,21 +293,18 @@ try {
   //    `allow_private` is an explicit test-fixture choice, not a product default:
   //    a real provider is public and the login-created source keeps it false.
   const platformBase = `http://127.0.0.1:${platformPort}`;
-  const source = await api('/sources', 'POST', {
-    name: 'workbuddy via login', base_url: `${platformBase}/v1`,
-    auth_kind: 'none', enabled: true, allow_private: true, models: ['auto'],
-    plugin_id: 'openai-compatible',
+  const source = await api('/provider-connections', 'POST', {
+    implementation_kind: 'first_party', capabilities: ['chat', 'stream', 'models', 'tools'],
+    display_name: 'workbuddy via login', provider_id: 'local-fixture', implementation_id: 'openai-compatible',
+    base_url: `${platformBase}/v1`, auth_kind: 'oauth', credential_ref: accounts[0].id,
+    enabled: true, allow_private: true, models: ['auto'],
   });
   assert.equal(source.status, 201, JSON.stringify(source.value));
-  const linked = await api(`/sources/${source.value.id}/subscription`, 'PUT', {
-    account_ids: [accounts[0].id],
-  });
-  assert.equal(linked.status, 200, JSON.stringify(linked.value));
-  assert.equal(linked.value.auth_kind, 'bearer', 'the account supplies the credential');
-  const synced = await api(`/sources/${source.value.id}/sync`, 'POST', {});
+  assert.equal(source.value.credential_ref, accounts[0].id, 'the account supplies the credential');
+  const synced = await api(`/provider-connections/${source.value.id}/sync`, 'POST', {});
   assert.equal(synced.status, 200, JSON.stringify(synced.value));
-  assert.ok(synced.value.models.includes('sim-model'), JSON.stringify(synced.value));
-  pass('the account obtained by logging in backs a source and syncs its catalogue');
+  assert.ok(synced.value.some(m => m.model === 'sim-model'), JSON.stringify(synced.value));
+  pass('the account obtained by logging in backs a connection and syncs its catalogue');
 
   const key = await api('/keys', 'POST', { label: 'login loop' });
   assert.equal(key.status, 201, JSON.stringify(key.value));
@@ -332,7 +330,7 @@ try {
     assert.equal(chat.value.choices[0].message.content, 'sim-ok');
   };
   await callThroughGateway();
-  pass('login → source → catalogue → /v1/models → chat runs end to end');
+  pass('login → connection → catalogue → /v1/models → chat runs end to end');
 
   // 8. Restart on the same data directory: the account, source, key and catalogue
   //    must survive, and the same call must still work.

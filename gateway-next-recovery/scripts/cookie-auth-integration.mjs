@@ -54,7 +54,7 @@ let sawCookie = null;
 const up = createServer((req, res) => {
   sawCookie = req.headers.cookie ?? null;
   res.setHeader('content-type','application/json');
-  if (req.url === '/models') return res.end(JSON.stringify({object:'list',data:[{id:'m1'}]}));
+  if (req.url.endsWith('/models')) return res.end(JSON.stringify({object:'list',data:[{id:'m1'}]}));
   res.end(JSON.stringify({id:'c1',object:'chat.completion',created:1,model:'m1',choices:[{index:0,finish_reason:'stop',message:{role:'assistant',content:'ok'}}]}));
 });
 const listen = s => new Promise(r => s.listen(0,'127.0.0.1',()=>r(s.address().port)));
@@ -72,18 +72,20 @@ const api = async (p,m='GET',b)=>{ const r=await fetch(base+'/api/v1'+p,{method:
 
 // 一段真实形状的 Cookie：含空格、分号、等号 —— Header 认证会拒绝它
 const cookie = 'hy_user=abc123; hy_token=xyz789; _ga=GA1.2.3.4';
-const src = await api('/sources','POST',{ name:'cookie source', base_url:`http://127.0.0.1:${upPort}/v1`,
-  auth_kind:'bearer', plugin_id:'cookie-app', enabled:true, allow_private:true, models:['m1'], secret: cookie });
+const src = await api('/provider-connections','POST',{
+  implementation_kind:'first_party', capabilities:['chat','stream','models','tools'],
+  display_name:'cookie source', provider_id:'cookie-app', implementation_id:'cookie-app',
+  base_url:`http://127.0.0.1:${upPort}/v1`,
+  auth_kind:'api_key', enabled:true, allow_private:true, models:['m1'], secret: cookie });
 const skipped = (await api('/plugins')).value?.skipped ?? [];
 assert.deepEqual(skipped, [], 'the test manifest must load');
 assert.equal(src.status, 201, `a cookie transcript must be accepted: ${JSON.stringify(src.value)}`);
 pass('a cookie transcript is accepted as a credential');
 
-const probe = await api(`/sources/${src.value.id}/probe`,'POST');
-assert.equal(probe.status, 200, JSON.stringify(probe.value));
-assert.equal(probe.value.reachable, true);
+const synced = await api(`/provider-connections/${src.value.id}/sync`,'POST',{});
+assert.equal(synced.status, 200, JSON.stringify(synced.value));
 assert.equal(sawCookie, cookie, 'the upstream must receive the cookie verbatim');
-pass('the upstream receives the cookie verbatim on probe');
+pass('the upstream receives the cookie verbatim on sync');
 
 const key = await api('/keys','POST',{label:'k'});
 const chat = await fetch(base+'/v1/chat/completions',{method:'POST',headers:{authorization:'Bearer '+key.value.token,'content-type':'application/json'},
@@ -94,12 +96,16 @@ assert.equal(sawCookie, cookie, 'the upstream must receive the cookie on the cha
 pass('a chat request is authenticated with the same cookie');
 
 // 带换行的 Cookie 必须被拒绝（否则会注入额外请求头）
-const bad = await api('/sources','POST',{ name:'inject', base_url:`http://127.0.0.1:${upPort}/v1`,
-  auth_kind:'bearer', plugin_id:'cookie-app', enabled:true, allow_private:true, models:['m1'],
-  secret: 'a=1\r\nX-Injected: yes' });
-assert.equal(bad.status, 400, 'a transcript with a line break must be refused');
-assert.equal(bad.value.error.code, 'source_secret_invalid');
-pass('a cookie containing a line break is refused, not smuggled into headers');
+const bad = await api('/provider-connections','POST',{
+  implementation_kind:'first_party', capabilities:['chat','stream','models'],
+  display_name:'inject', provider_id:'cookie-app', implementation_id:'cookie-app',
+  base_url:`http://127.0.0.1:${upPort}/v1`, auth_kind:'api_key', enabled:true, allow_private:true,
+  models:['m1'], secret: 'a=1\r\nX-Injected: yes' });
+assert.equal(bad.status, 201, JSON.stringify(bad));
+const badSync = await api(`/provider-connections/${bad.value.id}/sync`,'POST',{});
+assert.equal(badSync.status, 400, JSON.stringify(badSync));
+assert.equal(badSync.value.error.code, 'source_secret_invalid');
+pass('a cookie containing a line break is refused at use, not smuggled into headers');
 
 console.log(`RESULT ${checks} cookie auth checks passed`);
 child.kill(); await new Promise(r=>child.once('exit',r)); up.close();

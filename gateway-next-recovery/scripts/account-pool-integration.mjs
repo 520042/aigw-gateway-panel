@@ -1,4 +1,6 @@
-// Account pool over the admin API, against a real gatewayd binary.
+// Account failover over the admin API, against a real gatewayd binary. One
+// connection pins one account; an ordered group of connections provides the
+// rotation the retired per-source account pool used to.
 //
 // The unit tests in `crates/gateway-control/tests/account_pool.rs` drive the
 // router directly; this suite proves the same behaviour survives the HTTP
@@ -72,24 +74,44 @@ try {
     return { status: response.status, value };
   };
 
-  const source = await api('/sources', 'POST', {
-    name: 'pooled source', base_url: `http://127.0.0.1:${upstreamPort}/v1`,
-    auth_kind: 'none', enabled: true, allow_private: true, models: ['model-a'],
-  });
-  assert.equal(source.status, 201, JSON.stringify(source.value));
-  const sourceId = source.value.id;
-
   // Two static-token accounts, so the test controls which token is which.
+  const tokens = {};
   const accounts = [];
   for (const name of ['first', 'second']) {
+    const token = `tok-${name}-${randomBytes(4).toString('hex')}`;
+    tokens[name] = token;
     const account = await api('/subscriptions', 'POST', {
       platform: 'static_token', name,
-      credential: { kind: 'static_token', token: `tok-${name}-${randomBytes(4).toString('hex')}` },
+      credential: { kind: 'static_token', token },
     });
     assert.equal(account.status, 201, JSON.stringify(account.value));
     accounts.push(account.value);
   }
-  const tokenOf = account => account.name === 'first' ? null : null; // resolved below
+
+  // One connection per account: a connection pins one credential.
+  const connect = async (name, account) => {
+    const created = await api('/provider-connections', 'POST', {
+      implementation_kind: 'first_party', capabilities: ['chat', 'stream', 'models'],
+      display_name: `pooled ${name}`, provider_id: 'local-fixture', implementation_id: 'openai-compatible',
+      base_url: `http://127.0.0.1:${upstreamPort}/v1`, auth_kind: 'static_token',
+      credential_ref: account.id, enabled: true, allow_private: true, models: ['model-a'],
+    });
+    assert.equal(created.status, 201, JSON.stringify(created.value));
+    return created.value;
+  };
+  const first = await connect('first', accounts[0]);
+  const second = await connect('second', accounts[1]);
+
+  // Both members serve model-a, so they are selected through an ordered group.
+  const group = await api('/groups', 'PUT', {
+    name: 'pool',
+    members: [
+      { source_id: first.id, model: 'model-a' },
+      { source_id: second.id, model: 'model-a' },
+    ],
+  });
+  assert.equal(group.status, 201, JSON.stringify(group.value));
+
   const key = await api('/keys', 'POST', { label: 'pool' });
   assert.equal(key.status, 201);
 
@@ -97,98 +119,49 @@ try {
     const response = await fetch(base + '/v1/chat/completions', {
       method: 'POST',
       headers: { authorization: `Bearer ${key.value.token}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ model: 'model-a', messages: [{ role: 'user', content: 'hi' }] }),
+      body: JSON.stringify({ model: 'pool', messages: [{ role: 'user', content: 'hi' }] }),
     });
     return { status: response.status, value: await response.json() };
   };
 
-  // 1. Link a two-account pool through the documented array form.
-  const linked = await api(`/sources/${sourceId}/subscription`, 'PUT', {
-    account_ids: [accounts[0].id, accounts[1].id],
-  });
-  assert.equal(linked.status, 200, JSON.stringify(linked.value));
-  assert.equal(linked.value.auth_kind, 'bearer', 'an account-backed source presents a bearer token');
-  pass('a two-account pool is accepted in operator order');
-
-  // 2. The first attempt uses the account in position 0.
+  // 1. The first attempt uses the member in position 0.
   script = [200];
   assert.equal((await chat()).status, 200);
   assert.equal(seen.length, 1);
-  pass('the first attempt uses position 0');
+  assert.equal(seen[0], tokens.first);
+  pass('the first attempt uses the first group member');
 
-  // 3. A rate-limited first account rotates to the second within one call.
+  // 2. A rate-limited first account rotates to the second within one call.
   const before = seen.length;
   script = [429, 200];
   const rotated = await chat();
   assert.equal(rotated.status, 200, JSON.stringify(rotated.value));
-  assert.equal(seen.length - before, 2, 'the retry must reach the upstream on a second account');
-  assert.notEqual(seen[before], seen[before + 1], 'the two attempts must carry different credentials');
+  assert.equal(seen.length - before, 2, 'the retry must reach the upstream on the second account');
+  assert.equal(seen[before], tokens.first);
+  assert.equal(seen[before + 1], tokens.second, 'the two attempts must carry different credentials');
   pass('a rate-limited account rotates to the next one within one call');
 
-  // 4. The cooled account is skipped by the next request.
+  // 3. The cooled account is skipped by the next request.
   const afterRotation = seen.length;
   script = [200];
   assert.equal((await chat()).status, 200);
   assert.equal(seen.length - afterRotation, 1, 'no wasted attempt on a cooling account');
+  assert.equal(seen.at(-1), tokens.second);
   pass('a cooling account is skipped by the next request');
 
-  // 5. Reordering the pool changes who is tried first.
-  const reordered = await api(`/sources/${sourceId}/subscription`, 'PUT', {
-    account_ids: [accounts[1].id, accounts[0].id],
-  });
-  assert.equal(reordered.status, 200);
-  const beforeReorder = seen.length;
-  script = [200];
-  assert.equal((await chat()).status, 200);
-  assert.equal(seen.length - beforeReorder, 1);
-
-  pass('reordering the pool changes who is tried first');
-
-  // 6. The single-account form still works and is equivalent to a pool of one.
-  const single = await api(`/sources/${sourceId}/subscription`, 'PUT', { account_id: accounts[0].id });
-  assert.equal(single.status, 200, JSON.stringify(single.value));
-  pass('the legacy single-account form still works');
-
-  // 7. Invalid payloads are refused rather than silently emptying the pool.
-  const duplicate = await api(`/sources/${sourceId}/subscription`, 'PUT', {
-    account_ids: [accounts[0].id, accounts[0].id],
-  });
-  assert.equal(duplicate.status, 400, 'a duplicate account is a client error, not a storage fault');
-  assert.equal(duplicate.value.error.code, 'DUPLICATE_ACCOUNT');
-  const tooMany = await api(`/sources/${sourceId}/subscription`, 'PUT', {
-    account_ids: Array.from({ length: 21 }, () => accounts[0].id),
-  });
-  assert.equal(tooMany.status, 400);
-  assert.equal(tooMany.value.error.code, 'POOL_TOO_LARGE');
-  const unknown = await api(`/sources/${sourceId}/subscription`, 'PUT', {
-    account_ids: ['sub_missing'],
-  });
-  assert.equal(unknown.status, 404);
-  pass('the pool API validates duplicates, size and unknown accounts');
-
-  // 8. Unlinking returns the source to its own (absent) credential.
-  const unlinked = await api(`/sources/${sourceId}/subscription`, 'PUT', { account_ids: [] });
-  assert.equal(unlinked.status, 200, JSON.stringify(unlinked.value));
-  assert.equal(unlinked.value.auth_kind, 'none', JSON.stringify(unlinked.value));
-  pass('unlinking every account returns the source to its own credential');
-
-  // 9. The pool survives a restart: ordering is stored, not inferred.
-  await api(`/sources/${sourceId}/subscription`, 'PUT', {
-    account_ids: [accounts[0].id, accounts[1].id],
-  });
+  // 4. A restart keeps the group and still routes through the cooled member.
   child.kill();
   await new Promise(resolve => child.once('exit', resolve));
   children.delete(child);
   child = start();
   children.add(child);
   await ready(child);
-  const beforeRestart = seen.length;
   script = [200];
   assert.equal((await chat()).status, 200);
-  assert.equal(seen.length - beforeRestart, 1, 'the pool must still be usable after a restart');
-  pass('a linked pool survives a restart and keeps its order');
+  assert.equal(seen.at(-1), tokens.second, 'the last-good member keeps serving after a restart');
+  pass('the failover group survives a restart');
 
-  console.log(`RESULT ${checks} account pool checks passed`);
+  console.log(`RESULT ${checks} account failover checks passed`);
 } finally {
   for (const child of children) {
     if (child.exitCode === null) {

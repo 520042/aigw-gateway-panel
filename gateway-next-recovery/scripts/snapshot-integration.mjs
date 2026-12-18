@@ -105,8 +105,10 @@ try {
   const refreshed = await api(`/subscriptions/${accountId}/refresh`, 'POST');
   assert.equal(refreshed.status, 200, JSON.stringify(refreshed.value));
   // Now the account holds token-B with a long expiry.
-  const source = await api('/sources', 'POST', {
-    name: 'S', base_url: `http://127.0.0.1:${portA}/v1`, auth_kind: 'bearer',
+  const source = await api('/provider-connections', 'POST', {
+    implementation_kind: 'first_party', capabilities: ['chat', 'stream', 'models'],
+    display_name: 'S', provider_id: 'local-fixture', implementation_id: 'openai-compatible',
+    base_url: `http://127.0.0.1:${portA}/v1`, auth_kind: 'api_key',
     secret: 'secret-A', models: ['m'], enabled: true, allow_private: true,
   });
   assert.equal(source.status, 201, JSON.stringify(source.value));
@@ -130,13 +132,10 @@ try {
   for (let i = 0; i < 100 && seen.a.length === 0; i++) await new Promise(r => setTimeout(r, 50));
   assert.equal(seen.a.length, 1, 'upstream A must receive the first attempt');
 
-  // Bind the account first, then repoint the source: a linked source no longer
-  // needs a local secret, which is exactly the case under test.
-  const linked = await api(`/sources/${sourceId}/subscription`, 'PUT', { account_id: accountId });
-  assert.equal(linked.status, 200, JSON.stringify(linked.value));
-  const repointed = await api(`/sources/${sourceId}`, 'PUT', {
-    name: 'S', base_url: `http://127.0.0.1:${portB}/v1`, auth_kind: 'bearer',
-    models: ['m'], enabled: true, allow_private: true, clear_secret: true,
+  // Repoint the connection at address B and bind the account in one PATCH while
+  // the first request is still in flight on A.
+  const repointed = await api(`/provider-connections/${sourceId}`, 'PATCH', {
+    base_url: `http://127.0.0.1:${portB}/v1`, credential_ref: accountId,
   });
   assert.equal(repointed.status, 200, JSON.stringify(repointed.value));
 
@@ -145,7 +144,7 @@ try {
   // succeed against the stale destination.
   releaseFirst401();
   const { status, body } = await inFlight;
-  assert.notEqual(status, 200, 'a repointed source must not silently succeed on the old destination: ' + body);
+  assert.notEqual(status, 200, 'a repointed connection must not silently succeed on the old destination: ' + body);
 
   // 2. The account's token must NOT have been sent to A, and A must not have
   //    received a second attempt on the old address.

@@ -82,7 +82,7 @@ const up = createServer((req, res) => {
     return res.end(JSON.stringify({ error: 'bad signature' }));
   }
   res.setHeader('content-type', 'application/json');
-  if (url.pathname === '/models') return res.end(JSON.stringify({ object: 'list', data: [{ id: 'm1' }] }));
+  if (url.pathname.endsWith('/models')) return res.end(JSON.stringify({ object: 'list', data: [{ id: 'm1' }] }));
   res.end(JSON.stringify({ id: 'c1', object: 'chat.completion', created: 1, model: 'm1',
     choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: 'ok' } }] }));
 });
@@ -145,22 +145,22 @@ assert.ok(afterBad.skipped.length > 0 || !afterBad.plugins.some(p => p.id === 'b
 pass('an unusable signing scheme is refused at load time');
 
 // Create a signed source.
-const src = await api('/sources', 'POST', {
-  name: 'signed', base_url: `http://127.0.0.1:${upPort}/v1`, auth_kind: 'bearer',
-  plugin_id: 'signed-app', enabled: true, allow_private: true, models: ['m1'],
-  secret: SIGN_KEY,
+const src = await api('/provider-connections', 'POST', {
+  implementation_kind: 'first_party', capabilities: ['chat', 'stream', 'models', 'tools'],
+  display_name: 'signed', provider_id: 'signed-app', implementation_id: 'signed-app',
+  base_url: `http://127.0.0.1:${upPort}/v1`, auth_kind: 'api_key', enabled: true, allow_private: true,
+  models: ['m1'], secret: SIGN_KEY,
 });
 assert.equal(src.status, 201, JSON.stringify(src.value));
-pass('a signed source can be created');
+pass('a signed connection can be created');
 
 if (src.status === 201) {
-  const probe = await api(`/sources/${src.value.id}/probe`, 'POST');
-  assert.equal(probe.status, 200, JSON.stringify(probe.value));
-  assert.equal(probe.value.reachable, true);
+  const synced = await api(`/provider-connections/${src.value.id}/sync`, 'POST', {});
+  assert.equal(synced.status, 200, JSON.stringify(synced.value));
   // The signature travelled in the query string, with the timestamp repeated.
   assert.ok(seenQuery && seenQuery.includes('sign='), `query was ${seenQuery}`);
   assert.ok(seenQuery.includes('t='), 'the signed timestamp must also be sent');
-  pass('the model probe carries a signature the upstream accepts');
+  pass('the catalogue sync carries a signature the upstream accepts');
   const key = await api('/keys', 'POST', { label: 'k' });
   const chat = await fetch(base + '/v1/chat/completions', {
     method: 'POST', headers: { authorization: 'Bearer ' + key.value.token, 'content-type': 'application/json' },

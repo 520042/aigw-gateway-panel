@@ -96,39 +96,41 @@ try {
   }
   pass('every example profile declares the paths and auth placement it documents');
 
-  // 4. A no-credential example can be onboarded and probed without a secret,
-  //    while a bearer example is refused without one. This pins the auth
-  //    placement to actual behaviour rather than to the manifest text.
-  const anon = await fetch(base + '/api/v1/sources', {
-    method: 'POST', headers: admin,
-    body: JSON.stringify({
-      name: 'anon example', base_url: 'https://anon.example/v1', auth_kind: 'none',
-      plugin_id: 'ovh-anon', enabled: true, allow_private: false, models: [],
-    }),
+  // 4. A no-credential example can be onboarded without a secret, while a
+  //    credential-shaped example without one lands `unconfigured` and is
+  //    refused before any upstream I/O.
+  const post = (path, body) => fetch(base + '/api/v1' + path, { method: 'POST', headers: admin, body: JSON.stringify(body) });
+  const connect = (providerId, extra = {}) => post('/provider-connections', {
+    implementation_kind: 'first_party', capabilities: ['chat', 'stream', 'models'],
+    display_name: providerId, provider_id: providerId, implementation_id: providerId,
+    base_url: `https://${providerId}.example/v1`, enabled: true, allow_private: false, models: [], ...extra,
   });
-  assert.equal(anon.status, 201, await anon.text());
-  const bearer = await fetch(base + '/api/v1/sources', {
-    method: 'POST', headers: admin,
-    body: JSON.stringify({
-      name: 'bearer without secret', base_url: 'https://bearer.example/v1', auth_kind: 'bearer',
-      plugin_id: 'gemini-aistudio', enabled: true, allow_private: false, models: [],
-    }),
-  });
-  assert.equal(bearer.status, 400);
-  assert.equal((await bearer.json()).error.code, 'SECRET_REQUIRED');
-  pass('a credential-free example is onboardable while a bearer one still requires a secret');
+  const anon = await connect('ovh-anon', { auth_kind: 'none' });
+  const anonText = await anon.text();
+  assert.equal(anon.status, 201, anonText);
+  const anonRow = JSON.parse(anonText);
+  assert.equal(anonRow.status, 'ready', JSON.stringify(anonRow));
 
-  // 5. An unknown plugin id is refused rather than silently falling back.
-  const unknown = await fetch(base + '/api/v1/sources', {
-    method: 'POST', headers: admin,
-    body: JSON.stringify({
-      name: 'unknown', base_url: 'https://x.example/v1', auth_kind: 'none',
-      plugin_id: 'no-such-adapter', enabled: true, allow_private: false, models: [],
-    }),
-  });
-  assert.equal(unknown.status, 400);
-  assert.equal((await unknown.json()).error.code, 'PLUGIN_NOT_AVAILABLE');
-  pass('an unknown plugin id is refused instead of falling back');
+  const bearer = await connect('gemini-aistudio', { auth_kind: 'api_key' });
+  const bearerText = await bearer.text();
+  assert.equal(bearer.status, 201, bearerText);
+  const bearerRow = JSON.parse(bearerText);
+  assert.equal(bearerRow.status, 'unconfigured', JSON.stringify(bearerRow));
+  const bearerCheck = await post(`/provider-connections/${bearerRow.id}/model-check`, { model: 'gemini-2.5-pro' });
+  assert.equal(bearerCheck.status, 422, await bearerCheck.clone().text());
+  assert.equal((await bearerCheck.json()).error.code, 'CONNECTION_CREDENTIAL_MISSING');
+  pass('a credential-free example is ready while a credential-shaped one without a secret is refused at call time');
+
+  // 5. An unknown implementation id is never silently replaced by a fallback:
+  //    the catalogue sync refuses it with a named error.
+  const unknown = await connect('no-such-adapter', { auth_kind: 'none' });
+  const unknownText = await unknown.text();
+  assert.equal(unknown.status, 201, unknownText);
+  const unknownRow = JSON.parse(unknownText);
+  const unknownSync = await post(`/provider-connections/${unknownRow.id}/sync`, {});
+  assert.equal(unknownSync.status, 503, await unknownSync.clone().text());
+  assert.equal((await unknownSync.json()).error.code, 'PLUGIN_NOT_AVAILABLE');
+  pass('an unknown implementation is refused instead of falling back');
 
   console.log(`RESULT ${checks} example plugin checks passed`);
 } finally {
