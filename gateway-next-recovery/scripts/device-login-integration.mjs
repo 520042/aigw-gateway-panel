@@ -393,9 +393,13 @@ try {
     if (child.exitCode === null) {
       const exited = new Promise(resolve => child.once('exit', resolve));
       child.kill();
-      await exited;
+      // Never let a wedged process keep the suite alive after all checks passed.
+      await Promise.race([exited, new Promise(resolve => setTimeout(resolve, 5000))]);
     }
   }
+  // The gateway keeps its mock connections alive; `server.close` waits for
+  // them, so the suite finished every check and then hung until the timeout.
+  platform.closeAllConnections?.();
   await new Promise(resolve => platform.close(resolve));
   await rm(dir, { recursive: true, force: true });
 }

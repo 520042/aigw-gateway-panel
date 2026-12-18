@@ -64,12 +64,12 @@ try {
 
   // --- Both classification axes are present and closed --------------------
   const groups = new Set(list.providers.map(p => p.group));
-  for (const required of ['official', 'sub', 'client', 'free']) {
+  for (const required of ['official', 'sub', 'client', 'charity', 'free']) {
     assert.ok(groups.has(required), `no provider in group ${required}`);
   }
   for (const provider of list.providers) {
-    assert.ok(['official', 'sub', 'client', 'free', 'custom'].includes(provider.group), provider.group);
-    assert.ok(['one_click', 'qr', 'device', 'oauth', 'manual', 'none'].includes(provider.login), provider.login);
+    assert.ok(['official', 'sub', 'client', 'charity', 'free', 'custom'].includes(provider.group), provider.group);
+    assert.ok(['one_click', 'qr', 'device', 'oauth', 'password', 'manual', 'none'].includes(provider.login), provider.login);
   }
   pass('every platform carries a known group and a known login kind');
 
@@ -77,16 +77,27 @@ try {
   // `manual` and `none` must not pretend; a driven flow must carry the parameters
   // it needs, or the console would show a button that cannot start anything.
   for (const provider of list.providers) {
-    const driven = ['device', 'oauth'].includes(provider.login);
+    const driven = ['device', 'oauth', 'qr', 'password'].includes(provider.login);
     if (driven) {
       assert.ok(provider.login_params, `${provider.id} is ${provider.login} without login_params`);
-      assert.ok(provider.login_params.token_endpoint, `${provider.id} has no token endpoint`);
+      // A direct-callback flow (Trae) receives the credential on the loopback
+      // redirect itself; declaring a token endpoint there would send a refresh
+      // token to a URL that does not exist, so `token_direct_callback` is the
+      // explicit exemption (same rule the registry validates).
+      if (provider.login_params.token_direct_callback !== true) {
+        assert.ok(provider.login_params.token_endpoint, `${provider.id} has no token endpoint`);
+      }
     }
     if (provider.login === 'none') {
-      assert.equal(provider.group, 'free', `${provider.id} is credential-free but not a free lane`);
+      // The registry's own invariant: a credential-free platform must not offer
+      // a sign-in path at all (no params, no login page). It may still be a
+      // `client` platform whose adapter obtains an ephemeral session per request
+      // (apk-metaso).
+      assert.ok(!provider.login_params, `${provider.id} is credential-free but declares login params`);
+      assert.ok(!provider.login_url, `${provider.id} is credential-free but offers a sign-in page`);
     }
   }
-  pass('a driven login ships its parameters; a credential-free lane is a free lane');
+  pass('a driven login ships its parameters; a credential-free lane offers no sign-in path');
 
   // --- Device poll semantics are declared, not assumed --------------------
   // Qoder answers 404 to mean "keep waiting" and MiniMax answers 400; a single
@@ -112,7 +123,7 @@ try {
 
   // --- Group counts come from the server, in display order ----------------
   const counts = (await api('/providers/groups')).value;
-  assert.deepEqual(counts.map(c => c.group), ['official', 'sub', 'client', 'free', 'custom']);
+  assert.deepEqual(counts.map(c => c.group), ['official', 'sub', 'client', 'charity', 'free', 'custom']);
   const total = counts.reduce((sum, c) => sum + c.count, 0);
   assert.equal(total, list.providers.length, 'group counts disagree with the list');
   pass('group counts match the list and keep empty lanes visible');

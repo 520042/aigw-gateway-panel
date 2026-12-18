@@ -95,6 +95,7 @@ async function writeProvider(base, id, login, extra) {
   await writeFile(join(folder, 'provider.toml'), lines.join('\n') + '\n');
 }
 
+const servers = [];
 try {
   const catalogue = join(dir, 'providers');
   await mkdir(catalogue, { recursive: true });
@@ -108,6 +109,7 @@ try {
   for (const entry of cases) {
     const mock = platform(entry.pending);
     const port = await listen(mock.server);
+    servers.push(mock.server);
     mock.port = port;
     mocks[entry.id] = mock;
     await writeProvider(catalogue, entry.id, 'device', {
@@ -211,6 +213,12 @@ try {
   pass('a manual platform refuses to start a device flow it cannot drive');
 } finally {
   for (const child of children) child.kill();
+  // Close the mock platforms: an open listening socket keeps the Node event
+  // loop alive forever, so the suite used to finish every check and then hang.
+  for (const server of servers) {
+    server.closeAllConnections?.();
+    await new Promise(resolve => server.close(resolve));
+  }
   await rm(dir, { recursive: true, force: true }).catch(() => {});
 }
 
