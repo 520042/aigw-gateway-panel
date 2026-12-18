@@ -12,6 +12,20 @@
 
 ---
 
+## 2026-12-18（测试脚本第三批：全元素爬取工具入库 + monkeycode/qoder 适配当前语义，23/23 通过）
+
+- **改了什么**（仅脚本与 README）：
+  - 新增 `scripts/ui-crawl.mjs`：CDP 全元素点击爬取（v6）。Node 侧维护 seen 集合（key = tag|testid|text|祖先 testid），每步重查 DOM 并点击第一个未见控件；`left===0` 时先重载再判一次（筛选/tab 会把列表缩空）；重载 URL 的 query 放在 `#` 前；弹层截图后按 `drawer-close`/`confirm-cancel`/`prompt-cancel`/Esc 关闭；收集 console error 与 page exception。
+  - `scripts/monkeycode-adapter-integration.mjs`：改为断言 ACP 的 fail-closed —— `502 upstream_requires_user_input`，且 WebSocket 上**没有** `auto-approve`/`user-input` 帧（网关不再替调用者批准远端 agent 动作）。
+  - `scripts/qoder-adapter-integration.mjs`：改为断言身份跳 fail-closed —— `401 upstream_authentication_failed`，loopback mock 未收到 `/api/v1/userinfo`（身份 host 固定 `https://openapi.qoder.sh`，除非登录账号带 `identity_host`）。
+  - `scripts/README.md`：23/23 通过的说明 + `ui-crawl.mjs` 用法。
+- **为什么**：用户要求「每一个元素都要测试」并把爬取沉淀成工具；两个 fixture 的原断言基于旧语义（自动批准、可指向本地身份跳），当前实现刻意 refuse，fixture 必须跟着改，否则永远红。
+- **证据**：
+  - `ui-crawl.mjs` 在 18815 预览副本跑出：providers 253 点击 / 132 弹层；plugins 285 点击 / 131 弹层；modelGroups 109 点击；overview 71；keys 78 / 36；activity 205 / 200；**0 JS 错误**，截图 264 张。
+  - 23 个迁移脚本全量复跑：**23 × EXIT=0**（含 kiro/monkeycode/qoder）。
+  - `node --check` 全过。
+- **剩余**：18 个仍调 `/api/v1/sources` 的脚本要手工迁；`ui-crawl` 会在页面上真的点开关与确认（确认框取消），只能跑临时数据副本。
+
 ## 2026-12-18（测试脚本第二批：console-flows 25 项全过 + 23 个 adapter 脚本机械迁移）
 
 - **改了什么**（仅测试脚本与 README）：

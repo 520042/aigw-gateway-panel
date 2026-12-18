@@ -71,11 +71,24 @@ calling `POST /api/v1/sources` and fail at their first source call by design.
 - 20 of the 23 migrated scripts pass: `accio, autoclaw, cloudcode, commandcode,
   console-gating, coze, deepseek, devin, doubao, glm, joycode, kuku, metaso,
   mimo, opencode, orcaterm, qwen, raccoon-lobster, trae, yuanbao`.
-- Two still fail for adapter-level reasons, not the migration:
-  `monkeycode` (`502 upstream_requires_user_input`: the ACP fixture never sends the
-  user-input event the adapter now insists on), `qoder` (`upstream_authentication_failed`
-  on the identity hop). `kiro` was fixed: a streaming caller now really receives SSE,
-  and the fixture assembles the deltas instead of expecting one JSON body.
+- All 23 now pass. Three needed behaviour updates rather than API changes:
+  `kiro` (a streaming caller really receives SSE now, so the fixture assembles the
+  deltas instead of expecting one JSON body), `monkeycode` (the gateway refuses to
+  send ACP's `auto-approve` on the caller's behalf — the fixture now asserts the
+  `502 upstream_requires_user_input` refusal and that no decision frame is sent),
+  `qoder` (its identity hop is pinned to `https://openapi.qoder.sh` unless a signed-in
+  account supplies `identity_host`, so an offline token fails closed; the COSY
+  signing and envelope decoding stay unverified without a real account).
+
+## ui-crawl.mjs
+
+`ADMIN_TOKEN=<token> BASE=http://127.0.0.1:18815 PAGES=providers,plugins,modelGroups \
+  BUDGET_MS=300000 SHOTS=<dir> node scripts/ui-crawl.mjs` clicks every visible
+control on each page once (buttons, tabs, switches, summaries, selects, checkboxes,
+row menus), screenshots every dialog/drawer/menu it opens and dismisses it, and
+prints one JSON line per page plus console-error / page-exception counts. Reloads a
+page whenever a click empties the list (filters, tabs). Only run it against a
+throwaway copy of a data directory.
 - 18 scripts still reference the retired API (`account-pool, adjust, auth-shapes,
   codex-cline, cookie-auth, device-login, endpoint-probe, import-sources,
   plugin, reverse-proxy, signing, snapshot, ...`); they need a manual pass
