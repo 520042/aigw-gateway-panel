@@ -21,9 +21,9 @@
   - 数据卫生：第一轮在已经被上一轮爬虫点坏的数据上跑（34 连接全停用、17/18 密钥停用、49/55 插件停用，overview/activity 元素塌缩）；改为每次从健康副本重跑（启用连接/密钥/分组、每包启用最新版）后，原始 ui-crawl 基线（providers 253/plugins 285/modelGroups 109/keys 78/activity 205）复现。
 - **证据**（隔离副本 18840，`--provider-dir examples/providers --plugin-dir examples/plugins`）：
   - 逐页：overview 8 点击/0 弹层；providers 254/132；plugins 369/156；modelGroups 114/0；keys 77/36；activity 206/200。合计 **1028 点击 / 524 弹层 / 0 console error / 0 exception / remainingUnseen 全 0**，1028 张截图（`%TEMP%/gw-walk3-shots`，64MB）。
-  - 目检抽样（ViewImage）：概览 KPI+流水线、添加连接抽屉（160 平台/分类计数正确）、连接详情（模型检测列表）、连接账号面板+更多菜单、已安装/发现/Agent 三 tab、插件详情抽屉（加载态）、路由组+freed 组与新建组表单/导入/模板/开关、访问密钥页、轮换提示、删除确认弹窗、请求详情弹窗（结果/尝试 list）、高级：原包自定义实现表单 —— 无溢出、无遮挡、无错位、无乱码。
+  - 目检抽样（ViewImage）：概览 KPI+流水线、添加连接抽屉（160 平台/分类计数正确）、连接详情（模型检测列表）、连接账号面板+更多菜单、已安装/发现/Agent 三 tab、插件详情抽屉（加载态）、路由组与管理组（steady）+ 新建组表单/导入/模板/开关、访问密钥页、轮换提示、删除确认弹窗、请求详情弹窗（结果/尝试 list）、高级：原包自定义实现表单 —— 无溢出、无遮挡、无错位、无乱码。
   - `ui-audit` 健康数据 390×844 与 1440×900 仍 PASS。
-- **剩余**：Linux/容器实机验收；Linux 冒烟未跑。
+- **剩余**：Linux/容器实机验收（本机无 docker、WSL 未装内核）。
 
 ---
 
