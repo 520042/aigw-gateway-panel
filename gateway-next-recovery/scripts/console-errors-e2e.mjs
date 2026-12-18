@@ -213,6 +213,10 @@ onEvent = message => {
     // `net::ERR_ABORTED` is what a cancelled navigation or a deliberately closed
     // request looks like; it is not a defect.
     if (/ERR_ABORTED/.test(errorText ?? '')) return;
+    // A remote plugin logo is third-party decoration: the console falls back to an
+    // initials tile on `onError`. Chrome refusing to load it for a cross-origin
+    // reason (ORB / access denied) is an environment fact, not a console defect.
+    if (type === 'Image' && /ERR_ACCESS_DENIED|ERR_BLOCKED_BY_ORB|ERR_BLOCKED_BY_RESPONSE/.test(errorText ?? '')) return;
     findings.push({ where, kind: 'network failed', text: `${type} ${errorText}`.slice(0, 300) });
   }
 };
@@ -228,7 +232,8 @@ await evaluate(`sessionStorage.setItem('gateway.console.admin', ${JSON.stringify
 
 const PAGES = [
   ['overview', '#overview'],
-  ['sources', '#sources'],
+  ['providers', '#providers'],
+  ['plugins', '#plugins'],
   ['modelGroups', '#modelGroups'],
   ['keys', '#keys'],
   ['activity', '#activity'],
@@ -259,33 +264,67 @@ for (const [name, hash] of PAGES) {
 
 // Drawers: opened through the controls, because a hidden component that mounts on
 // open is where the interesting warnings live (keys, duplicate ids, missing props).
-const DRAWERS = [
-  ['drawer-picker', `#sources`, '[data-testid="source-add"]'],
-  ['drawer-custom', `#sources`, null],
-];
+async function waitFor(selector, attempts = 40) {
+  for (let i = 0; i < attempts; i++) {
+    if (await evaluate(`Boolean(document.querySelector(${JSON.stringify(selector)}))`).catch(() => false)) return true;
+    await sleep(250);
+  }
+  return false;
+}
+async function openPage(hash, opener) {
+  await send('Page.navigate', { url: `http://127.0.0.1:${port}/app/?p=drawers${hash}` });
+  for (let attempt = 0; attempt < 30; attempt++) {
+    if (await evaluate(`Boolean(document.querySelector('.app-shell'))`).catch(() => false)) break;
+    await sleep(250);
+  }
+  return waitFor(opener);
+}
+async function closeDrawer() {
+  await evaluate(`(() => { for (const p of document.querySelectorAll('.drawer')) p.querySelector('[data-testid="drawer-close"]')?.click(); return null; })()`);
+  await sleep(500);
+}
+
+await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
 where = 'drawers';
 let before = findings.length;
-await send('Page.navigate', { url: `http://127.0.0.1:${port}/app/?p=drawers#sources` });
-for (let attempt = 0; attempt < 30; attempt++) {
-  if (await evaluate(`Boolean(document.querySelector('[data-testid="source-add"]'))`).catch(() => false)) break;
-  await sleep(250);
+let drawerFailures = 0;
+const steps = [];
+if (await openPage('#providers', '[data-testid="provider-new"]')) {
+  await evaluate(`document.querySelector('[data-testid="provider-new"]').click()`);
+  steps.push(['21-drawer-add-connection', await waitFor('[data-testid="add-connection-group-all"]', 20)]);
+  await shoot('21-drawer-add-connection');
+  if (steps.at(-1)[1] && await evaluate(`Boolean(document.querySelector('[data-testid="add-connection-custom"]'))`)) {
+    await evaluate(`document.querySelector('[data-testid="add-connection-custom"]').click()`);
+    steps.push(['22-drawer-add-custom', await waitFor('[data-testid="add-connection-custom-form"]', 20)]);
+    await shoot('22-drawer-add-custom');
+  }
+  await closeDrawer();
+} else {
+  steps.push(['21-drawer-add-connection', false]);
 }
-await evaluate(`document.querySelector('[data-testid="source-add"]').click()`);
-await sleep(900);
-await shoot('21-drawer-picker');
-if (await evaluate(`Boolean(document.querySelector('[data-testid="drawer-custom"]'))`)) {
-  await evaluate(`document.querySelector('[data-testid="drawer-custom"]').click()`);
-  await sleep(900);
-  await shoot('22-drawer-custom');
+if (await openPage('#plugins', '[data-testid^="plugin-open-"]')) {
+  await evaluate(`document.querySelector('[data-testid^="plugin-open-"]').click()`);
+  steps.push(['23-drawer-plugin-detail', await waitFor('[data-testid="plugin-detail"]', 24)]);
+  await shoot('23-drawer-plugin-detail');
+  await closeDrawer();
+} else {
+  steps.push(['23-drawer-plugin-detail', false]);
+}
+for (const [name, opened] of steps) {
+  if (!opened) {
+    drawerFailures++;
+    console.log(`  FAIL ${name}: did not open (an unopened drawer is an untested surface)`);
+  }
 }
 const drawerFindings = findings.slice(before);
 if (drawerFindings.length === 0) {
   console.log('  ok   drawers: nothing logged');
 } else {
-  failures++;
+  drawerFailures++;
   console.log(`  FAIL drawers: ${drawerFindings.length} console finding(s)`);
   for (const item of drawerFindings.slice(0, 6)) console.log(`         ${item.kind}: ${item.text}`);
 }
+failures += drawerFailures;
 
 // ── Prove the monitor can fail ───────────────────────────────────────────────
 // A green run only means it started. Inject each of the three shapes it exists to
@@ -320,7 +359,7 @@ where = 'tunnel';
 before = findings.length;
 const tunnelHost = args.get('tunnel');
 if (tunnelHost) {
-  await send('Page.navigate', { url: `${tunnelHost}/app/#sources` });
+  await send('Page.navigate', { url: `${tunnelHost}/app/#providers` });
   for (let attempt = 0; attempt < 30; attempt++) {
     if (await evaluate(`Boolean(document.querySelector('.app-shell'))`).catch(() => false)) break;
     await sleep(250);

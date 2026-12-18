@@ -1,23 +1,24 @@
 #!/usr/bin/env bash
 # One command for every browser-driven test in this repo.
 #
-#   ./scripts/ui-e2e-all.sh [gateway-port]
+#   GATEWAY_ADMIN_TOKEN=<token> ./scripts/ui-e2e-all.sh [gateway-port]
 #
 # What it runs, and what each layer catches:
 #
-#   ui-audit.mjs             geometry: overflow / covered / sibling overlap on five
-#                            pages and four drawers, at three viewports
-#   login-drawer-audit.mjs   the login drawer's loopback hint: same probes, but in a
-#                            drawer that has to be opened and started first
-#   login-paste-e2e.mjs      real keyboard/mouse input on the pasted-callback form:
-#                            did the text arrive, did the request carry the whole URL,
-#                            did errors surface, did a duplicate get reported
-#   console-flows-e2e.mjs    write paths: key creation (one-time secret!), custom
-#                            endpoint's three fields, invalid endpoint, password
-#                            login, oauth code paste
-#   remaining-flows-e2e.mjs  model route save/delete and the three login windows
-#   console-errors-e2e.mjs   what the page *complained about* while doing all of the
-#                            above — console.error / uncaught / 5xx
+#   ui-audit.mjs             geometry: overflow / covered / sibling overlap on the
+#                            six pages and the three drawers of the Provider-era
+#                            console, at 390x844 and 1440x900
+#   console-errors-e2e.mjs   what the page *complained about* while mounting every
+#                            page and opening the drawers — console.error /
+#                            uncaught / 5xx / broken requests
+#   console-flows-e2e.mjs    write paths through real CDP input events: key
+#                            creation (one-time secret!), add-connection drawer's
+#                            custom endpoint form, password login, oauth code paste
+#   ui-crawl.mjs (opt-in)    clicks every visible control on the six pages once
+#                            and screenshots every dialog/drawer it opens. Slow
+#                            (minutes) and it really toggles switches, so it is
+#                            off by default: set UI_E2E_CRAWL=1 against a throwaway
+#                            data directory.
 #
 # The suites are separate on purpose: a failing layer says what kind of defect it
 # is. A geometry failure is not the same diagnosis as a swallowed error.
@@ -62,21 +63,19 @@ run() {
   fi
 }
 
-# The default 390x844 pass is the one the operator's phone uses. The other viewports
-# are covered by the viewports section of login-paste-e2e and by ui-audit itself.
+# The default 390x844 pass is the one the operator's phone uses; the desktop pass
+# catches row/table overflows that collapse below 760px.
 run "ui-audit (390x844)" node scripts/ui-audit.mjs --port "$PORT" --token "$TOKEN" \
-  --width 390 --height 844 --path '#sources' --all-states
-run "login-drawer-audit" node scripts/login-drawer-audit.mjs --port "$PORT" --token "$TOKEN"
-run "login-paste-e2e" node scripts/login-paste-e2e.mjs --port "$PORT" --token "$TOKEN" --shots "$SHOTS"
-run "console-flows-e2e" node scripts/console-flows-e2e.mjs --port "$PORT" --token "$TOKEN" --shots "$SHOTS"
-run "remaining-flows-e2e" node scripts/remaining-flows-e2e.mjs --port "$PORT" --token "$TOKEN" --shots "$SHOTS"
+  --width 390 --height 844
+run "ui-audit (1440x900)" node scripts/ui-audit.mjs --port "$PORT" --token "$TOKEN" \
+  --width 1440 --height 900
 run "console-errors-e2e" node scripts/console-errors-e2e.mjs --port "$PORT" --token "$TOKEN" --shots "$SHOTS" ${TUNNEL:+--tunnel "$TUNNEL"}
-# The two suites that guard the "free" group and the per-model test: folding,
-# add/remove/reorder, the heading test button, latency, and the three honest
-# outcomes of a failed test. Listed last because they read the real collected
-# catalogue, not just the console's chrome.
-run "free-group-e2e" node scripts/free-group-e2e.mjs --port "$PORT" --token "$TOKEN" --shots "$SHOTS"
-run "model-test-e2e" node scripts/model-test-e2e.mjs --port "$PORT" --token "$TOKEN" --shots "$SHOTS"
+run "console-flows-e2e" node scripts/console-flows-e2e.mjs --port "$PORT" --token "$TOKEN" --shots "$SHOTS"
+if [ "${UI_E2E_CRAWL:-0}" = "1" ]; then
+  run "ui-crawl" env ADMIN_TOKEN="$TOKEN" BASE="http://127.0.0.1:$PORT" SHOTS="$SHOTS" \
+    PAGES=overview,providers,plugins,modelGroups,keys,activity BUDGET_MS="${UI_E2E_CRAWL_BUDGET_MS:-420000}" \
+    node scripts/ui-crawl.mjs
+fi
 
 # A manifest next to the screenshots. Without it a green run produces a pile of PNGs
 # with no record of which suite made them or on what date — which is exactly how an
@@ -89,14 +88,12 @@ run "model-test-e2e" node scripts/model-test-e2e.mjs --port "$PORT" --token "$TO
   echo "result: $FAILED suite(s) failed"
   echo
   echo "## Suites"
-  echo "- ui-audit (390x844): overflow / covered / sibling overlap, 5 pages + 4 drawers"
-  echo "- login-drawer-audit: three viewports, loopback hint geometry"
-  echo "- login-paste-e2e: real typing + submit + refusal, three viewports"
+  echo "- ui-audit (390x844 + 1440x900): overflow / covered / sibling overlap, 6 pages + 3 drawers"
+  echo "- console-errors-e2e: console.error / uncaught / 5xx on 6 pages + drawers + tunnel"
   echo "- console-flows-e2e: key creation, custom endpoint, password login, oauth code"
-  echo "- remaining-flows-e2e: model route save/delete, three login windows"
-  echo "- console-errors-e2e: console.error / uncaught / 5xx on 5 pages + drawers + tunnel"
-  echo "- free-group-e2e: fold, per-member up/down/remove, reorder persists"
-  echo "- model-test-e2e: folded model list, heading test, per-model test + latency, disabled sync on fixed catalogues"
+  if [ "${UI_E2E_CRAWL:-0}" = "1" ]; then
+    echo "- ui-crawl: every visible control on 6 pages clicked once, dialogs screenshotted"
+  fi
   echo
   echo "## Screenshots"
   find "$SHOTS" -maxdepth 1 -name '*.png' -printf '%f\n' | sort | while read -r f; do echo "- $f"; done

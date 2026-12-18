@@ -139,8 +139,23 @@ Behaviour notes found while migrating (current semantics):
   create time; the refusal surfaces on the first call/sync as
   `503 PLUGIN_NOT_AVAILABLE`.
 
-Still stale (console-era legacy drivers, not API fixtures): `ui-audit.mjs`,
-`login-drawer-audit.mjs`, `login-paste-e2e.mjs`, `model-test-e2e.mjs`,
-`remaining-flows-e2e.mjs`, `ui-e2e-all.sh` target the retired Sources UI;
-`create-sources-from-main.py` / `test-account-model-sync.py` are one-off
-util scripts against `/sources`.
+## Console-era drivers (2026-12-18, same night)
+
+`ui-audit.mjs` and `console-errors-e2e.mjs` were re-based on the current
+Provider-era console: six pages (`#overview`, `#providers`, `#plugins`,
+`#modelGroups`, `#keys`, `#activity`) and three drawers (Add-connection picker,
+Add-connection custom form, Plugin detail) opened by their own test ids
+(`provider-new`, `add-connection-custom`, `plugin-open-*`), with the opener
+polled until the page's data has loaded. `ui-audit` now also skips the
+`group-avatars` stack (22px circles overlapping by -4px on purpose).
+
+`ui-e2e-all.sh` runs the current set: `ui-audit` at 390x844 and 1440x900,
+`console-errors-e2e` (+ optional tunnel), `console-flows-e2e`, and `ui-crawl`
+when `UI_E2E_CRAWL=1`.
+
+Retired (drove the removed Sources UI / free-group UI, superseded by the four
+suites above): `login-drawer-audit.mjs`, `login-paste-e2e.mjs`,
+`model-test-e2e.mjs`, `remaining-flows-e2e.mjs`, `free-group-e2e.mjs`; and the
+one-off utilities `create-sources-from-main.py` /
+`test-account-model-sync.py`. `ui-probes.mjs` stays as the shared probe library.
+
