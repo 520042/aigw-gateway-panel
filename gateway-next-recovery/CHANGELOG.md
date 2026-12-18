@@ -12,6 +12,21 @@
 
 ---
 
+## 2026-12-18（B2 续：5 个三入口/流式回环脚本迁到 Provider connections，61 项检查全过）
+
+- **改了什么**（只改测试脚本与 `scripts/README.md`，产品代码未动）：
+  - `scripts/integration.mjs`：建源改 `POST /api/v1/provider-connections`（`first_party` + `openai-compatible` + `api_key`），sync 改 `/provider-connections/:id/sync`；SSRF 断言改为「创建接受 URL、调用时拒绝」；「换上游要重填密钥」改为「PATCH 未知字段必须拒绝」。
+  - `scripts/anthropic-integration.mjs`：同上建连接，模型统一用 `conv-model@<id>`。
+  - `scripts/aggregate-integration.mjs`：建连接指向 `client-relay-v2` 实现（其 descriptor 声明 `streaming_only`），模型用 `mock-model@<id>`。
+  - `scripts/request-map-integration.mjs`：建连接指向 `mapped-vendor` 实现（带 `protocol_profile.request_fields` 映射），sync 走连接端点。
+  - `scripts/routes-integration.mjs`：两条连接替代两个源；`PUT /sources/:id`（改模型 / 启停）改为 `PATCH /provider-connections/:id {enabled}`；路由别名目标用连接 id。
+  - `scripts/README.md`：新增「Migrated entry / streaming set (2026-12-18)」章节，列 5 个脚本的检查数与迁移中确认的当前语义。
+- **为什么**：B2 首轮跑这 5 个脚本全部卡在 `POST /api/v1/sources` → `410 LEGACY_SOURCES_RETIRED`（脚本腐坏）。不迁就等于 Anthropic 入口转换、流聚合截断、请求字段映射、显式路由的「独立二进制回环」覆盖全空。
+- **证据**（同一份 `D:/gw-target/.../debug/gatewayd.exe`，逐个独立临时 data + loopback fixture）：
+  - `integration.mjs` **32** 项、`anthropic-integration.mjs` **5** 项、`aggregate-integration.mjs` **7** 项、`request-map-integration.mjs` **4** 项、`routes-integration.mjs` **13** 项，合计 **61** 项全过，5 个 EXIT=0；`node --check` 全过。
+  - 迁移中确认的当前语义（已写入 README，不是回归）：显式形式只认 `model@pc_...`，`alias@pc_...` 报 `MODEL_NOT_FOUND`；路由指向不存在连接是 `400 INVALID_MODEL_ROUTE`（不是 404）；`PATCH` 未知字段是 `422`；连接创建接受任意 http(s) URL，SSRF 在调用时拦截；连接模型清单只能由 sync 写入，`PATCH` 只能切 `enabled` 等字段。
+- **剩余**：`scripts/` 下仍有 **42** 个脚本（各平台 adapter / 登录 fixture）引用已退役的 `POST /api/v1/sources`，会在第一个 source 调用处失败；要全部恢复需逐个按连接模型重写。
+
 ## 2026-12-18（B2 三入口 + 流式回环；修 `--demo` 重启后演示连接指向死端口）
 
 - **改了什么**：

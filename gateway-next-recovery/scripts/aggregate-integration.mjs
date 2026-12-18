@@ -127,19 +127,23 @@ try {
     return { status: r.status, value };
   };
 
-  // Onboard the streaming-only upstream with the v2 relay manifest.
-  const source = await api('/sources', 'POST', {
-    name: 'streaming-only mock',
+  // Onboard the streaming-only upstream: its implementation is the relay
+  // manifest whose descriptor declares `streaming_only`.
+  const source = await api('/provider-connections', 'POST', {
+    provider_id: 'streaming-only-local',
+    display_name: 'streaming-only mock',
+    implementation_kind: 'first_party',
+    implementation_id: 'client-relay-v2',
     base_url: `http://127.0.0.1:${upstreamPort}/v2`,
-    auth_kind: 'bearer',
-    plugin_id: 'client-relay-v2',
+    auth_kind: 'api_key',
+    capabilities: ['chat', 'stream', 'models'],
     enabled: true,
     allow_private: true,
     models: ['mock-model'],
     secret: 'mock-token-' + randomBytes(8).toString('hex'),
-    clear_secret: false,
   });
   assert.equal(source.status, 201, JSON.stringify(source.value));
+  const model = `mock-model@${source.value.id}`;
 
   const key = await api('/keys', 'POST', { label: 'aggregate' });
   assert.equal(key.status, 201, JSON.stringify(key.value));
@@ -157,21 +161,21 @@ try {
 
   // 1. Frames then a clean EOF is a truncated answer, not a success.
   mode = 'truncated-then-eof';
-  const truncated = await chat({ model: 'mock-model', messages });
+  const truncated = await chat({ model, messages });
   assert.equal(truncated.status, 502, JSON.stringify(truncated.value));
   assert.equal(truncated.value.error.code, 'STREAM_TRUNCATED');
   pass('a stream that ends without a terminal signal is refused, not returned');
 
   // 2. An empty finish_reason is "not finished yet", not completion.
   mode = 'empty-reason-then-eof';
-  const emptyReason = await chat({ model: 'mock-model', messages });
+  const emptyReason = await chat({ model, messages });
   assert.equal(emptyReason.status, 502, JSON.stringify(emptyReason.value));
   assert.equal(emptyReason.value.error.code, 'STREAM_TRUNCATED');
   pass('an empty finish_reason does not count as completion');
 
   // 3. The [DONE] sentinel alone completes the answer.
   mode = 'done-sentinel';
-  const done = await chat({ model: 'mock-model', messages });
+  const done = await chat({ model, messages });
   assert.equal(done.status, 200, JSON.stringify(done.value));
   assert.equal(done.value.choices[0].message.content, 'complete answer');
   assert.equal(done.value.choices[0].finish_reason, 'stop');
@@ -179,14 +183,14 @@ try {
 
   // 4. So does a non-empty finish_reason.
   mode = 'finish-reason';
-  const reasoned = await chat({ model: 'mock-model', messages });
+  const reasoned = await chat({ model, messages });
   assert.equal(reasoned.status, 200, JSON.stringify(reasoned.value));
   assert.equal(reasoned.value.choices[0].finish_reason, 'stop');
   pass('a non-empty finish_reason produces one complete response');
 
   // 5. Many small deltas cannot exceed the aggregate ceiling.
   mode = 'oversized';
-  const oversized = await chat({ model: 'mock-model', messages });
+  const oversized = await chat({ model, messages });
   assert.equal(oversized.status, 502, JSON.stringify(oversized.value));
   assert.equal(oversized.value.error.code, 'AGGREGATE_TOO_LARGE');
   pass('the sum of many small deltas is bounded');
@@ -196,7 +200,7 @@ try {
   const anthropic = await fetch(base + '/v1/messages', {
     method: 'POST',
     headers: { ...bearer, 'x-api-key': key.value.token, 'anthropic-version': '2023-06-01' },
-    body: JSON.stringify({ model: 'mock-model', max_tokens: 64, messages }),
+    body: JSON.stringify({ model, max_tokens: 64, messages }),
   });
   const anthropicBody = await anthropic.json();
   assert.equal(anthropic.status, 502, JSON.stringify(anthropicBody));
@@ -208,7 +212,7 @@ try {
   const anthropicOk = await fetch(base + '/v1/messages', {
     method: 'POST',
     headers: { ...bearer, 'x-api-key': key.value.token, 'anthropic-version': '2023-06-01' },
-    body: JSON.stringify({ model: 'mock-model', max_tokens: 64, messages }),
+    body: JSON.stringify({ model, max_tokens: 64, messages }),
   });
   const anthropicOkBody = await anthropicOk.json();
   assert.equal(anthropicOk.status, 200, JSON.stringify(anthropicOkBody));

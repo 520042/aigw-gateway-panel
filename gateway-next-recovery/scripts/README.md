@@ -25,3 +25,32 @@ For M0, run `node scripts/provider-model-check-integration.mjs <fresh-gatewayd-e
 For O3, run `node scripts/tool-usage-integration.mjs <fresh-gatewayd-executable>`. Its loopback upstream answers one tool call with fixed usage; the script checks that Chat, Messages and Responses all transport the call and record the usage, and that no tool is ever executed or re-sent.
 
 For M3, run `node scripts/response-map-integration.mjs <fresh-gatewayd-executable>`. This creates a temporary descriptor and Provider connections, then checks mapped Chat, Messages and Responses results, invalid replies, unmapped JSON, unchanged SSE, and journal usage. It owns its loopback listeners and deletes its temporary data on exit.
+## Migrated entry / streaming set (2026-12-18)
+
+These five now create Provider connections instead of retired Sources, and each
+passes against a fresh `gatewayd` build:
+
+| Script | Checks | What it proves |
+|---|---|---|
+| `integration.mjs` | 32 | Connection CRUD, SSRF (metadata refused at call time), stream/error/truncation semantics, tool transport, cancel record, key lifecycle, restart durability, DB stores no secrets |
+| `anthropic-integration.mjs` | 5 | Anthropic Messages in → OpenAI-shaped upstream → Anthropic out, JSON + SSE + tool_use/tool_result, unsupported fields rejected |
+| `aggregate-integration.mjs` | 7 | `streaming_only` implementation aggregates for a non-stream client; truncated/empty-finish/oversized streams refuse; Anthropic entry behaves the same |
+| `request-map-integration.mjs` | 4 | `protocol_profile.request_fields` rename/fixed slots reach the upstream; sync keeps its own path; a nested-path map is skipped, not executed |
+| `routes-integration.mjs` | 13 | Ambiguity fails closed, alias routes + usage, explicit `model@pc_...` beats aliases, chains fail over, exhausted chain is 409, ghost chains dropped |
+
+Behaviour notes recorded while migrating (current semantics, not regressions):
+
+- The explicit form is `model@pc_...` only. `alias@pc_...` is a model lookup and
+  answers `MODEL_NOT_FOUND`; call the bare alias instead.
+- A route whose `source_id` names an unknown connection is refused with `400`
+  (`INVALID_MODEL_ROUTE`), not `404`.
+- `PATCH` with an unknown field is `422` (serde `deny_unknown_fields`), not `400`.
+- A connection accepts any `http(s)` base URL; the SSRF policy (link-local /
+  metadata ranges) is enforced when a call is made, so the failure surfaces as an
+  upstream error rather than at create time.
+- Connection model lists are filled by `sync`; `PATCH` can only toggle
+  `enabled` (plus credential/capability fields), so "the target lost its model"
+  is simulated by disabling the connection.
+
+Still stale: 42 other scripts under `scripts/` (adapter and login fixtures) keep
+calling `POST /api/v1/sources` and fail at their first source call by design.
