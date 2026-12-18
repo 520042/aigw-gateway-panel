@@ -71,9 +71,11 @@ calling `POST /api/v1/sources` and fail at their first source call by design.
 - 20 of the 23 migrated scripts pass: `accio, autoclaw, cloudcode, commandcode,
   console-gating, coze, deepseek, devin, doubao, glm, joycode, kuku, metaso,
   mimo, opencode, orcaterm, qwen, raccoon-lobster, trae, yuanbao`.
-- Three still fail for adapter-level reasons, not the migration:
-  `kiro` (fixture parses a chunk as JSON without stripping `data:`),
-  `monkeycode` (hangs closing its upstream), `qoder` (401 on the identity hop).
+- Two still fail for adapter-level reasons, not the migration:
+  `monkeycode` (`502 upstream_requires_user_input`: the ACP fixture never sends the
+  user-input event the adapter now insists on), `qoder` (`upstream_authentication_failed`
+  on the identity hop). `kiro` was fixed: a streaming caller now really receives SSE,
+  and the fixture assembles the deltas instead of expecting one JSON body.
 - 18 scripts still reference the retired API (`account-pool, adjust, auth-shapes,
   codex-cline, cookie-auth, device-login, endpoint-probe, import-sources,
   plugin, reverse-proxy, signing, snapshot, ...`); they need a manual pass

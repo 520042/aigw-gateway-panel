@@ -218,6 +218,12 @@ try {
       await exited;
     }
   }
-  await new Promise(resolve => upstream.close(resolve));
+  // The gateway keeps its upstream socket alive for a while after the reply, so a
+  // plain `close()` never fires. Drop the idle sockets before waiting on it.
+  upstream.closeAllConnections?.();
+  await Promise.race([
+    new Promise(resolve => upstream.close(resolve)),
+    new Promise(resolve => setTimeout(resolve, 2000)),
+  ]);
   await rm(dir, { recursive: true, force: true });
 }
