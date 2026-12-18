@@ -89,7 +89,58 @@ row menus), screenshots every dialog/drawer/menu it opens and dismisses it, and
 prints one JSON line per page plus console-error / page-exception counts. Reloads a
 page whenever a click empties the list (filters, tabs). Only run it against a
 throwaway copy of a data directory.
-- 18 scripts still reference the retired API (`account-pool, adjust, auth-shapes,
-  codex-cline, cookie-auth, device-login, endpoint-probe, import-sources,
-  plugin, reverse-proxy, signing, snapshot, ...`); they need a manual pass
-  because they combine create with PUT/DELETE/sync or legacy import helpers.
+- The 18 scripts listed here were handled in the third batch below.
+
+## Third migration batch (2026-12-18, night)
+
+All API-level integration scripts now run against Provider connections; none
+calls the retired `/api/v1/sources` surface any more. Pass a freshly built
+`gatewayd` executable as the first argument.
+
+| Script | Checks | What it proves now |
+|---|---:|---|
+| `cookie-auth-integration.mjs` | 4 | cookie transcript accepted as a credential; sync + chat carry it verbatim; a transcript with CRLF is stored but refused at use (`400 source_secret_invalid`) |
+| `codex-cline-integration.mjs` | 4 | codex/cline pass-through; `model-check` is a real chat probe and never trusts `/models` |
+| `signing-integration.mjs` | 4 | manifest signing recipe verified by the mock upstream on sync and chat |
+| `reverse-proxy-integration.mjs` | 5 | declarative reverse-proxy manifest: custom paths + `X-Api-Key` on sync and chat |
+| `auth-shapes-integration.mjs` | 11 | Basic auth from `key:secret`, fixed manifest headers, regenerated trace header, WorkBuddy header family, intl site via `X-Domain`; a failed catalogue sync keeps the declared models routable (`502 upstream_invalid_response`) |
+| `plugin-integration.mjs` | 13 | schema/profile metadata; unsupported runtime/chat/schema refused before upstream I/O; missing credential → `unconfigured` then `422 CONNECTION_CREDENTIAL_MISSING`; custom path + header placement; sync + model-check; omitted secret preserved by PATCH; implementation immutable (PATCH unknown field 422); `no-stream`/`no-tools` refused before upstream I/O |
+| `plugin-identity-integration.mjs` | 4 | manifest edits take effect after restart (cosmetic edit keeps the path, `chat_path` edit moves it, no stale cached identity); second gateway on one data dir refused |
+| `snapshot-integration.mjs` | 1 | an in-flight attempt is never retried with a newly bound account token, and never sends it to the old address |
+| `subscription-integration.mjs` | 10 | OAuth subscription account: refresh, connection via `credential_ref`, sync, chat, single-flight concurrent refresh (needs separate TCP connections), 401 refresh-once, revoked grant → re-login, restart, expired static token refused, enabled connection blocks account deletion (disabling releases it) |
+| `device-login-integration.mjs` | 15 | WorkBuddy device login through to connection → catalogue → `/v1/models` → chat → restart; unbound login reports `model_sync: unavailable / NO_PROVIDER_CONNECTION`; Cline device + register exchange |
+| `account-pool-integration.mjs` | 4 | replaces the retired per-source account pool: one account per connection, an ordered group rotates on 429, the cooled member is skipped, restart keeps the group |
+| `examples-integration.mjs` | 5 | shipped example manifests all parse/runnable/profile-correct; credential-free example is `ready`, credential-shaped without secret is `unconfigured` and refused at call time; unknown implementation fails sync with `503 PLUGIN_NOT_AVAILABLE` |
+
+Retired (the feature itself was removed in G6 — nothing to test):
+`adjust-integration.mjs` (per-source request adjustments; the nearest live
+mechanism is a manifest's `protocol_profile.request_fields`, covered by
+`request-map-integration.mjs`), `endpoint-probe-integration.mjs` (probe routes
+410), `verification-integration.mjs` (batch verification worker; single-model
+`model-check` covered by `provider-model-check-integration.mjs`),
+`import-sources.mjs` (bulk import of `examples/sources/tier-a.json`, a retired
+source concept).
+
+Behaviour notes found while migrating (current semantics):
+
+- `model-check` is non-streaming (`stream:false`) and needs a JSON completion
+  with non-empty text; a mock that always answers SSE makes it `failed`
+  (`UNEXPECTED_CONTENT_TYPE`).
+- A failed catalogue sync (`502 upstream_invalid_response` etc.) keeps the
+  connection's last-good / declared models; it never empties the catalogue.
+- A connection's `credential_ref` cannot be cleared by PATCH (`""` / `null`
+  both mean "keep existing"); the account is released by disabling the
+  connection and then deleting the subscription, which clears the reference.
+- Concurrent manual refreshes are only coalesced while their version snapshot
+  predates the winner's write; pooled keep-alive fetch can serialize them into
+  sequential refreshes. The single-flight check opens a fresh TCP connection
+  per request.
+- `POST /provider-connections` does not require the implementation to exist at
+  create time; the refusal surfaces on the first call/sync as
+  `503 PLUGIN_NOT_AVAILABLE`.
+
+Still stale (console-era legacy drivers, not API fixtures): `ui-audit.mjs`,
+`login-drawer-audit.mjs`, `login-paste-e2e.mjs`, `model-test-e2e.mjs`,
+`remaining-flows-e2e.mjs`, `ui-e2e-all.sh` target the retired Sources UI;
+`create-sources-from-main.py` / `test-account-model-sync.py` are one-off
+util scripts against `/sources`.

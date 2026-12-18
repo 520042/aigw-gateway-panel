@@ -5,7 +5,7 @@
 // which is exactly what REQUIREMENTS.md prescribes until real credentials exist.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { createServer } from 'node:http';
+import { createServer, request as httpRequest } from 'node:http';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -138,18 +138,19 @@ try {
   assert.equal(refreshCalls, 1);
   pass('initial authorization renews once and reports active');
 
-  // 3. Link a source, sync its models through the account-backed credential.
-  const source = await call('/sources', 'POST', {
-    name: '订阅来源', base_url: `http://127.0.0.1:${mockPort}/v1`,
-    auth_kind: 'none', models: [], enabled: true, allow_private: true,
+  // 3. A connection bound to the account, then sync its models through the
+  //    account-backed credential.
+  const source = await call('/provider-connections', 'POST', {
+    implementation_kind: 'first_party', capabilities: ['chat', 'stream', 'models', 'tools'],
+    display_name: '订阅来源', provider_id: 'local-fixture', implementation_id: 'openai-compatible',
+    base_url: `http://127.0.0.1:${mockPort}/v1`, auth_kind: 'oauth', credential_ref: id,
+    models: [], enabled: true, allow_private: true,
   });
   assert.equal(source.status, 201, JSON.stringify(source.value));
   const sourceId = source.value.id;
-  const linked = await call(`/sources/${sourceId}/subscription`, 'PUT', { account_id: id });
-  assert.equal(linked.status, 200, JSON.stringify(linked.value));
-  const synced = await call(`/sources/${sourceId}/sync`, 'POST');
+  const synced = await call(`/provider-connections/${sourceId}/sync`, 'POST');
   assert.equal(synced.status, 200, JSON.stringify(synced.value));
-  assert.deepEqual(synced.value.models, ['sub-model']);
+  assert.deepEqual(synced.value.map(m => m.model), ['sub-model']);
   pass('model list rides the subscription credential');
 
   // 4. Client chat through the gateway uses the renewed token.
@@ -169,12 +170,22 @@ try {
   // 5. Concurrent refreshes single-flight: three simultaneous manual refreshes
   //    must produce exactly ONE token request; the waiters reuse the renewal
   //    that happened while they were queued.
+  // Three separate TCP connections so the three requests really run in
+  // parallel: a pooled fetch would serialize them on one keep-alive socket and
+  // turn this into three sequential refreshes.
+  const rawRefresh = () => new Promise((resolve, reject) => {
+    const req = httpRequest(`${base}/api/v1/subscriptions/${id}/refresh`, {
+      method: 'POST', agent: false, headers: { 'x-gateway-admin': token, 'content-type': 'application/json' },
+    }, res => {
+      let text = '';
+      res.on('data', chunk => (text += chunk));
+      res.on('end', () => { let value = null; try { value = text ? JSON.parse(text) : null; } catch { value = text; } resolve({ status: res.statusCode, value }); });
+    });
+    req.on('error', reject);
+    req.end();
+  });
   const before = refreshCalls;
-  const results = await Promise.all([
-    call(`/subscriptions/${id}/refresh`, 'POST'),
-    call(`/subscriptions/${id}/refresh`, 'POST'),
-    call(`/subscriptions/${id}/refresh`, 'POST'),
-  ]);
+  const results = await Promise.all([rawRefresh(), rawRefresh(), rawRefresh()]);
   for (const result of results) {
     assert.equal(result.status, 200, JSON.stringify(result.value));
     assert.ok(['renewed', 'already_fresh'].includes(result.value.outcome));
@@ -235,8 +246,8 @@ try {
   });
   const list = await call('/subscriptions');
   assert.equal(list.value.find(a => a.id === expired.value.id).status, 'expired');
-  const blocked = await call(`/sources/${sourceId}/subscription`, 'PUT', { account_id: expired.value.id });
-  assert.equal(blocked.status, 200);
+  const blocked = await call(`/provider-connections/${sourceId}`, 'PATCH', { credential_ref: expired.value.id });
+  assert.equal(blocked.status, 200, JSON.stringify(blocked.value));
   const refused = await fetch(base + '/v1/chat/completions', {
     method: 'POST',
     headers: { authorization: `Bearer ${key.value.token}`, 'content-type': 'application/json' },
@@ -246,15 +257,19 @@ try {
   assert.equal((await refused.json()).error.code, 'SUBSCRIPTION_EXPIRED');
   pass('expired static credential is listed expired and refused before any upstream call');
 
-  // 10. Linked enabled sources block deletion; unlinking restores it.
-  await call(`/sources/${sourceId}/subscription`, 'PUT', { account_id: id });
+  // 10. An enabled connection blocks deletion; disabling it releases the
+  //     account, and deletion clears the stale reference.
+  await call(`/provider-connections/${sourceId}`, 'PATCH', { credential_ref: id });
   const blockedDelete = await call(`/subscriptions/${id}`, 'DELETE');
   assert.equal(blockedDelete.status, 409);
   assert.equal(blockedDelete.value.error.code, 'SUBSCRIPTION_IN_USE');
-  await call(`/sources/${sourceId}/subscription`, 'PUT', { account_id: null });
+  const disabled = await call(`/provider-connections/${sourceId}`, 'PATCH', { enabled: false });
+  assert.equal(disabled.status, 200, JSON.stringify(disabled.value));
   const deleted = await call(`/subscriptions/${id}`, 'DELETE');
   assert.equal(deleted.status, 204);
-  pass('deletion requires unlinking enabled sources first');
+  const afterDelete = await call(`/provider-connections/${sourceId}`);
+  assert.equal(afterDelete.value.credential_ref, null, JSON.stringify(afterDelete.value));
+  pass('an enabled connection blocks deletion; disabling it releases the account');
 
   console.log(`RESULT ${checks} subscription chain checks passed`);
 } finally {

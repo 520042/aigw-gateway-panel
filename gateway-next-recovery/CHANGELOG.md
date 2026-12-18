@@ -12,6 +12,29 @@
 
 ---
 
+## 2026-12-18（测试脚本第四批：API 级集成脚本全部迁到 Provider connections，退役 4 个失去功能的套件）
+
+- **改了什么**（只改 `scripts/` 与 README/CHANGELOG，产品代码未动）：
+  - 手工迁移 12 个仍打 `/api/v1/sources` 的集成脚本：`cookie-auth`(4)、`codex-cline`(4)、`signing`(4)、`reverse-proxy`(5)、`auth-shapes`(11)、`plugin`(13)、`plugin-identity`(4)、`snapshot`(1)、`subscription`(10)、`device-login`(15)、`account-pool`(4，改写为多连接分组 failover)、`examples-integration`(5)。
+  - 退役并删除 4 个对应功能已在 G6 物理/路由删除的套件：`adjust-integration.mjs`（per-source adjustments，引擎已删）、`endpoint-probe-integration.mjs`（probe 路由 410）、`verification-integration.mjs`（批量验证 worker 不启动）、`import-sources.mjs`（`examples/sources/tier-a.json` 旧来源批量导入）。
+  - `scripts/README.md` 增补「Third migration batch」：逐脚本检查数、对应证明、退役理由与迁移中发现的行为说明。
+- **为什么**：这些脚本仍打退役的 `POST /api/v1/sources`（一律 410 `LEGACY_SOURCES_RETIRED`），永远红，不能当验收证据。
+- **证据**（全部用 `D:/gw-target/x86_64-pc-windows-msvc/debug/gatewayd.exe` 逐个独立运行，EXIT=0）：
+  - 12 个迁移脚本检查数合计 **84**：cookie 4 / codex-cline 4 / signing 4 / reverse-proxy 5 / auth-shapes 11 / plugin 13 / plugin-identity 4 / snapshot 1 / subscription 10 / device-login 15 / account-pool 4 / examples 5。
+  - 新语义（实测，非推断）：
+    - `model-check` 发非流式请求，mock 必须回 JSON completion；回 SSE 时结果是 `failed / UNEXPECTED_CONTENT_TYPE`。
+    - 目录同步失败（如 `502 upstream_invalid_response`）保留已声明的 models，不空目录。
+    - `PATCH /provider-connections/:id` 不能清空 `credential_ref`（`""` 等同省略），解绑靠禁用连接后删订阅账号（删除时清引用）。
+    - 并发手动 refresh 只有在「版本快照早于赢家写入」时才合并；keep-alive 池化的 fetch 会把并发串行化，脚本改用每请求独立 TCP 连接后 3 并发 → 1 次 token 请求。
+    - 未知 implementation 在创建时不拒（201），首次 sync 才报 `503 PLUGIN_NOT_AVAILABLE`。
+    - 无凭据的凭据型连接创建为 `unconfigured`，调用时 `422 CONNECTION_CREDENTIAL_MISSING`（旧 `POST /sources` 是创建时 400 `SECRET_REQUIRED`）。
+- **剩余**：
+  - 非 API 级旧控制台驱动（仍指向退役 Sources UI，`#sources` 已重定向）：`ui-audit.mjs`、`login-drawer-audit.mjs`、`login-paste-e2e.mjs`、`model-test-e2e.mjs`、`remaining-flows-e2e.mjs`、`ui-e2e-all.sh`；一次性工具 `create-sources-from-main.py` / `test-account-model-sync.py`。
+  - 上一轮本地提交 `7625d9b` 与本轮提交因本机代理 `127.0.0.1:7890` 未启动尚未 push 到 origin（newpanel/main 均待推）。
+  - Linux/容器实机验收（无 docker / WSL 内核）仍阻塞。
+
+---
+
 ## 2026-12-18（测试脚本第三批：全元素爬取工具入库 + monkeycode/qoder 适配当前语义，23/23 通过）
 
 - **改了什么**（仅脚本与 README）：

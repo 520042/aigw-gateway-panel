@@ -87,47 +87,46 @@ try {
   let server = await start();
   let call = api(server);
   const payload = {
-    name: 'identity source', base_url: `http://127.0.0.1:${mockPort}/v1`, auth_kind: 'none',
-    plugin_id: 'identity-demo', models: ['fixture-model'], enabled: true, allow_private: true,
+    implementation_kind: 'first_party', capabilities: ['chat', 'stream', 'models', 'tools'],
+    display_name: 'identity connection', provider_id: 'identity-demo', implementation_id: 'identity-demo',
+    base_url: `http://127.0.0.1:${mockPort}/v1`, auth_kind: 'none', models: ['fixture-model'],
+    enabled: true, allow_private: true,
   };
-  let result = await call('/sources', 'POST', payload);
+  const check = id => call(`/provider-connections/${id}/model-check`, 'POST', { model: 'fixture-model' });
+  let result = await call('/provider-connections', 'POST', payload);
   assert.equal(result.status, 201, JSON.stringify(result));
   const id = result.value.id;
-  result = await call(`/sources/${id}/test`, 'POST', { model: 'fixture-model' });
-  assert.equal(result.value.status, 'available');
-  pass('baseline model check becomes available');
+  result = await check(id);
+  assert.equal(result.status, 200, JSON.stringify(result));
+  assert.equal(result.value.outcome, 'available', JSON.stringify(result.value));
+  assert.equal(upstreamHits.at(-1), '/v1/chat/completions');
+  pass('baseline model check becomes available on the manifest path');
 
-  let status;
-  const restartAndReadStatus = async () => {
+  const restart = async () => {
     await stop(server);
     server = await start();
     call = api(server);
-    status = (await call(`/sources/${id}/verification`)).value.checks.find(c => c.model === 'fixture-model').status;
   };
-  // Cosmetic edit: only display text changes.
+
+  // Cosmetic edit: only display text changes. The next check must still use
+  // the same path and keep working.
   await manifest(text => text.replace('"zh-CN" = "OpenAI 兼容"', '"zh-CN" = "改了名字"'));
-  const hitsBeforeCosmetic = upstreamHits.length;
-  await restartAndReadStatus();
-  assert.equal(status, 'available', 'cosmetic edit must not invalidate');
-  assert.equal(upstreamHits.length, hitsBeforeCosmetic, 'restart must not probe upstream');
-  pass('cosmetic manifest change keeps results and never probes');
+  await restart();
+  result = await check(id);
+  assert.equal(result.status, 200, JSON.stringify(result));
+  assert.equal(result.value.outcome, 'available', JSON.stringify(result.value));
+  assert.equal(upstreamHits.at(-1), '/v1/chat/completions', 'a cosmetic edit must not move the path');
+  pass('cosmetic manifest change keeps the execution path');
 
-  // Executable change: chat path moves.
+  // Executable change: chat path moves. A restart must pick the new identity
+  // up without any persisted per-connection state getting in the way.
   await manifest(text => text.replace('chat_path = "chat/completions"', 'chat_path = "v2/chat"'));
-  const hitsBeforeChange = upstreamHits.length;
-  await restartAndReadStatus();
-  assert.equal(status, 'stale', 'execution change must invalidate');
-  assert.equal(upstreamHits.length, hitsBeforeChange, 'invalidation must not probe upstream');
-  pass('execution change invalidates without an implicit probe');
-
-  // Same manifest again: idempotent, nothing changes.
-  await restartAndReadStatus();
-  assert.equal(status, 'stale');
-  pass('repeated restart with the same manifest is idempotent');
-
-  result = await call(`/sources/${id}/test`, 'POST', { model: 'fixture-model' });
-  assert.equal(result.value.status, 'available');
-  pass('manual re-test restores availability under the new identity');
+  await restart();
+  result = await check(id);
+  assert.equal(result.status, 200, JSON.stringify(result));
+  assert.equal(result.value.outcome, 'available', JSON.stringify(result.value));
+  assert.equal(upstreamHits.at(-1), '/v1/v2/chat', 'the edited manifest path must be used after restart');
+  pass('execution change takes effect after restart without a stale cached identity');
 
   // A second instance on the same data directory is refused.
   const port = await freePort();

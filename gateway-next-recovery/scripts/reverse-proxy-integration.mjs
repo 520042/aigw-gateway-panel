@@ -90,20 +90,21 @@ try {
   pass('declarative reverse-proxy manifest loads as a runnable adapter');
 
   // 2. A source bound to it probes the proxy through its own paths + header.
-  const created = await api('/sources', 'POST', {
-    name: '已有客户端反代', base_url: `http://127.0.0.1:${mockPort}`,
-    auth_kind: 'bearer', secret: proxyKey, plugin_id: 'client-reverse-proxy',
-    models: ['proxy-model'], enabled: true, allow_private: true,
+  const created = await api('/provider-connections', 'POST', {
+    implementation_kind: 'first_party', capabilities: ['chat', 'stream', 'models', 'tools'],
+    display_name: '已有客户端反代', provider_id: 'client-reverse-proxy', implementation_id: 'client-reverse-proxy',
+    base_url: `http://127.0.0.1:${mockPort}`,
+    auth_kind: 'api_key', secret: proxyKey, models: ['proxy-model'], enabled: true, allow_private: true,
   });
   assert.equal(created.status, 201, JSON.stringify(created.value));
   const id = created.value.id;
-  const probe = await api(`/sources/${id}/probe`, 'POST');
-  assert.equal(probe.status, 200, JSON.stringify(probe.value));
-  assert.equal(probe.value.reachable, true);
-  assert.equal(probe.value.auth, 'ok');
-  assert.equal(probe.value.models_endpoint, 'ok');
-  assert.equal(probe.value.model_count, 1);
-  pass('endpoint probe rides the manifest paths and custom auth header');
+  const synced = await api(`/provider-connections/${id}/sync`, 'POST', {});
+  assert.equal(synced.status, 200, JSON.stringify(synced.value));
+  assert.ok(synced.value.some(m => m.model === 'proxy-model'), JSON.stringify(synced.value));
+  const seenCatalog = hits.find(h => h.path === '/api/models');
+  assert.ok(seenCatalog, 'sync must ride the manifest models path');
+  assert.equal(seenCatalog.key, proxyKey, 'catalogue sync must send the custom auth header');
+  pass('catalogue sync rides the manifest paths and custom auth header');
 
   // 3. A client chat call goes through and arrives with the declared header.
   const chat = await fetch(base + '/v1/chat/completions', {
@@ -124,7 +125,7 @@ try {
   assert.equal(chatOk.status, 200, raw);
   const completion = JSON.parse(raw);
   assert.equal(completion.choices[0].message.content, 'proxy ok');
-  pass('client chat completes through the reverse-proxy source');
+  pass('client chat completes through the reverse-proxy connection');
 
   // 4. The proxy saw the declared header, never a Bearer credential.
   const chatHit = hits.find(h => h.path === '/api/chat');

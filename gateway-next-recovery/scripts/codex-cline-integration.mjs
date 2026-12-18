@@ -37,6 +37,12 @@ const upstream = createServer((req, res) => {
     if (req.url === '/api/v1/chat/completions') {
       seen.clineChat++;
       seen.clineAuth = req.headers.authorization ?? null;
+      const wantsStream = (raw ? JSON.parse(raw) : {}).stream === true;
+      if (!wantsStream) {
+        res.setHeader('content-type', 'application/json');
+        return res.end(JSON.stringify({ id: 'c1', object: 'chat.completion', created: 1, model: 'claude-sonnet-4-5',
+          choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: 'cline' } }] }));
+      }
       res.setHeader('content-type', 'text/event-stream');
       return res.end(sse(
         { choices: [{ delta: { content: 'cline' } }] },
@@ -104,9 +110,10 @@ try {
     body: JSON.stringify({ model: `${model}@${sourceId}`, stream: true, messages: [{ role: 'user', content: 'hi' }] }),
   });
 
-  const codexSource = await api('/sources', 'POST', {
-    name: 'codex', base_url: `http://127.0.0.1:${upstreamPort}/v1`, auth_kind: 'bearer',
-    plugin_id: 'codex', enabled: true, allow_private: true,
+  const codexSource = await api('/provider-connections', 'POST', {
+    implementation_kind: 'first_party', capabilities: ['chat', 'stream', 'models', 'tools'],
+    display_name: 'codex', provider_id: 'codex', implementation_id: 'codex',
+    base_url: `http://127.0.0.1:${upstreamPort}/v1`, auth_kind: 'api_key', enabled: true, allow_private: true,
     models: ['gpt-5.1'], secret: CODEX_KEY,
   });
   assert.equal(codexSource.status, 201, JSON.stringify(codexSource.value));
@@ -118,9 +125,10 @@ try {
   assert.ok(codexText.includes('"content":"codex"'), codexText);
   pass('Codex passes the request through to the /v1 origin with a bearer token');
 
-  const clineSource = await api('/sources', 'POST', {
-    name: 'cline', base_url: `http://127.0.0.1:${upstreamPort}/api/v1`, auth_kind: 'bearer',
-    plugin_id: 'cline', enabled: true, allow_private: true,
+  const clineSource = await api('/provider-connections', 'POST', {
+    implementation_kind: 'first_party', capabilities: ['chat', 'stream', 'models', 'tools'],
+    display_name: 'cline', provider_id: 'cline', implementation_id: 'cline',
+    base_url: `http://127.0.0.1:${upstreamPort}/api/v1`, auth_kind: 'api_key', enabled: true, allow_private: true,
     models: ['claude-sonnet-4-5'], secret: CLINE_TOKEN,
   });
   assert.equal(clineSource.status, 201, JSON.stringify(clineSource.value));
@@ -132,19 +140,14 @@ try {
   assert.ok(clineText.includes('"content":"cline"'), clineText);
   pass('Cline relays its registered token as a plain bearer without a workos prefix');
 
-  // Verification must be a chat probe: the public /models endpoint proves nothing.
-  const verified = await api(`/sources/${clineSource.value.id}/verification`, 'POST', { models: ['claude-sonnet-4-5'] });
-  assert.ok([200, 202].includes(verified.status), JSON.stringify(verified.value));
-  let outcome = null;
-  for (let i = 0; i < 60; i++) {
-    await new Promise(r => setTimeout(r, 120));
-    const status = await api(`/sources/${clineSource.value.id}/verification`);
-    outcome = status.value;
-    if (outcome && outcome.state && outcome.state !== 'running' && outcome.state !== 'queued') break;
-  }
-  assert.ok(seen.clineChat > 1, `verification must send a chat request (chat calls: ${seen.clineChat})`);
+  // model-check must be a chat probe: the public /models endpoint proves nothing.
+  const before = seen.clineChat;
+  const verified = await api(`/provider-connections/${clineSource.value.id}/model-check`, 'POST', { model: 'claude-sonnet-4-5' });
+  assert.equal(verified.status, 200, JSON.stringify(verified.value));
+  assert.equal(verified.value.outcome, 'available', JSON.stringify(verified.value));
+  assert.ok(seen.clineChat > before, `model-check must send a chat request (chat calls: ${seen.clineChat})`);
   assert.equal(seen.clineModels, 0, 'the public /models endpoint must not be used as proof');
-  pass('verification probes with a real chat call and never trusts /models');
+  pass('model-check probes with a real chat call and never trusts /models');
 
   console.log(`RESULT ${checks} Codex/Cline checks passed`);
 } finally {

@@ -121,9 +121,11 @@ try {
 
   // ---- Basic auth ------------------------------------------------------
   const pair = `key-${randomBytes(4).toString('hex')}:secret-${randomBytes(4).toString('hex')}`;
-  const officeace = await api('/sources', 'POST', {
-    name: 'officeace', base_url: `http://127.0.0.1:${upstreamPort}`, auth_kind: 'bearer',
-    plugin_id: 'officeace', enabled: true, allow_private: true, models: ['m1'], secret: pair,
+  const officeace = await api('/provider-connections', 'POST', {
+    implementation_kind: 'first_party', capabilities: ['chat', 'stream', 'models'],
+    display_name: 'officeace', provider_id: 'officeace', implementation_id: 'officeace',
+    base_url: `http://127.0.0.1:${upstreamPort}`, auth_kind: 'api_key',
+    enabled: true, allow_private: true, models: ['m1'], secret: pair,
   });
   assert.equal(officeace.status, 201, JSON.stringify(officeace.value));
   const basicChat = await chat(`m1@${officeace.value.id}`);
@@ -134,17 +136,21 @@ try {
 
   // The Basic scheme tolerates a key with no secret, which one deployment shape
   // issues. Encoding it must still produce a valid header rather than a 400.
-  const bare = await api('/sources', 'POST', {
-    name: 'officeace-bare', base_url: `http://127.0.0.1:${upstreamPort}`, auth_kind: 'bearer',
-    plugin_id: 'officeace', enabled: true, allow_private: true, models: ['m1'], secret: 'onlykey',
+  const bare = await api('/provider-connections', 'POST', {
+    implementation_kind: 'first_party', capabilities: ['chat', 'stream', 'models'],
+    display_name: 'officeace-bare', provider_id: 'officeace', implementation_id: 'officeace',
+    base_url: `http://127.0.0.1:${upstreamPort}`, auth_kind: 'api_key',
+    enabled: true, allow_private: true, models: ['m1'], secret: 'onlykey',
   });
   assert.equal(bare.status, 201, JSON.stringify(bare.value));
   pass('a credential without a colon still forms valid Basic auth');
 
   // ---- Fixed headers ---------------------------------------------------
-  const loomy = await api('/sources', 'POST', {
-    name: 'loomy', base_url: `http://127.0.0.1:${upstreamPort}/api/v1`, auth_kind: 'bearer',
-    plugin_id: 'loomy', enabled: true, allow_private: true, models: ['m1'],
+  const loomy = await api('/provider-connections', 'POST', {
+    implementation_kind: 'first_party', capabilities: ['chat', 'stream', 'models'],
+    display_name: 'loomy', provider_id: 'loomy', implementation_id: 'loomy',
+    base_url: `http://127.0.0.1:${upstreamPort}/api/v1`, auth_kind: 'api_key',
+    enabled: true, allow_private: true, models: ['m1'],
     secret: `tok-${randomBytes(6).toString('hex')}`,
   });
   assert.equal(loomy.status, 201, JSON.stringify(loomy.value));
@@ -164,9 +170,11 @@ try {
   pass('the trace header is regenerated on every request');
 
   // ---- A full client header family (WorkBuddy) -------------------------
-  const wb = await api('/sources', 'POST', {
-    name: 'workbuddy', base_url: `http://127.0.0.1:${upstreamPort}`, auth_kind: 'bearer',
-    plugin_id: 'wb-gateway', enabled: true, allow_private: true, models: ['auto'],
+  const wb = await api('/provider-connections', 'POST', {
+    implementation_kind: 'first_party', capabilities: ['chat', 'stream', 'models'],
+    display_name: 'workbuddy', provider_id: 'wb-gateway', implementation_id: 'wb-gateway',
+    base_url: `http://127.0.0.1:${upstreamPort}`, auth_kind: 'api_key',
+    enabled: true, allow_private: true, models: ['auto'],
     secret: `jwt-${randomBytes(8).toString('hex')}`,
   });
   assert.equal(wb.status, 201, JSON.stringify(wb.value));
@@ -208,9 +216,11 @@ try {
   // site. The operator's complaint was "I picked the international site and landed
   // on the domestic one", so the header is asserted rather than assumed from the
   // manifest text.
-  const intl = await api('/sources', 'POST', {
-    name: 'workbuddy-intl', base_url: `http://127.0.0.1:${upstreamPort}`, auth_kind: 'bearer',
-    plugin_id: 'wb-gateway-intl', enabled: true, allow_private: true, models: ['auto'],
+  const intl = await api('/provider-connections', 'POST', {
+    implementation_kind: 'first_party', capabilities: ['chat', 'stream', 'models'],
+    display_name: 'workbuddy-intl', provider_id: 'wb-gateway-intl', implementation_id: 'wb-gateway-intl',
+    base_url: `http://127.0.0.1:${upstreamPort}`, auth_kind: 'api_key',
+    enabled: true, allow_private: true, models: ['auto'],
     secret: `jwt-${randomBytes(8).toString('hex')}`,
   });
   assert.equal(intl.status, 201, JSON.stringify(intl.value));
@@ -225,12 +235,15 @@ try {
   assert.equal(seen.xDomain, null, `domestic must not claim a site: ${JSON.stringify(seen)}`);
   pass('the domestic site sends no X-Domain');
 
-  // A static catalogue cannot be synced: the platform has no model-list endpoint,
-  // and calling one was what made every sync report "upstream refused".
-  const synced = await api(`/sources/${intl.value.id}/sync`, 'POST', {});
-  assert.equal(synced.status, 409, JSON.stringify(synced.value));
-  assert.equal(synced.value.error.code, 'STATIC_MODEL_CATALOG');
-  pass('syncing a static-catalogue source is refused with its own reason');
+  // The platform serves its catalogue on /v3/config; an upstream that answers
+  // something else fails the sync without wiping the models the connection
+  // already declared, so the lane stays routable.
+  const synced = await api(`/provider-connections/${intl.value.id}/sync`, 'POST', {});
+  assert.equal(synced.status, 502, JSON.stringify(synced.value));
+  assert.equal(synced.value.error.code, 'upstream_invalid_response');
+  const models = await api(`/provider-connections/${intl.value.id}/models`);
+  assert.ok(models.value.some(m => m.model === 'auto'), JSON.stringify(models.value));
+  pass('a failed catalogue sync keeps the declared models and the lane routable');
 
   console.log(`RESULT ${checks} auth checks passed`);
 } finally {
