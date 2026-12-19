@@ -75,16 +75,25 @@ const summary = await magpie.read('usage:summary', { period: 'today' });
 - `routing`：「模型与分组」页里的**分组与别名**换成插件页；模型目录仍由控制台读取连接（本控制台把路由嵌在模型页，这是与参考独立 Routing 页的差异）。
 - `sessions` / `library`：参考桌面应用的页面，本网关范围外，声明保留但不生效。
 
-## 七、文件访问规则
+## 七、页面在控制台的入口（侧栏）
+
+- 一个启用（`active`）的 page 包，除了在插件页「已安装」卡片上有「打开页面」按钮，还会在**侧栏主导航下方**的「插件页面 / Plugin pages」分组里得到一项，标题用 `page.title`（缺省用包名）。这就是参考实现「页面出现在侧栏 Plugins 分组下」的对应做法：本控制台的六个主导航项是固定契约，所以页面作为第二组列出，而不是塞进 tab 条。
+- 点击跳到 `#plugin-page/<package_id>`，页面在**内容区整页**打开（同一个沙箱 iframe 与 `_magpie/bridge.js`，`permissions` 照旧）。hash 即路由：刷新、前进后退、收藏都能回到同一页。
+- 接管了内置页的包（`replaces` 为 `usage` / `routing`）**不进**这一组：它的入口就是它接管的那一页，避免同一页面两个入口。`sessions` / `library` 在本网关不生效，因此照常进组。
+- 停用或卸载后条目立即消失；指向已停用包的 `#plugin-page/<id>` 回落到「概览」，不是错误页。
+- 接口：`GET /api/v1/market/panels` 的 `entries` 数组给出这一组的全部行（`package_id`、`package`、`name`、`title`、`icon`、`replaces`、`permissions`），`pages` 仍只列接管内置页的包。
+- 窄屏（≤480px）：这一组限高 132px 并在组内滚动，标题保留；主内容不被 16 个页面条目挤出首屏。
+
+## 八、文件访问规则
 
 - `page/open` 只允许打开页面入口或**声明过的面板文件**；`../`、绝对路径返回 `PAGE_FILE_INVALID`，未声明文件返回 `PAGE_FILE_NOT_DECLARED`。页面的 token 不是文件浏览器。
 - 页面会话令牌 30 分钟有效，只授权这一个包的页面文件、读取和选项；不是管理员令牌。
 
-## 八、页面的本地服务（可选）
+## 九、页面的本地服务（可选）
 
-`magpie.page.service = { port, option }` 时，网关以 loopback 起包自己的服务并把帧指向它；服务自己负责 Host/Origin 校验。服务起不来时页面仍以静态文件打开，并显示原因。面板永远是静态文件（不会为面板起服务）。
+`magpie.page.service = { port, option }` 时，网关以 loopback 起包自己的服务并把帧指向它；服务自己负责 Host/Origin 校验。服务起不来时页面仍以静态文件打开，并显示原因。面板永远是静态文件（不会为面板起服务）。 `page/open` 会等这个服务应答或放弃（最长约半分钟）；控制台在等待超过 10 秒后显示「正在启动这个页面自带的服务」，不让人对着空 spinner 猜。
 
-## 九、参考实现里有、本网关没有的
+## 十、参考实现里有、本网关没有的
 
 - 顶层 Agents 页面（本控制台用「Agent 应用」页签代替）、独立 Routing 页面（分组嵌在模型页）。
 - `magpie://plugin?name=` 深链（桌面应用能力）。

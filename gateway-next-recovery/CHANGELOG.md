@@ -12,6 +12,36 @@
 
 ---
 
+## 2026-12-19（页面插件在侧栏有入口：对齐参考实现「Plugins 分组下的页面」）
+
+- **需求**：装的不是供应商插件，而是界面类插件（`magpie.page`）时，插件页或左侧栏应当出现可点击的页面入口。参考实现 magpie 的做法是把插件页面加为侧栏 **Plugins 分组下的 tab**；本控制台六个主导航项是固定契约，因此做成主导航下方独立的「插件页面 / Plugin pages」分组。
+- **改了什么**：
+  - **后端**（`crates/gateway-control/src/pages.rs`）：`GET /api/v1/market/panels` 新增 `entries`（所有启用的 page 包：`package_id/package/name/title/icon/replaces/permissions`）；原 `pages`（仅接管内置页的包）语义不变。不改库表，全部实时派生。
+  - **契约**（`scripts/openapi.mjs` → `openapi.json`）：`pluginPanels` 响应加 `entries` 并列为 required；`node scripts/contracts.mjs` PASS（110 paths / 129 ops）。
+  - **前端**：
+    - 新 `web-src/src/lib/pluginPages.ts`：`sidebarPluginPages`（过滤掉 `replaces` 已接管内置页的包，且对缺 `entries` 的旧响应做数组守卫）、`pluginPageTitle`（title→name→package 回退）、`pluginPageIdFromHash`、`pluginPageHref`。
+    - `App.tsx`：解析 `#plugin-page/<package_id>`，命中时整页渲染现有 `PluginPageInline`（同一沙箱 iframe + `_magpie/bridge.js`）；未知/停用 id 回落 `#overview`；复用 `plugin-panels` query（60s）。
+    - `Shell.tsx`：主导航下新增分组，条目 `data-testid="nav-plugin-page-<package_id>"`，active 态与面包屑「插件页面 / <title>」；`pages` 常量仍 6 项（`navLabels.test.ts` 契约不变）。
+    - `i18n`：`pluginPages` 中英文案；`layout.css`：桌面 `32vh` 内滚动，≤760px 第二组独立横排，≤480px 限高 132px 并在组内滚动、保留分组标题。
+    - `PluginPage.tsx`：`page.service` 型包打开要等服务启动（实测 Council 31.5s），原来只有 spinner；超过 10 秒补一行「正在启动这个页面自带的服务；它可能要几十秒才会应答」。
+  - **测试**：
+    - Rust `crates/gateway-control/tests/page_reads.rs`：`entries` 含无 `replaces` 的 page 包、停用包不进、`replaces` 包两份列表都在、字段完整。
+    - 前端新 `web-src/tests/pluginSidebar.test.tsx`（7 项）：分组过滤、标题回退、hash 解析、原 6 页不变、条目录染、active/面包屑、无插件时不渲染分组。
+    - 新 `scripts/plugin-sidebar-check.mjs`（25 项检查 + 每步截图）：真浏览器验证分组渲染、每个条目打开整页并高亮、刷新保持、未知 id 回落、六个内置页不受影响、停用后条目消失且深链回落、390px 无横向溢出且组内滚动。已接入 `scripts/ui-e2e-all.sh`。
+  - **`scripts/ui-crawl.mjs` 修三个覆盖缺陷**（本轮暴露）：
+    - 重载后只等「控件数 > 3」就开扫，慢渲染时读到半截列表，plugins 页被误判为「39 个控件已覆盖完」；改为等控件数连续 5 次采样一致且再等 1.2s；
+    - 结束判定原为「reload 一次仍为空」，改为**两次独立重载都无新候选**才收工；
+    - `Page.navigate` 25s 超时未捕获会把整轮结果丢掉：加重试一次（先 `Page.stopLoading`），并把主循环包进 try/catch，异常仍写出 `summary.json`；退出码改为反映覆盖完整性（页数不足/有未覆盖/有错误即非 0）。
+  - **`scripts/console-errors-e2e.mjs`**：`Image` 的 `ERR_NETWORK_ACCESS_DENIED` 等本机网络策略错误计入环境噪声（第三方插件 logo 本就有 initials 兜底），不再误报。
+- **证据**（隔离副本 + `--provider-dir examples/providers --plugin-dir examples/plugins`）：
+  - **门禁**：`cargo test --workspace` **800 passed / 0 failed**（58 条 result）、`clippy -D warnings` 0、`fmt --check` 0、`build -p gatewayd` 0；前端 `tsc --noEmit` 0、`vitest run` **35 文件 / 276 项**全绿、`vite build` 过（`index-nniY6-ht.js` 442 kB）、`contracts.mjs` PASS。
+  - **侧栏检查**（18842）：25 项全过，0 console error。截图目检：桌面分组 16 条（`Plugin pages` 标题 + 滚动条）、条目进整页（面包屑「插件页面 / Day card」、`usage:day` 权限提示）、`Usage glance` 页正常渲染 usage 数据、停用后条目消失（15 条）、390×844 分组限高 132px 且标题保留、主内容首屏可见。
+  - **全元素爬取**（18847，六页）：**1163 点击 / 503 弹层 / 0 console error / remainingUnseen 全 0 / 1165 张截图**（overview 8、providers 254、plugins 504、modelGroups 114、keys 77、activity 206）。plugins 页从修复前的 39 次恢复到 504 次（含安装、详情、页面按钮与三个 tab）。
+  - **其余控制台层**（18842）：`ui-audit` 390×844 与 1440×900 PASS（0 overflow / 0 covered / 0 sibling）；`console-errors-e2e` 六页 + 抽屉 0 条真实发现（注入自检照旧抓到）；`console-flows-e2e` 25 项 PASS。
+- **已知边界**（写进 `PLUGIN-PAGE-CONTRACT.md` §七、§九）：`replaces` 为 `usage`/`routing` 的包不进侧栏（入口就是它接管的那页）；`sessions`/`library` 在本网关不生效故照常进组；`page.service` 型插件自身服务不可用时，iframe 是浏览器错误页或服务自己的 404（实测 @magpie-community/opencode-atomcode-auth 的 service 根路径回 404、Council 缺二进制、fingerprint 缺 Bun），本次只补了「正在启动」提示，未改服务启动语义。
+
+---
+
 ## 2026-12-18（控制台全元素逐点击截图复检：1028 点击 / 1028 张截图 / 0 JS 错误）
 
 - **改了什么**（仅 `scripts/ui-crawl.mjs` 与文档；产品代码零改动）：

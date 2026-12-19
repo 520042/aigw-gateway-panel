@@ -170,14 +170,50 @@ const COUNT = `(() => {
 
 const summary = [];
 const clickLog = [];
+// Whatever happens inside the loop, the per-page JSON lines and the screenshots
+// already taken are still evidence: write the summary, then exit non-zero.
+try {
 for (const [pi, hash] of pages.entries()) {
   const url = `${base}/app/?t=v6${pi}#${hash}`;
   let reload = 0;
   const load = async () => {
-    await send('Page.navigate', { url: `${base}/app/?t=v6${pi}&r=${reload++}#${hash}` });
+    const url = `${base}/app/?t=v6${pi}&r=${reload++}#${hash}`;
+    // A navigate that never returns means the page is still busy (a package
+    // install in flight, a stuck paint). Unhandled, that one timeout killed the
+    // whole run and threw away every page already covered, so stop the loading
+    // and retry once; a page that still refuses is recorded and skipped.
+    try {
+      await send('Page.navigate', { url });
+    } catch (error) {
+      await send('Page.stopLoading').catch(() => {});
+      await sleep(1000);
+      try {
+        await send('Page.navigate', { url: `${url}&retry=1` });
+      } catch (second) {
+        errors.push({ kind: 'navigate', text: String(second?.message ?? second).slice(0, 160) });
+        console.log(`  (${hash}) navigate failed: ${second?.message ?? second}`);
+        return;
+      }
+    }
     await sleep(700);
-    for (let t = 0; t < 60; t++) { if (await evaluate(COUNT) > 3) break; await sleep(150); }
-    await sleep(250);
+    // Wait for the control list to finish rendering, not merely to appear: a
+    // drawer's data (55 installed packages, 239 discover entries) can still be
+    // painting when the first few buttons are already there. Reading a partial
+    // list made a page look finished at 45 clicks instead of ~290 — the run then
+    // "passed" with `remainingUnseen: 0` because it had only ever seen the part
+    // that happened to be painted. Stable means three consecutive samples with
+    // the same non-trivial count.
+    let last = -1, stable = 0;
+    for (let t = 0; t < 120; t++) {
+      const count = await evaluate(COUNT).catch(() => 0);
+      if (count > 3 && count === last) stable++; else stable = 0;
+      last = count;
+      if (stable >= 5) break;
+      await sleep(250);
+    }
+    // The control count reaches its final value before the list finishes
+    // painting its last rows, so give the page one more beat.
+    await sleep(1200);
   };
   await load();
   const seen = new Set();
@@ -199,12 +235,30 @@ for (const [pi, hash] of pages.entries()) {
       continue;
     }
     if (!res || res.left === 0) {
-      // A filter/tab may have emptied the list: reload restores it. Only if the
-      // fresh page has nothing new either is the page really finished.
-      reloads++;
-      await load();
-      res = await evaluate(STEP([...seen]));
-      if (!res || res.left === 0) break;
+      // A filter/tab may have emptied the list: reload restores it. A single
+      // reload is not enough evidence — a slow paint once made a page look
+      // finished at 39 of ~290 controls — so two independent fresh loads must
+      // both come back with nothing new before the page counts as done.
+      let emptyRuns = 0;
+      for (let attempt = 0; attempt < 2 && emptyRuns < 2; attempt++) {
+        reloads++;
+        await load();
+        res = await evaluate(STEP([...seen]));
+        if (!res || res.left === 0) emptyRuns++;
+        else break;
+      }
+      if (!res || res.left === 0) {
+        if (process.env.UI_CRAWL_DEBUG === '1') {
+          const state = await evaluate(`(() => ({
+            tab: [...document.querySelectorAll('[data-testid$="-tab-installed"], [data-testid$="-tab-discover"], [data-testid$="-tab-agents"]')].find(b => (b.getAttribute('aria-selected') ?? b.getAttribute('aria-pressed')) === 'true')?.getAttribute('data-testid') ?? null,
+            candidates: document.querySelectorAll('button, [role="tab"], a[href^="#"], [role="switch"]').length,
+            installedCards: document.querySelectorAll('[data-testid^="plugin-open-"]').length,
+            hash: location.hash,
+          }))()`);
+          console.log(`  (${hash}) stop: seen=${seen.size} ${JSON.stringify(state)}`);
+        }
+        break;
+      }
     }
     seen.add(res.key);
     clicked++;
@@ -272,7 +326,13 @@ for (const [pi, hash] of pages.entries()) {
   summary.push(row);
   console.log(JSON.stringify(row));
 }
+} catch (fatal) {
+  errors.push({ kind: 'fatal', text: String(fatal?.stack ?? fatal).slice(0, 400) });
+  console.log(`crawl stopped: ${fatal?.message ?? fatal}`);
+}
 writeFileSync(join(out, 'summary.json'), JSON.stringify({ summary, errors }, null, 2));
 writeFileSync(join(out, 'clicks.jsonl'), clickLog.map(entry => JSON.stringify(entry)).join('\n') + '\n');
+const fatal = errors.some(entry => entry.kind === 'fatal' || entry.kind === 'navigate');
+const incomplete = summary.length !== pages.length || summary.some(row => row.remainingUnseen > 0) || errors.length > 0;
 child.kill();
-process.exit(0);
+process.exit(incomplete || fatal ? 1 : 0);

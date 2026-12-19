@@ -743,6 +743,11 @@ pub async fn open(
 pub async fn panels(State(state): State<GatewayContext>) -> Result<Json<Value>, ApiError> {
     let mut panels: Vec<Value> = Vec::new();
     let mut pages: Vec<Value> = Vec::new();
+    // Every enabled page package, with or without a `replaces`: the console's
+    // sidebar lists these as clickable pages (the reference puts a plugin's
+    // page under Plugins in the sidebar). `pages` below stays the subset that
+    // takes a built-in's place, so the two lists answer different questions.
+    let mut entries: Vec<Value> = Vec::new();
     for record in state
         .store
         .installed_packages()
@@ -755,18 +760,28 @@ pub async fn panels(State(state): State<GatewayContext>) -> Result<Json<Value>, 
         let Some(page) = page_declaration(&raw) else {
             continue;
         };
+        let replaces = page["replaces"]
+            .as_str()
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned);
+        entries.push(json!({
+            "package_id": record.id,
+            "package": record.package,
+            "name": raw.get("name").and_then(Value::as_str).unwrap_or(record.package.as_str()),
+            "title": page["title"].clone(),
+            "icon": page["icon"].clone(),
+            "replaces": replaces,
+            "permissions": page["permissions"].clone(),
+        }));
         // A page that takes a built-in's place is listed even when it declares
         // no panels: the console needs to route its tab somewhere.
-        if page["replaces"]
-            .as_str()
-            .is_some_and(|name| !name.is_empty())
-        {
+        if let Some(name) = replaces {
             pages.push(json!({
                 "package_id": record.id,
                 "package": record.package,
                 "name": raw.get("name").and_then(Value::as_str).unwrap_or(record.package.as_str()),
                 "title": page["title"].clone(),
-                "replaces": page["replaces"].clone(),
+                "replaces": name,
                 "permissions": page["permissions"].clone(),
             }));
         }
@@ -782,7 +797,9 @@ pub async fn panels(State(state): State<GatewayContext>) -> Result<Json<Value>, 
             }));
         }
     }
-    Ok(Json(json!({ "panels": panels, "pages": pages })))
+    Ok(Json(
+        json!({ "panels": panels, "pages": pages, "entries": entries }),
+    ))
 }
 
 /// `GET /api/v1/market/actions` — the menu items enabled pages add to provider

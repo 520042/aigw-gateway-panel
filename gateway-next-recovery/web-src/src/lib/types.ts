@@ -268,6 +268,20 @@ export interface PluginPanelsState {
   panels: PluginPanelInfo[];
   /** Enabled pages that take the place of a built-in page. */
   pages: PluginPageInfo[];
+  /** Every enabled page package (with or without `replaces`); the sidebar lists these as clickable pages. */
+  entries: PluginPageEntry[];
+}
+
+/** One enabled page package, as the sidebar's "plugin pages" group lists it. */
+export interface PluginPageEntry {
+  package_id: string;
+  package: string;
+  name: string;
+  title: string | null;
+  icon: string | null;
+  /** The built-in page it takes the place of, when it declares one that this console has. */
+  replaces: 'usage' | 'routing' | 'sessions' | 'library' | null;
+  permissions: string[];
 }
 /** A page that stands where one of the console's own did. */
 export interface PluginPageInfo {

@@ -38,7 +38,7 @@ function mount(node: React.ReactNode) {
 
 beforeEach(() => {
   vi.spyOn(api, 'marketPackages').mockResolvedValue({ packages: [], runtime: { supported: true, reason: null } });
-  vi.spyOn(api, 'pluginPanels').mockResolvedValue({ panels: [], pages: [] });
+  vi.spyOn(api, 'pluginPanels').mockResolvedValue({ panels: [], pages: [], entries: [] });
   vi.spyOn(api, 'pluginActions').mockResolvedValue({ actions: [] });
   vi.spyOn(api, 'market').mockResolvedValue({
     configured: true, source_url: null, fetched_at: 1, stale: false, never_fetched: false, entries: [],
@@ -91,6 +91,7 @@ describe('a page replacing the routing surface', () => {
         package_id: 'pkg_route', package: '@magpie-community/routing-demo', name: 'Routing demo',
         title: 'Routing board', replaces: 'routing', permissions: ['providers:list'],
       }],
+      entries: [],
     });
     vi.mocked(api.openPluginPage).mockResolvedValue(pageSession);
     mount(<ConnectionModelsAndGroups />);

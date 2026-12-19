@@ -30,6 +30,8 @@
 .brand-dot { color: var(--accent); margin: 0 1px; text-shadow: 0 0 12px var(--accent); }
 .nav-label { color: var(--muted); font-size: 10px; padding: 0 14px; margin-bottom: 10px; letter-spacing: .8px; text-transform: uppercase; }
 .sidebar nav { display: flex; flex-direction: column; gap: 5px; }
+.sidebar-pages-label { margin-top: 16px; }
+.sidebar nav.sidebar-pages { overflow-y: auto; max-height: 32vh; }
 .nav-item { display: flex; align-items: center; gap: 11px; padding: 11px 13px; color: var(--text-secondary); border-radius: 9px; font-size: 12px; border: 1px solid transparent; }
 .nav-item:hover { background: var(--surface-hover); color: var(--text); border-color: var(--border); }
 .nav-item.active { background: linear-gradient(90deg, var(--sidebar-active), transparent); color: var(--accent-text); font-weight: 650; border-color: var(--border); box-shadow: inset 3px 0 0 var(--accent), var(--glow-accent); }
@@ -103,7 +105,11 @@
   .brand strong { font-size: 15px; }
   .brand small { display: none; }
   .nav-label, .sidebar-bottom, .nav-dot { display: none; }
+  /* The page-plugin group keeps its heading: without it the extra rows read as
+     part of the main navigation. */
+  .nav-label.sidebar-pages-label { display: block; margin: 2px 0 6px; font-size: 10px; }
   .sidebar nav { flex-direction: row; gap: 4px; overflow-x: auto; padding-bottom: 10px; }
+  .sidebar nav.sidebar-pages { overflow-y: visible; overflow-x: auto; max-height: none; }
   .nav-item { gap: 6px; padding: 8px 10px; white-space: nowrap; flex-shrink: 0; font-size: 11px; }
   .nav-item svg { width: 15px; height: 15px; }
   .brand-banner { min-height: 0; padding: 20px; }
@@ -116,6 +122,11 @@
 @media (max-width: 480px) {
   .topbar { gap: 5px; }
   .sidebar nav { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); overflow: visible; }
+  /* Page plugins can be a long list (16 on the reference setup). In a 390px
+     window a grid of them pushed the page itself below the fold, so the group
+     gets a capped height and scrolls inside itself; overscroll containment keeps
+     a swipe that reaches its end from scrolling the whole document. */
+  .sidebar nav.sidebar-pages { max-height: 132px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; padding-bottom: 0; }
   .nav-item { min-height: 40px; justify-content: center; flex-direction: column; gap: 4px; white-space: normal; text-align: center; padding: 8px 4px; }
   .breadcrumb > span, .breadcrumb > svg { display: none; }
   .header-actions { gap: 4px; }

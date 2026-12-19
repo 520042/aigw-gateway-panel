@@ -14,6 +14,10 @@
 #   console-flows-e2e.mjs    write paths through real CDP input events: key
 #                            creation (one-time secret!), add-connection drawer's
 #                            custom endpoint form, password login, oauth code paste
+#   plugin-sidebar-check.mjs the sidebar's "plugin pages" group: every enabled page
+#                            package gets an entry, each opens its sandboxed page,
+#                            a disabled package leaves the group, 390px stays
+#                            readable
 #   ui-crawl.mjs (opt-in)    clicks every visible control on the six pages once
 #                            and screenshots every dialog/drawer it opens. Slow
 #                            (minutes) and it really toggles switches, so it is
@@ -71,6 +75,9 @@ run "ui-audit (1440x900)" node scripts/ui-audit.mjs --port "$PORT" --token "$TOK
   --width 1440 --height 900
 run "console-errors-e2e" node scripts/console-errors-e2e.mjs --port "$PORT" --token "$TOKEN" --shots "$SHOTS" ${TUNNEL:+--tunnel "$TUNNEL"}
 run "console-flows-e2e" node scripts/console-flows-e2e.mjs --port "$PORT" --token "$TOKEN" --shots "$SHOTS"
+# The group only exists when the instance has page packages installed; a bare
+# instance has no such row, which the script reports as its own failure.
+run "plugin-sidebar-check" node scripts/plugin-sidebar-check.mjs --port "$PORT" --token "$TOKEN" --shots "$SHOTS"
 if [ "${UI_E2E_CRAWL:-0}" = "1" ]; then
   run "ui-crawl" env ADMIN_TOKEN="$TOKEN" BASE="http://127.0.0.1:$PORT" SHOTS="$SHOTS" \
     PAGES=overview,providers,plugins,modelGroups,keys,activity BUDGET_MS="${UI_E2E_CRAWL_BUDGET_MS:-420000}" \
@@ -91,6 +98,7 @@ fi
   echo "- ui-audit (390x844 + 1440x900): overflow / covered / sibling overlap, 6 pages + 3 drawers"
   echo "- console-errors-e2e: console.error / uncaught / 5xx on 6 pages + drawers + tunnel"
   echo "- console-flows-e2e: key creation, custom endpoint, password login, oauth code"
+  echo "- plugin-sidebar-check: sidebar page-plugin group, per-entry navigation, disable, 390px"
   if [ "${UI_E2E_CRAWL:-0}" = "1" ]; then
     echo "- ui-crawl: every visible control on 6 pages clicked once, dialogs screenshotted"
   fi
