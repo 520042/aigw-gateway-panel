@@ -24,7 +24,7 @@ beforeEach(() => {
   vi.spyOn(api, 'providerConnections').mockResolvedValue([]);
   vi.spyOn(api, 'groups').mockResolvedValue([]);
   vi.spyOn(api, 'modelCatalogue').mockResolvedValue({ connections: [] });
-  vi.spyOn(api, 'pluginPanels').mockResolvedValue({ panels: [], pages: [] });
+  vi.spyOn(api, 'pluginPanels').mockResolvedValue({ panels: [], pages: [], entries: [] });
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 

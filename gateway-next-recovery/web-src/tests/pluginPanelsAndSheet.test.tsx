@@ -32,7 +32,7 @@ function client() {
 }
 
 beforeEach(() => {
-  vi.spyOn(api, 'pluginPanels').mockResolvedValue({ panels: [], pages: [] });
+  vi.spyOn(api, 'pluginPanels').mockResolvedValue({ panels: [], pages: [], entries: [] });
   vi.spyOn(api, 'pluginActions').mockResolvedValue({ actions: [] });
 });
 afterEach(() => {
@@ -43,7 +43,7 @@ afterEach(() => {
 
 describe('plugin panels', () => {
   it('draws a declared panel and says so when it never answers', async () => {
-    vi.spyOn(api, 'pluginPanels').mockResolvedValue({ panels: [panel], pages: [] });
+    vi.spyOn(api, 'pluginPanels').mockResolvedValue({ panels: [panel], pages: [], entries: [] });
     vi.spyOn(api, 'openPluginPage').mockRejectedValue(new Error('service unavailable'));
     const { container } = render(<QueryClientProvider client={client()}><PreferencesProvider>
       <PluginPanels slot="usage" />
@@ -71,7 +71,7 @@ describe('plugin panels', () => {
   });
 
   it('sizes the frame from the height the page reports', async () => {
-    vi.spyOn(api, 'pluginPanels').mockResolvedValue({ panels: [panel], pages: [] });
+    vi.spyOn(api, 'pluginPanels').mockResolvedValue({ panels: [panel], pages: [], entries: [] });
     vi.spyOn(api, 'openPluginPage').mockResolvedValue({
       token: 't', expires_at: 1, base: '/pkg-page/pkg_page/t', frame_url: '/pkg-page/pkg_page/t/page/panel.html',
       service_port: null, service_error: null,
@@ -106,7 +106,7 @@ describe('plugin panels', () => {
   });
 
   it('refuses to stack an install sheet while another dialog is open', async () => {
-    vi.spyOn(api, 'pluginPanels').mockResolvedValue({ panels: [panel], pages: [] });
+    vi.spyOn(api, 'pluginPanels').mockResolvedValue({ panels: [panel], pages: [], entries: [] });
     vi.spyOn(api, 'openPluginPage').mockResolvedValue({
       token: 't', expires_at: 1, base: '/pkg-page/pkg_page/t', frame_url: '/pkg-page/pkg_page/t/page/panel.html',
       service_port: null, service_error: null,

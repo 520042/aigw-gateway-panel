@@ -214,9 +214,10 @@ onEvent = message => {
     // request looks like; it is not a defect.
     if (/ERR_ABORTED/.test(errorText ?? '')) return;
     // A remote plugin logo is third-party decoration: the console falls back to an
-    // initials tile on `onError`. Chrome refusing to load it for a cross-origin
-    // reason (ORB / access denied) is an environment fact, not a console defect.
-    if (type === 'Image' && /ERR_ACCESS_DENIED|ERR_BLOCKED_BY_ORB|ERR_BLOCKED_BY_RESPONSE/.test(errorText ?? '')) return;
+    // initials tile on `onError`. Chrome refusing to load it for a cross-origin or
+    // local-network-policy reason (ORB / access denied / network access denied) is
+    // an environment fact, not a console defect.
+    if (type === 'Image' && /ERR_ACCESS_DENIED|ERR_NETWORK_ACCESS_DENIED|ERR_BLOCKED_BY_ORB|ERR_BLOCKED_BY_RESPONSE|ERR_NAME_NOT_RESOLVED|ERR_CONNECTION_(REFUSED|TIMED_OUT|CLOSED)/.test(errorText ?? '')) return;
     findings.push({ where, kind: 'network failed', text: `${type} ${errorText}`.slice(0, 300) });
   }
 };

@@ -97,6 +97,41 @@ fn install(state: &GatewayContext) {
     }
 }
 
+/// A page package that adds a page of its own: no `replaces`, no panels — the
+/// shape the console's sidebar has to list as a clickable page.
+fn install_plain_page(state: &GatewayContext) {
+    let files = [
+        (
+            "package.json",
+            r#"{"name":"@magpie-community/page-fingerprint-demo","version":"0.2.0","magpie":{"page":{"title":"Fingerprint board","file":"page/index.html","icon":"page/icon.svg"}},"permissions":["usage:summary"]}"#,
+        ),
+        ("page/index.html", "<!doctype html><p>fingerprint</p>"),
+    ];
+    let bytes = tarball(&files);
+    let package = InstalledPackage {
+        id: "pkg_plain".into(),
+        package: "@magpie-community/page-fingerprint-demo".into(),
+        version: "0.2.0".into(),
+        integrity: "sha512-test".into(),
+        sha256: "c".repeat(64),
+        size_bytes: bytes.len() as u64,
+        installed_at: 2,
+        active: true,
+        disabled_at: None,
+        manifest: json!({"kind": "page", "page": {"file": "page/index.html"}}).to_string(),
+        files: json!(["package/page/index.html", "package/package.json"]).to_string(),
+    };
+    state
+        .store
+        .insert_installed_package(&package, &bytes)
+        .unwrap();
+    let dir = state.data_dir.as_deref().unwrap().join("plugins/pkg_plain");
+    std::fs::create_dir_all(dir.join("page")).unwrap();
+    for (name, source) in files {
+        std::fs::write(dir.join(name), source).unwrap();
+    }
+}
+
 async fn post(state: &GatewayContext, uri: &str, body: Value) -> (StatusCode, Value) {
     let request = Request::builder()
         .method("POST")
@@ -277,6 +312,47 @@ async fn panels_actions_and_the_replaced_page_are_listed() {
     assert_eq!(actions[0]["menu"], "provider");
     assert_eq!(actions[0]["titles"]["zh"], "查余额");
     assert_eq!(actions[0]["page_title"], "Usage glance");
+}
+
+#[tokio::test]
+async fn page_entries_list_enabled_page_packages_with_or_without_replaces() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = context(dir.path());
+    install(&state);
+    install_plain_page(&state);
+
+    let (status, body) = get(&state, "/api/v1/market/panels").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let entries = body["entries"].as_array().expect("entries");
+    assert_eq!(entries.len(), 2, "{body}");
+    let plain = entries
+        .iter()
+        .find(|entry| entry["package_id"] == "pkg_plain")
+        .expect("plain page entry");
+    assert_eq!(plain["title"], "Fingerprint board");
+    assert_eq!(plain["icon"], "page/icon.svg");
+    assert!(plain["replaces"].is_null(), "{plain}");
+    assert_eq!(plain["permissions"], json!(["usage:summary"]));
+    let replaced = entries
+        .iter()
+        .find(|entry| entry["package_id"] == "pkg_page")
+        .expect("replacing page entry");
+    assert_eq!(replaced["replaces"], "usage");
+    // `pages` stays the replaces-only subset; the plain page is in `entries` only.
+    let pages = body["pages"].as_array().expect("pages");
+    assert_eq!(pages.len(), 1, "{body}");
+    assert_eq!(pages[0]["package_id"], "pkg_page");
+
+    // A disabled package drops out of the sidebar list as well as the panels.
+    state
+        .store
+        .disable_installed_package("pkg_plain", 2)
+        .unwrap();
+    let (status, body) = get(&state, "/api/v1/market/panels").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let entries = body["entries"].as_array().expect("entries");
+    assert_eq!(entries.len(), 1, "{body}");
+    assert_eq!(entries[0]["package_id"], "pkg_page");
 }
 
 #[tokio::test]

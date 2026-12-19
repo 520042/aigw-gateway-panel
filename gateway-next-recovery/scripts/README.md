@@ -164,8 +164,8 @@ polled until the page's data has loaded. `ui-audit` now also skips the
 `group-avatars` stack (22px circles overlapping by -4px on purpose).
 
 `ui-e2e-all.sh` runs the current set: `ui-audit` at 390x844 and 1440x900,
-`console-errors-e2e` (+ optional tunnel), `console-flows-e2e`, and `ui-crawl`
-when `UI_E2E_CRAWL=1`.
+`console-errors-e2e` (+ optional tunnel), `console-flows-e2e`,
+`plugin-sidebar-check`, and `ui-crawl` when `UI_E2E_CRAWL=1`.
 
 Retired (drove the removed Sources UI / free-group UI, superseded by the four
 suites above): `login-drawer-audit.mjs`, `login-paste-e2e.mjs`,
@@ -173,3 +173,35 @@ suites above): `login-drawer-audit.mjs`, `login-paste-e2e.mjs`,
 one-off utilities `create-sources-from-main.py` /
 `test-account-model-sync.py`. `ui-probes.mjs` stays as the shared probe library.
 
+## plugin-sidebar-check.mjs
+
+`node scripts/plugin-sidebar-check.mjs --port 18815 --token <admin token>`
+drives the sidebar's "plugin pages" group (one entry per enabled page package,
+`#plugin-page/<package_id>` as the route) and asserts, in a real browser:
+
+1. the group renders under the six fixed nav items, with its own heading;
+2. each entry navigates, mounts the sandboxed frame in the page area, marks
+   itself active and shows `插件页面 / <title>` in the breadcrumb;
+3. a reload keeps the view (the hash is the route);
+4. an unknown id lands on Overview, not an error page;
+5. the six built-in pages keep their own entries and never mark a plugin entry
+   active;
+6. disabling a package removes its entry, and its deep link falls back;
+7. at 390x844 the group is capped at 132px and scrolls inside itself, the page
+   has no horizontal overflow, and the plugin page still fits.
+
+It writes one JPEG per step plus `summary.json` into `--shots`, and exits
+non-zero on a failed check or any console error. It needs an instance that
+actually has page packages installed; a bare instance has no group, which the
+script reports rather than skipping silently.
+
+Two traps worth knowing, both hit while writing it:
+
+- `Page.navigate` to the hash already in the address bar is a no-op, so the
+  console keeps its 60s `plugin-panels` answer. The Plugins page invalidates
+  that query itself when it disables a package; an out-of-band
+  `POST /market/packages/:id/disable` has to be followed by a real `Page.reload`
+  (or a new document) before asserting the entry disappeared.
+- The group is `display: grid` below 480px, so a `flex-direction: row`
+  override does nothing there; capping `max-height` and letting the group scroll
+  is what keeps 16 page entries from pushing the page below the fold.

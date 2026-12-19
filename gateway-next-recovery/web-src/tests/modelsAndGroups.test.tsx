@@ -64,7 +64,7 @@ beforeEach(() => {
   vi.spyOn(api, 'importGroup').mockResolvedValue({ name: 'hand', members: 1, missing: [], replaced: false });
   vi.spyOn(api, 'switchGroup').mockResolvedValue({ name: 'hand', enabled: true });
   vi.spyOn(api, 'orderGroups').mockResolvedValue({ order: [] });
-  vi.spyOn(api, 'pluginPanels').mockResolvedValue({ panels: [], pages: [] });
+  vi.spyOn(api, 'pluginPanels').mockResolvedValue({ panels: [], pages: [], entries: [] });
   vi.spyOn(api, 'keys').mockResolvedValue([
     { id: 'key_1', label: 'one', prefix: 'gwk_demo', enabled: true, created_at: 1 },
   ]);

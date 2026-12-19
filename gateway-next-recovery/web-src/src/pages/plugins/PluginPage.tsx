@@ -84,6 +84,10 @@ function PluginFrame({ packageId, title, action }: {
   // Opening failed, and the effect only runs when this changes: clearing the
   // error alone left the frame on a spinner that never retried.
   const [attempt, setAttempt] = useState(0);
+  // `page/open` answers only after a declared page service has started or given
+  // up, which can be half a minute. Without a word the operator watches a
+  // spinner and assumes the console is broken.
+  const [slow, setSlow] = useState(false);
   const frame = useRef<HTMLIFrameElement | null>(null);
   const sentAction = useRef<string | null>(null);
 
@@ -92,6 +96,8 @@ function PluginFrame({ packageId, title, action }: {
     setReady(false);
     setError(null);
     setSession(null);
+    setSlow(false);
+    const slowTimer = window.setTimeout(() => { if (!cancelled) setSlow(true); }, 10_000);
     api.openPluginPage(packageId)
       .then(page => {
         if (cancelled) return;
@@ -102,8 +108,9 @@ function PluginFrame({ packageId, title, action }: {
           serviceError: page.service_error,
         });
       })
-      .catch(reason => { if (!cancelled) setError(reason); });
-    return () => { cancelled = true; };
+      .catch(reason => { if (!cancelled) setError(reason); })
+      .finally(() => { window.clearTimeout(slowTimer); });
+    return () => { cancelled = true; window.clearTimeout(slowTimer); };
   }, [packageId, attempt]);
 
   usePluginBridge({ session, frame, theme, onReady: () => setReady(true) });
@@ -123,7 +130,10 @@ function PluginFrame({ packageId, title, action }: {
 
   return <div className="stack plugin-page-frame">
     {error ? <ErrorNotice error={error} retry={() => setAttempt(current => current + 1)} />
-      : !session ? <Loading />
+      : !session ? <>
+          <Loading />
+          {slow && <p className="hint" data-testid="plugin-page-starting">{t('pluginPageStarting')}</p>}
+        </>
         : <iframe
             ref={frame}
             title={title}
