@@ -28,6 +28,7 @@ mod packages;
 mod pages;
 mod plan_context;
 // The page bridge is served verbatim; exported so a test can check it parses.
+pub use pages::civil_from_days;
 pub use pages::BRIDGE_JS;
 pub mod configdoc;
 pub mod middleware;
