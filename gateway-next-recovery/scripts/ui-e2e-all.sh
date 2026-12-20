@@ -18,6 +18,9 @@
 #                            package gets an entry, each opens its sandboxed page,
 #                            a disabled package leaves the group, 390px stays
 #                            readable
+#   plugin-page-inner-walk.mjs for one enabled page package, click every control
+#                            inside the sandboxed frame and screenshot each step
+#                            (opt-in: UI_E2E_INNER=1 UI_E2E_INNER_PKG=<pkg or id>)
 #   ui-crawl.mjs (opt-in)    clicks every visible control on the six pages once
 #                            and screenshots every dialog/drawer it opens. Slow
 #                            (minutes) and it really toggles switches, so it is
@@ -78,6 +81,13 @@ run "console-flows-e2e" node scripts/console-flows-e2e.mjs --port "$PORT" --toke
 # The group only exists when the instance has page packages installed; a bare
 # instance has no such row, which the script reports as its own failure.
 run "plugin-sidebar-check" node scripts/plugin-sidebar-check.mjs --port "$PORT" --token "$TOKEN" --shots "$SHOTS"
+# Clicking inside a sandboxed page only makes sense when the instance has an
+# enabled page package and the caller names it; the crawl below already toggles
+# switches, so this step is opt-in too.
+if [ "${UI_E2E_INNER:-0}" = "1" ] && [ -n "${UI_E2E_INNER_PKG:-}" ]; then
+  run "plugin-page-inner-walk" node scripts/plugin-page-inner-walk.mjs --port "$PORT" --token "$TOKEN" \
+    --pkg "$UI_E2E_INNER_PKG" --shots "$SHOTS/inner" --max-clicks "${UI_E2E_INNER_CLICKS:-20}"
+fi
 if [ "${UI_E2E_CRAWL:-0}" = "1" ]; then
   run "ui-crawl" env ADMIN_TOKEN="$TOKEN" BASE="http://127.0.0.1:$PORT" SHOTS="$SHOTS" \
     PAGES=overview,providers,plugins,modelGroups,keys,activity BUDGET_MS="${UI_E2E_CRAWL_BUDGET_MS:-420000}" \
@@ -99,6 +109,9 @@ fi
   echo "- console-errors-e2e: console.error / uncaught / 5xx on 6 pages + drawers + tunnel"
   echo "- console-flows-e2e: key creation, custom endpoint, password login, oauth code"
   echo "- plugin-sidebar-check: sidebar page-plugin group, per-entry navigation, disable, 390px"
+  if [ "${UI_E2E_INNER:-0}" = "1" ] && [ -n "${UI_E2E_INNER_PKG:-}" ]; then
+    echo "- plugin-page-inner-walk: click every control inside the sandboxed page of $UI_E2E_INNER_PKG"
+  fi
   if [ "${UI_E2E_CRAWL:-0}" = "1" ]; then
     echo "- ui-crawl: every visible control on 6 pages clicked once, dialogs screenshotted"
   fi

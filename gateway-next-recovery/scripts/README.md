@@ -205,3 +205,30 @@ Two traps worth knowing, both hit while writing it:
 - The group is `display: grid` below 480px, so a `flex-direction: row`
   override does nothing there; capping `max-height` and letting the group scroll
   is what keeps 16 page entries from pushing the page below the fold.
+
+## plugin-page-inner-walk.mjs
+
+`node scripts/plugin-page-inner-walk.mjs --port 18815 --token <admin token> --pkg <id|name>`
+opens `#plugin-page/<id>` in the console, attaches to the sandboxed page's own
+CDP target and clicks every visible control inside the frame once, writing a
+screenshot per step into `--shots` (default `%TEMP%/gw-plugin-inner-walk`).
+
+Why a CDP target instead of the usual `Runtime.evaluate`: the frame is
+`sandbox="allow-scripts"` (opaque origin), so the console cannot read its DOM,
+and the page-level `Runtime.executionContextCreated` never reports it. Chrome
+lists the frame as a `type: "iframe"` target, and `Target.attachToTarget`
+`{flatten: true}` gives a session whose `Runtime.evaluate` runs inside it.
+
+What it asserts: the frame target exists and renders text; visible controls
+are found and clicked (`clicked>0`); the frame logs no console error or
+exception. `--pkg` accepts the package name and resolves it through
+`/market/panels`, so a misspelling fails with "no enabled page package named …"
+rather than a blank pick.
+
+Two content notes from the first real run: a page can render fine and still
+show its own empty state (`Agent Office`: "the plugin reads your agents'
+sessions in magpie's plugin host") because its data comes from a host service
+the gateway does not run; that is the plugin's state, not a console defect. And
+`@magpie-community/page-coding-daily` needs a host-written `edition.js` bundle
+before its report renders — the frame shows its "正在整理本月数据" state until
+then, which is the same limitation.

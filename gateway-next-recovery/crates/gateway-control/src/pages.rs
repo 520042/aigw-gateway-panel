@@ -1044,6 +1044,11 @@ pub async fn read(
     // permission (never on the other spelling's).
     let (base, mode) = match name {
         "usage:summary" => ("usage", "summary"),
+        // One local calendar day's spend, in the shape community pages read it:
+        // `{date, from, cost, calls, unpriced, ...}`. The gateway has no
+        // timezone database, so the window is UTC and `tz` is accepted but only
+        // echoed: a page that sends its zone gets a UTC day, not a wrong one.
+        "usage:day" => ("usage", "day"),
         "providers:list" => ("providers", "list"),
         other => (other, "full"),
     };
@@ -1060,6 +1065,7 @@ pub async fn read(
         ("groups", _) => read_groups(&state)?,
         ("requests", _) => read_requests(&state)?,
         ("usage", "summary") => read_usage_summary(&state, input.get("params"))?,
+        ("usage", "day") => read_usage_day(&state, input.get("params"))?,
         ("usage", _) => read_usage(&state)?,
         (other, _) => {
             return Err(ApiError::new(400, "PAGE_READ_UNSUPPORTED")
@@ -1198,6 +1204,137 @@ fn read_usage_summary(state: &GatewayContext, params: Option<&Value>) -> Result<
         "period": period,
         "models": models,
     }))
+}
+
+/// The community's `usage:day`: what one calendar day cost, in the shape pages
+/// like Coding Daily read. `params.date` is `YYYY-MM-DD`; `params.from` (seen
+/// for week/month views) is accepted as the window start, with `date` as the
+/// end — both parsed to UTC midnight, because the gateway has no timezone
+/// database and an unstated zone is worse than a stated UTC one.
+fn read_usage_day(state: &GatewayContext, params: Option<&Value>) -> Result<Value, ApiError> {
+    let params = params.cloned().unwrap_or(Value::Null);
+    let date = params
+        .get("date")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("");
+    if date.is_empty() {
+        return Err(ApiError::new(400, "PAGE_READ_PARAMS_INVALID")
+            .detail("usage:day needs params.date as YYYY-MM-DD"));
+    }
+    let end = utc_day_start_ms(date).ok_or_else(|| {
+        ApiError::new(400, "PAGE_READ_PARAMS_INVALID").detail("date is not a valid YYYY-MM-DD")
+    })?;
+    let from = params
+        .get("from")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let start = match from {
+        Some(text) => utc_day_start_ms(text).ok_or_else(|| {
+            ApiError::new(400, "PAGE_READ_PARAMS_INVALID").detail("from is not a valid YYYY-MM-DD")
+        })?,
+        None => end,
+    };
+    if start > end {
+        return Err(ApiError::new(400, "PAGE_READ_PARAMS_INVALID").detail("from is after date"));
+    }
+    let until = end.saturating_add(86_400_000);
+    let rows = state
+        .store
+        .request_insights(start, until)
+        .map_err(ApiError::storage)?;
+    let calls: u64 = rows.iter().map(|row| row.calls).sum();
+    let errors: u64 = rows.iter().map(|row| row.failed).sum();
+    let tokens: u64 = rows
+        .iter()
+        .map(|row| row.input_tokens + row.output_tokens)
+        .sum();
+    let cost: f64 = rows.iter().map(|row| row.cost_usd).sum();
+    let priced: u64 = rows.iter().map(|row| row.priced_calls).sum();
+    // `unpriced` is calls that carried no price: a page subtracting it from
+    // `calls` gets the priced count, which is what the reference publishes.
+    let unpriced = calls.saturating_sub(priced);
+    let from_text = from.map(str::to_owned).unwrap_or_else(|| date.to_owned());
+    let tz = params.get("tz").and_then(Value::as_str).unwrap_or("UTC");
+    Ok(json!({
+        "date": date,
+        "from": from_text,
+        "tz": tz,
+        "calls": calls,
+        "errors": errors,
+        "unpriced": unpriced,
+        "priced": priced,
+        "tokens": tokens,
+        "cost": (cost * 1_000_000.0).round() / 1_000_000.0,
+        "models": rows.iter().take(20).map(|row| json!({
+            "model": row.model,
+            "calls": row.calls,
+            "errors": row.failed,
+            "tokens": row.input_tokens + row.output_tokens,
+            "cost": row.cost_usd,
+        })).collect::<Vec<_>>(),
+    }))
+}
+
+/// Days since 1970-01-01 → `(year, month, day)` in the same arithmetic as
+/// `utc_day_start_ms` (Howard Hinnant's civil-from-days). Only used by tests and
+/// by nothing else? It also lets a caller turn a stored timestamp back into a
+/// `usage:day` date without a calendar crate.
+pub fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+/// `YYYY-MM-DD` → milliseconds at UTC midnight of that day. `None` for anything
+/// that does not name a real date. Days-from-civil (Howard Hinnant): arithmetic
+/// only, no clock or timezone lookup, so the result is the same everywhere.
+fn utc_day_start_ms(text: &str) -> Option<u64> {
+    let mut parts = text.split('-');
+    let year: i64 = parts.next()?.parse().ok()?;
+    let month: u32 = parts.next()?.parse().ok()?;
+    let day: u32 = parts.next()?.parse().ok()?;
+    if parts.next().is_some() || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    let lengths = [
+        31,
+        if leap { 29 } else { 28 },
+        31,
+        30,
+        31,
+        30,
+        31,
+        31,
+        30,
+        31,
+        30,
+        31,
+    ];
+    if day > lengths[(month - 1) as usize] {
+        return None;
+    }
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let mp = (month as i64 + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + day as i64 - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    if days < 0 {
+        return None;
+    }
+    Some(days as u64 * 86_400_000)
 }
 
 fn read_usage(state: &GatewayContext) -> Result<Value, ApiError> {

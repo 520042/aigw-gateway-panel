@@ -12,6 +12,26 @@
 
 ---
 
+## 2026-12-20（真实下载安装页插件 + 页面内部逐元素点击；补 `usage:day` 读接口）
+
+- **需求**：继续全面测试，「每个元素都不要落下，也要点击，比如插件的下载，以及下载后的一些界面和内部内容」。
+- **改了什么**：
+  - **后端 `usage:day`**（`crates/gateway-control/src/pages.rs`）：`read` 的允许清单新增 `usage:day`，按 `params.date`（`YYYY-MM-DD`）到次日 UTC 零点的窗口，用现有 `request_insights` 聚合出 `{date, from, tz, calls, errors, unpriced, priced, tokens, cost, models}`；可选 `from` 给周/月窗口；`tz` 只回显（网关无时区库，窗口按 UTC，写进 `PLUGIN-PAGE-CONTRACT.md` §三）。社区页面（如 Coding 日报）读的就是这个名字，之前落 `400 PAGE_READ_UNSUPPORTED` 只能看到演示数据。权限仍按声明名逐字匹配：只声明 `usage:summary` 的包拿不到 `usage:day`。
+  - `utc_day_start_ms` / `civil_from_days`：纯整数日期换算（Howard Hinnant 算法），不引 chrono。
+  - **契约**（`scripts/openapi.mjs` → `openapi.json`）：`pluginPageRead` 的 `name` 枚举补 `usage:summary` / `usage:day` / `providers:list`，并写明 `usage:day` 的返回形状；`contracts.mjs` PASS（110/129）。
+  - **测试**：`crates/gateway-control/tests/page_reads.rs` 新增 `usage_day_is_served_with_its_window_and_counts`（`pkg_page` 只声明 `usage:summary` 被 403 拒；`pkg_day` 声明 `usage:day` 得到 200，校验 calls/errors/cost/unpriced/models、`from` 周窗口、缺/畸形 date 400）。
+  - **新脚本 `scripts/plugin-page-inner-walk.mjs`**：打开一个页面插件的沙箱页，attach 到 Chrome 暴露的 `type:"iframe"` target，逐个点击帧内可见控件并每步截图。收进 `ui-e2e-all.sh`（`UI_E2E_INNER=1 UI_E2E_INNER_PKG=<包名|id>`，可选）。原因：帧是 `sandbox="allow-scripts"` 的 opaque origin，主文档 `Runtime.executionContextCreated` 看不到它，只能走 target attach。
+- **真实下载/安装证据**（隔离副本 18850，`--plugin-dir examples/plugins --provider-dir examples/providers`，之前开了「国内镜像」走 jsDelivr dist 回退）：
+  - **发现页**：点开「发现」tab、「页面」分类（22 个）、回「全部」、搜索 `@magpie-community/page-agent-office` → 卡片出现（Agent Office / magpie 社区 / 安装按钮）→ 点「安装」→ 按钮变「安装中…」；期间 `POST /market/packages/latest` 走 dist index 耗时 ~34s（每次装 dist 包都要重下 2.3MB index），`POST /market/packages/install` 32.6s 返回 201、78 文件、status=installed。
+  - **API 链路**：`install`（201 `installed`）→ `enable`（200 `enabled`，`runnable:true`）→ `/market/panels` 的 `entries` 从 16 变 18（新包 `pkg_65537220223c6bf235ff50288e0f25c9`、`pkg_d224c5d0d76c592e4db35fa93c54b98d` 都在）→ 侧栏出现新条目。
+  - **页面内部点击**（`plugin-page-inner-walk.mjs`，iframe target）：
+    - `@magpie-community/page-agent-office`：frame 文本 265 字符，9 个可见控件（Office/List/2D/ISO/3D/Today/Panel/Picture in picture/Settings）**全部点过**，11 张截图；点 3D 渲染 3D 办公场景，点 Picture in picture 出浮窗，点 Settings 出设置面板（Sample agents / Show finished agents / Language / Scene / Quality 等）；0 console error。
+    - `@magpie-community/page-coding-daily`：frame 文本 147 字符，20 个可见控件点过 18 个；日/周/月切换（周显示「12/14 – 12/20」）、‹ › 换期、「2026 年 11 月」月度报告、报纸/极简/终端三种版式、5 个折叠区展开、浏览样刊出现完整样刊（AI 公司经营日报/互联网大厂/勋章墙）；0 console error。**页面自己显示「演示数据 · 仅作展示」**：它的数据由插件自带的 Bun 宿主写 `edition.js`，网关不跑那个宿主，所以 `scan()` 等 90s 后落回样刊；`usage:day` 修复后成本块可读到真实值，但主报告仍需宿主。这是插件自身的限制，不是控制台缺陷。
+  - **观察到的边界**（未改，记录）：dist 包每次 `latest`/`install` 都重下 2.3MB index（~34s/次），没有进程内缓存；`page.service` 型插件（AtomCode 根路径 404、Council 缺 `magpie-council.exe`、fingerprint 缺 Bun）仍只显示「正在启动」提示或浏览器错误页。
+- **剩余**：Linux/容器实机验收仍缺环境；18 个未装的 dist page 包未逐个下载（已装两个跑通链路）。
+
+---
+
 ## 2026-12-19（页面插件在侧栏有入口：对齐参考实现「Plugins 分组下的页面」）
 
 - **需求**：装的不是供应商插件，而是界面类插件（`magpie.page`）时，插件页或左侧栏应当出现可点击的页面入口。参考实现 magpie 的做法是把插件页面加为侧栏 **Plugins 分组下的 tab**；本控制台六个主导航项是固定契约，因此做成主导航下方独立的「插件页面 / Plugin pages」分组。

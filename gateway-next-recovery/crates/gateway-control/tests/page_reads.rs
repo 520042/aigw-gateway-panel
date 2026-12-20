@@ -132,6 +132,41 @@ fn install_plain_page(state: &GatewayContext) {
     }
 }
 
+/// A page package that declares `usage:day` — the read the Coding Daily page
+/// uses for one day's spend (a narrower permission than `usage:summary`).
+fn install_day_page(state: &GatewayContext) {
+    let files = [
+        (
+            "package.json",
+            r#"{"name":"@magpie-community/page-day-card-demo","version":"0.1.0","magpie":{"page":{"title":"Day card","file":"page/index.html"}},"permissions":["usage:day"]}"#,
+        ),
+        ("page/index.html", "<!doctype html><p>day</p>"),
+    ];
+    let bytes = tarball(&files);
+    let package = InstalledPackage {
+        id: "pkg_day".into(),
+        package: "@magpie-community/page-day-card-demo".into(),
+        version: "0.1.0".into(),
+        integrity: "sha512-test".into(),
+        sha256: "d".repeat(64),
+        size_bytes: bytes.len() as u64,
+        installed_at: 3,
+        active: true,
+        disabled_at: None,
+        manifest: json!({"kind": "page", "page": {"file": "page/index.html"}}).to_string(),
+        files: json!(["package/page/index.html", "package/package.json"]).to_string(),
+    };
+    state
+        .store
+        .insert_installed_package(&package, &bytes)
+        .unwrap();
+    let dir = state.data_dir.as_deref().unwrap().join("plugins/pkg_day");
+    std::fs::create_dir_all(dir.join("page")).unwrap();
+    for (name, source) in files {
+        std::fs::write(dir.join(name), source).unwrap();
+    }
+}
+
 async fn post(state: &GatewayContext, uri: &str, body: Value) -> (StatusCode, Value) {
     let request = Request::builder()
         .method("POST")
@@ -278,6 +313,94 @@ async fn an_undeclared_read_and_a_bad_period_are_refused() {
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert_eq!(body["error"]["code"], "PAGE_READ_PARAMS_INVALID");
+}
+
+#[tokio::test]
+async fn usage_day_is_served_with_its_window_and_counts() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = context(dir.path());
+    install_day_page(&state);
+    record(&state, "r1", "success", 100, 20, 0.001);
+    record(&state, "r2", "error", 50, 0, 0.0);
+    // `pkg_page` declares usage:summary only: a page must not get `usage:day`
+    // just because its permission names the same family.
+    install(&state);
+    let base = session(&state).await;
+    let (status, refused) = post(
+        &state,
+        &format!("{base}/read"),
+        json!({"name":"usage:day","params":{"date":"2026-12-20"}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
+    assert_eq!(refused["error"]["code"], "PAGE_READ_NOT_PERMITTED");
+
+    let dir_day = tempfile::tempdir().unwrap();
+    let state = context(dir_day.path());
+    install_day_page(&state);
+    record(&state, "r1", "success", 100, 20, 0.001);
+    record(&state, "r2", "error", 50, 0, 0.0);
+    // A session for the package that declares usage:day. `session()` opens
+    // pkg_page, so open the day package's own session here.
+    let (status, opened) = post(
+        &state,
+        "/api/v1/market/packages/pkg_day/page/open",
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{opened}");
+    let base = opened["base"].as_str().unwrap().to_owned();
+    // `record` stamps "now"; ask for today's UTC date so the window contains it.
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+    let days = now / 86_400_000;
+    let (y, m, d) = gateway_control::civil_from_days(days as i64);
+    let today = format!("{y:04}-{m:02}-{d:02}");
+
+    let (status, body) = post(
+        &state,
+        &format!("{base}/read"),
+        json!({"name":"usage:day","params":{"date":today,"tz":"Asia/Shanghai"}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let data = &body["data"];
+    assert_eq!(data["date"], today, "{body}");
+    assert_eq!(data["from"], today, "{body}");
+    assert_eq!(data["calls"], 2, "{body}");
+    assert_eq!(data["errors"], 1, "{body}");
+    assert_eq!(data["cost"], 0.001, "{body}");
+    // Both rows carried cost_usd (0.0 counts as priced), so nothing is unpriced.
+    assert_eq!(data["unpriced"], 0, "{body}");
+    assert_eq!(data["models"][0]["model"], "m", "{body}");
+
+    // A week window from `from` to `date` spans both days.
+    let (status, body) = post(
+        &state,
+        &format!("{base}/read"),
+        json!({"name":"usage:day","params":{"date":today,"from":"2000-01-01"}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["data"]["calls"], 2, "{body}");
+
+    // A missing or malformed date is a parameter error, not a panic.
+    for params in [
+        json!({}),
+        json!({"date":"not-a-date"}),
+        json!({"date":"2026-13-01"}),
+    ] {
+        let (status, body) = post(
+            &state,
+            &format!("{base}/read"),
+            json!({"name":"usage:day","params":params}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(body["error"]["code"], "PAGE_READ_PARAMS_INVALID", "{body}");
+    }
 }
 
 #[tokio::test]

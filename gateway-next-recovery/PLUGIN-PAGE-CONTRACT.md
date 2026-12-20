@@ -44,7 +44,7 @@ const summary = await magpie.read('usage:summary', { period: 'today' });
 |---|---|
 | `magpie.ready` | promise（也可 `magpie.ready()`），解析出 `{ theme }` |
 | `magpie.theme` / `magpie.onTheme(fn)` | `{ dark, lang, tokens }`，主题变化时回调；桥也会改 `<html data-theme lang>` |
-| `magpie.read(name, params)` | 只允许 `permissions` 里声明过的名字：`usage:summary`（`period: today/7d/30d`）、`providers:list`；未声明的立刻拒绝 |
+| `magpie.read(name, params)` | 只允许 `permissions` 里声明过的名字：`usage:summary`（`period: today/7d/30d`）、`usage:day`（`date: YYYY-MM-DD`，可选 `from`、`tz`，返回 `{date, from, tz, calls, errors, unpriced, priced, tokens, cost, models}`，按 UTC 日窗口）、`providers:list`；未声明的立刻拒绝 |
 | `magpie.options.get()` / `.set(obj)` | 这个包自己的选项，**与中间件/钩子读的是服务端同一份存储**；`set` 一秒一次 |
 | `magpie.openPlugin(name)` | 打开该 npm 包的安装 sheet（显示版本与 Install，按下才装；1.5 秒一次、已有对话框时不叠开） |
 | `magpie.onAction(fn)` | 接收菜单项点击 `{ id, provider?, agent? }`；`ready` 之后、注册之前到达的点击会在桥内排队 |
