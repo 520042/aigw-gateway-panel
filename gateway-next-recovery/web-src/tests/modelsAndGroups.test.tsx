@@ -201,6 +201,41 @@ describe('connections and groups', () => {
     }));
   });
 
+  it('shows the members of a closed group as a member line with its strategy', async () => {
+    vi.mocked(api.providerConnections).mockResolvedValue([
+      connection({ id: 'pc_a', display_name: 'River' }),
+      connection({ id: 'pc_b', display_name: 'Lake' }),
+    ]);
+    vi.mocked(api.groups).mockResolvedValue([{
+      name: 'hand', description: null, strategy: 'order', enabled: true, position: 0,
+      members: [
+        { source_id: 'pc_a', model: 'model-a', weight: 1, enabled: true },
+        { source_id: 'pc_b', model: 'model-b', weight: 1, enabled: false },
+      ],
+    }]);
+    mount();
+    const line = await screen.findByTestId('group-members-line-hand');
+    // Provider and model are one piece, joined by the order arrow.
+    expect(line.textContent).toContain('River · model-a → Lake · model-b');
+    expect(line.textContent).toContain('已停用');
+    // The strategy label is on the closed row, not only in the editor.
+    expect(within(await screen.findByTestId('group-hand')).getByText('按列出顺序')).toBeTruthy();
+  });
+
+  it('cuts a long member list to four names and a +N hint', async () => {
+    vi.mocked(api.providerConnections).mockResolvedValue([connection({ id: 'pc_a', display_name: 'River' })]);
+    vi.mocked(api.groups).mockResolvedValue([{
+      name: 'many', description: null, strategy: 'rotate', enabled: true, position: 0,
+      members: Array.from({ length: 7 }, (_, index) => ({ source_id: 'pc_a', model: `model-${index}`, weight: 1, enabled: true })),
+    }]);
+    mount();
+    const line = await screen.findByTestId('group-members-line-many');
+    expect(line.textContent).toContain('River · model-0, River · model-1, River · model-2, River · model-3');
+    expect(line.textContent).toContain('另 3 个');
+    expect(line.textContent).not.toContain('model-4');
+    expect(line.getAttribute('title')).toContain('model-6');
+  });
+
   it('keeps Save disabled until a stored group is edited', async () => {
     vi.mocked(api.groups).mockResolvedValue([{
       name: 'hand', description: null, strategy: 'order', members: [], enabled: true, position: 0,

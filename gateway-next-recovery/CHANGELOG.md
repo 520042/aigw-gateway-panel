@@ -12,6 +12,24 @@
 
 ---
 
+## 2026-12-21（模型分组页：关闭态行显示成员行与策略标签，对齐参考项目分组卡）
+
+- **需求**：用户「你这个模型的分组页还是很简陋呀。你看一下参考项目，它的模型分组就很简洁明了」→ 看参考项目 `_refs_magpie/client.js::groupRow`（行 = 图标栈 + 名字 + `group/<id>` + 成员行 `provider · model` + 路由 tag + 编辑/开关）后按方案改造。
+- **改了什么**（纯前端展示层，后端/API/DB 未动）：
+  - `web-src/src/pages/models/GroupRow.tsx`：新增 `GroupMembersLine`——关闭态行显示每个成员的 `连接名 · 模型名`，`strategy === 'order'` 用 ` → ` 连接、其余策略用 `, `；停用成员标 `（已停用）`；超过 4 个截断为 `… 另 N 个`，完整名单在 `title` 悬浮；内层组/模式数一并显示（`groupNestedCount` / 新增 `groupPatternsCount`）。
+  - 成员行并入 `group-head` 按钮内部（`.group-head` 改竖排：`.group-head-title` 横排行 + 成员行），整行点击都会展开编辑，和参考的「点卡片开编辑器」一致。
+  - 策略标签改为**始终显示**（原来仅非 order 才显示）；其余标签（自动/已关闭/成员数/内层组/固定模型/会话保持/账号范围/访问密钥/规则数/空组警告）保留原位。
+  - `web-src/src/styles/features.css`：`.group-head` 改竖排；新增 `.group-head-title`/`.group-members-line`/`.group-members-text`/`.group-strategy-tag`（单行省略、无横向溢出）。
+  - `i18n/zh.ts` / `en.ts`：新增 `groupMembersMore`、`groupPatternsCount`。
+  - `web-src/tests/modelsAndGroups.test.tsx`：新增 2 项——关闭态行出现 `River · model-a → Lake · model-b` 且带「已停用」、order 策略标签可见；7 成员截断为前 4 + `另 3 个`、title 含全量。
+- **证据**（18815 预览实例，数据副本 2 组 3 成员）：
+  - `tsc --noEmit` 0；`vitest run` **35 文件 / 278 项全绿**；`vite build` 过（`index-DC4iyHwD.js` 442.73 kB）；`cargo build -p gatewayd` 过。
+  - `ui-audit` 390×844 与 1440×900 **PASS**（0 overflow / 0 covered / 0 sibling）；`console-errors-e2e` **PASS**（0 页面发现）。
+  - `ui-crawl` 单页 modelGroups：**32 点击 / 0 error / remainingUnseen 0**；390 宽成员行实测 241px 宽无溢出、文档 390。
+  - 截图目检：成员行在名字行下方左对齐，`magpie · opencode-zen-free · subq-savant-1.4-free → magpie · zen-free-all · … → magpie · cline · openrouter/auto`；`free` 空组仍显示「空组：调用会返回 GROUP_EMPTY」。
+
+---
+
 ## 2026-12-20（真实下载安装页插件 + 页面内部逐元素点击；补 `usage:day` 读接口）
 
 - **需求**：继续全面测试，「每个元素都不要落下，也要点击，比如插件的下载，以及下载后的一些界面和内部内容」。

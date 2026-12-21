@@ -255,7 +255,7 @@ export const zh: Dictionary = {
   groupPatternRemove: '移除模式',
   groupPatternInvalid: '格式应为 <供应商>/<模型模式>，可加 free: 前缀。',
   groupPatternExamples: '例：free:opencode-zen/*、*/*free、loomy/DeepSeek-*',
-  groupPatternsTitle: '模式成员',
+  groupPatternsTitle: '模式成员', groupMembersMore: '… 另 {count} 个', groupPatternsCount: '{count} 个模式',
   groupPatternMatched: '匹配 {count} 个模型',
   groupPatternNone: '暂无匹配（等模型上架后自动加入）',
   groupEmptyWarning: '空组：调用会返回 GROUP_EMPTY',

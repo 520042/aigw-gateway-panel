@@ -855,6 +855,32 @@ function EditorBody({
   </div>;
 }
 
+/**
+ * The members of a closed group row, in one line: `provider · model`, joined
+ * by ` → ` when the group tries them in order (the reference's member line),
+ * or `, ` for the other strategies. A paused member is marked. Long lists are
+ * cut to four names plus `+N`; the full list is in the row's title.
+ */
+function GroupMembersLine({ group, connections }: { group: RouteGroup; connections: ProviderConnection[] }) {
+  const { t } = usePreferences();
+  const nameOf = (id: string) => connections.find(connection => connection.id === id)?.display_name ?? id;
+  const count = group.members.length;
+  if (!count && !group.patterns?.length && !group.nested?.length) return null;
+  const label = (member: RouteGroupMember) =>
+    `${nameOf(member.source_id)} · ${member.model}${member.enabled === false ? ` (${t('groupMemberPaused')})` : ''}`;
+  const LIMIT = 4;
+  const shown = group.members.slice(0, LIMIT);
+  const rest = count - shown.length;
+  const join = group.strategy === 'order' ? ' → ' : ', ';
+  const parts = shown.map(label).join(join) + (rest > 0 ? ` ${t('groupMembersMore', { count: rest })}` : '');
+  const title = group.members.map(label).join(join);
+  return <div className="group-members-line" data-testid={`group-members-line-${group.name}`} title={title}>
+    {!!group.members.length && <span className="group-members-text">{sanitize(parts)}</span>}
+    {!!group.nested?.length && <span className="hint">{t('groupNestedCount', { count: group.nested.length })}</span>}
+    {!!group.patterns?.length && <span className="hint">{t('groupPatternsCount', { count: group.patterns.length })}</span>}
+  </div>;
+}
+
 export function GroupRow({ group, connections, catalogue, groups, saving, deletable, auto, onSave, onDelete, onSwitch, onMove, onCopy, onShare }: {
   group: RouteGroup;
   connections: ProviderConnection[];
@@ -897,31 +923,34 @@ export function GroupRow({ group, connections, catalogue, groups, saving, deleta
       </span>}
       <button type="button" className="group-head" aria-expanded={open}
         data-testid={`group-head-${group.name}`} onClick={() => setOpen(value => !value)}>
-        <span className={open ? 'category-chevron open' : 'category-chevron'} aria-hidden="true">▸</span>
-        <strong className="mono">{sanitize(group.name)}</strong>
-        <code className="group-ref">group/{sanitize(group.name)}</code>
-        {auto && <Badge tone="accent">{t('groupAutoBadge')}</Badge>}
-        {!group.enabled && <Badge tone="neutral">{t('groupDisabledBadge')}</Badge>}
-        <Badge tone={group.members.length || group.patterns?.length || group.nested?.length ? 'accent' : 'warning'}>
-          {t('groupMemberCount', {
-            count: group.members.length + (group.patterns?.length ?? 0) + (group.nested?.length ?? 0),
-          })}
-        </Badge>
-        {!!group.nested?.length && <span className="hint">{t('groupNestedCount', { count: group.nested.length })}</span>}
-        {group.strategy === 'manual' && !!group.picked &&
-          <span className="hint">{t('groupManualBadge', { model: group.picked.model })}</span>}
-        {!!group.affinity && group.affinity !== 'off' &&
-          <Badge tone="neutral">{t(group.affinity === 'strict' ? 'affinityStrict' : 'affinitySession')}</Badge>}
-        {!!group.accounts?.length && <span className="hint">{t('groupAccounts', { count: group.accounts.length })}</span>}
-        {!!group.keys?.length && <span className="hint">{t('groupKeys', { count: group.keys.length })}</span>}
-        {!!group.rules?.length && <span className="hint">{t('groupRulesCount', { count: group.rules.length })}</span>}
-        {strategy && strategy.value !== 'order' && <span className="hint">{t(strategy.label)}</span>}
-        {!group.members.length && !group.patterns?.length && !group.nested?.length && <span className="hint">{t('groupEmptyWarning')}</span>}
-        {!group.members.length && !!group.patterns?.length && !group.nested?.length && <span className="hint">{t('groupPatternOnlyWarning')}</span>}
-        <span className="group-avatars" aria-hidden="true">
-          {avatars.map(member => <MemberAvatar key={`${member.source_id}-${member.model}`} name={nameOf(member.source_id)} />)}
-          {group.members.length > avatars.length && <span className="group-avatar more">+{group.members.length - avatars.length}</span>}
+        <span className="group-head-title">
+          <span className={open ? 'category-chevron open' : 'category-chevron'} aria-hidden="true">▸</span>
+          <strong className="mono">{sanitize(group.name)}</strong>
+          <code className="group-ref">group/{sanitize(group.name)}</code>
+          {auto && <Badge tone="accent">{t('groupAutoBadge')}</Badge>}
+          {!group.enabled && <Badge tone="neutral">{t('groupDisabledBadge')}</Badge>}
+          <Badge tone={group.members.length || group.patterns?.length || group.nested?.length ? 'accent' : 'warning'}>
+            {t('groupMemberCount', {
+              count: group.members.length + (group.patterns?.length ?? 0) + (group.nested?.length ?? 0),
+            })}
+          </Badge>
+          {!!group.nested?.length && <span className="hint">{t('groupNestedCount', { count: group.nested.length })}</span>}
+          {group.strategy === 'manual' && !!group.picked &&
+            <span className="hint">{t('groupManualBadge', { model: group.picked.model })}</span>}
+          {!!group.affinity && group.affinity !== 'off' &&
+            <Badge tone="neutral">{t(group.affinity === 'strict' ? 'affinityStrict' : 'affinitySession')}</Badge>}
+          {!!group.accounts?.length && <span className="hint">{t('groupAccounts', { count: group.accounts.length })}</span>}
+          {!!group.keys?.length && <span className="hint">{t('groupKeys', { count: group.keys.length })}</span>}
+          {!!group.rules?.length && <span className="hint">{t('groupRulesCount', { count: group.rules.length })}</span>}
+          {strategy && <span className="hint group-strategy-tag">{t(strategy.label)}</span>}
+          {!group.members.length && !group.patterns?.length && !group.nested?.length && <span className="hint">{t('groupEmptyWarning')}</span>}
+          {!group.members.length && !!group.patterns?.length && !group.nested?.length && <span className="hint">{t('groupPatternOnlyWarning')}</span>}
+          <span className="group-avatars" aria-hidden="true">
+            {avatars.map(member => <MemberAvatar key={`${member.source_id}-${member.model}`} name={nameOf(member.source_id)} />)}
+            {group.members.length > avatars.length && <span className="group-avatar more">+{group.members.length - avatars.length}</span>}
+          </span>
         </span>
+        <GroupMembersLine group={group} connections={connections} />
       </button>
       {onSwitch && <label className="entity-switch" title={t('groupSwitchHint')}>
         <input type="checkbox" checked={group.enabled} disabled={saving}
