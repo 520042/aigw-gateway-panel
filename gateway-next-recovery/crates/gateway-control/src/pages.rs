@@ -1206,75 +1206,138 @@ fn read_usage_summary(state: &GatewayContext, params: Option<&Value>) -> Result<
     }))
 }
 
-/// The community's `usage:day`: what one calendar day cost, in the shape pages
-/// like Coding Daily read. `params.date` is `YYYY-MM-DD`; `params.from` (seen
-/// for week/month views) is accepted as the window start, with `date` as the
-/// end — both parsed to UTC midnight, because the gateway has no timezone
-/// database and an unstated zone is worse than a stated UTC one.
+/// The community's `usage:day`: one UTC calendar day, or a window ending on it,
+/// in the shape the page plugins read.
+///
+/// The contract, taken from the pages themselves (`page-day-card`,
+/// `page-coding-daily`, `gateway-hindsight`):
+/// - `params.date` is `YYYY-MM-DD`, **and an empty date means today** — the page
+///   asks `{ date: "", tz }` to learn the gateway's current date and day list.
+/// - `params.from` opens a window: a `YYYY-MM-DD`, or the literal `all` for every
+///   day with traffic up to `date`. It is echoed back, because the page decides
+///   whether it got a span or a single day by looking at it.
+/// - the answer carries flat `input` / `output` / `cacheRead` / `cacheWrite` /
+///   `cacheUnknown` totals plus a `days` array of the same fields per day, since
+///   the cards compute a streak, an average and a cache hit rate from those rows.
+///
+/// `tz` is accepted and echoed only: the gateway has no timezone database, so
+/// days are cut in UTC, and a page that asked for another zone gets a stated UTC
+/// day rather than a silently wrong local one.
 fn read_usage_day(state: &GatewayContext, params: Option<&Value>) -> Result<Value, ApiError> {
     let params = params.cloned().unwrap_or(Value::Null);
-    let date = params
+    let today_ms = now_ms();
+    let today_days = today_ms / 86_400_000;
+    let (y, m, d) = civil_from_days(today_days as i64);
+    let today = format!("{y:04}-{m:02}-{d:02}");
+
+    let asked = params
         .get("date")
         .and_then(Value::as_str)
         .map(str::trim)
-        .filter(|value| !value.is_empty())
         .unwrap_or("");
-    if date.is_empty() {
-        return Err(ApiError::new(400, "PAGE_READ_PARAMS_INVALID")
-            .detail("usage:day needs params.date as YYYY-MM-DD"));
-    }
-    let end = utc_day_start_ms(date).ok_or_else(|| {
+    // An empty date is the documented way to ask "what is today, and what days
+    // have you got" — refusing it made the Day card show a read error.
+    let date = if asked.is_empty() {
+        today.clone()
+    } else {
+        asked.to_owned()
+    };
+    let end = utc_day_start_ms(&date).ok_or_else(|| {
         ApiError::new(400, "PAGE_READ_PARAMS_INVALID").detail("date is not a valid YYYY-MM-DD")
     })?;
-    let from = params
+
+    let from_text = params
         .get("from")
         .and_then(Value::as_str)
         .map(str::trim)
-        .filter(|value| !value.is_empty());
-    let start = match from {
-        Some(text) => utc_day_start_ms(text).ok_or_else(|| {
-            ApiError::new(400, "PAGE_READ_PARAMS_INVALID").detail("from is not a valid YYYY-MM-DD")
-        })?,
-        None => end,
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| date.clone());
+    let start = if from_text == "all" {
+        0
+    } else {
+        let value = utc_day_start_ms(&from_text).ok_or_else(|| {
+            ApiError::new(400, "PAGE_READ_PARAMS_INVALID")
+                .detail("from is not a valid YYYY-MM-DD or \"all\"")
+        })?;
+        if value > end {
+            return Err(ApiError::new(400, "PAGE_READ_PARAMS_INVALID").detail("from is after date"));
+        }
+        value
     };
-    if start > end {
-        return Err(ApiError::new(400, "PAGE_READ_PARAMS_INVALID").detail("from is after date"));
-    }
     let until = end.saturating_add(86_400_000);
+    let tz = params.get("tz").and_then(Value::as_str).unwrap_or("UTC");
+
     let rows = state
         .store
-        .request_insights(start, until)
+        .request_days(start, until)
         .map_err(ApiError::storage)?;
-    let calls: u64 = rows.iter().map(|row| row.calls).sum();
-    let errors: u64 = rows.iter().map(|row| row.failed).sum();
-    let tokens: u64 = rows
-        .iter()
-        .map(|row| row.input_tokens + row.output_tokens)
-        .sum();
+    let sum = |pick: fn(&gateway_storage::requests::RequestDay) -> u64| -> u64 {
+        rows.iter().map(pick).sum()
+    };
+    let calls: u64 = sum(|row| row.calls);
+    let errors: u64 = sum(|row| row.failed.saturating_add(row.cancelled));
+    let priced: u64 = sum(|row| row.priced_calls);
+    let input = sum(|row| row.input_tokens);
+    let output = sum(|row| row.output_tokens);
+    let cache_read = sum(|row| row.cache_read_tokens);
+    let cache_write = sum(|row| row.cache_write_tokens);
+    let cache_unknown = sum(|row| row.cache_unknown_tokens);
     let cost: f64 = rows.iter().map(|row| row.cost_usd).sum();
-    let priced: u64 = rows.iter().map(|row| row.priced_calls).sum();
-    // `unpriced` is calls that carried no price: a page subtracting it from
-    // `calls` gets the priced count, which is what the reference publishes.
-    let unpriced = calls.saturating_sub(priced);
-    let from_text = from.map(str::to_owned).unwrap_or_else(|| date.to_owned());
-    let tz = params.get("tz").and_then(Value::as_str).unwrap_or("UTC");
+    let round = |value: f64| (value * 1_000_000.0).round() / 1_000_000.0;
+
     Ok(json!({
         "date": date,
         "from": from_text,
+        "today": today,
         "tz": tz,
         "calls": calls,
         "errors": errors,
-        "unpriced": unpriced,
+        "succeeded": sum(|row| row.succeeded),
+        "cancelled": sum(|row| row.cancelled),
         "priced": priced,
-        "tokens": tokens,
-        "cost": (cost * 1_000_000.0).round() / 1_000_000.0,
-        "models": rows.iter().take(20).map(|row| json!({
-            "model": row.model,
+        // Calls that carried no price: a page subtracting this from `calls` gets
+        // the priced count, which is what the reference publishes.
+        "unpriced": calls.saturating_sub(priced),
+        "input": input,
+        "output": output,
+        "cacheRead": cache_read,
+        "cacheWrite": cache_write,
+        "cacheUnknown": cache_unknown,
+        "prompt": sum(|row| row.prompt_tokens),
+        // Kept for pages written against the earlier single-figure shape.
+        "tokens": input + output,
+        "cost": round(cost),
+        "days": rows.iter().map(|row| json!({
+            "date": row.date,
             "calls": row.calls,
-            "errors": row.failed,
+            "errors": row.failed + row.cancelled,
+            "priced": row.priced_calls,
+            "unpriced": row.calls.saturating_sub(row.priced_calls),
+            "input": row.input_tokens,
+            "output": row.output_tokens,
+            "cacheRead": row.cache_read_tokens,
+            "cacheWrite": row.cache_write_tokens,
+            "cacheUnknown": row.cache_unknown_tokens,
+            "prompt": row.prompt_tokens,
             "tokens": row.input_tokens + row.output_tokens,
-            "cost": row.cost_usd,
+            "cost": round(row.cost_usd),
         })).collect::<Vec<_>>(),
+        // The per-model split, still useful and what the console's own views use.
+        "models": state
+            .store
+            .request_insights(start, until)
+            .map_err(ApiError::storage)?
+            .iter()
+            .take(20)
+            .map(|row| json!({
+                "model": row.model,
+                "calls": row.calls,
+                "errors": row.failed,
+                "tokens": row.input_tokens + row.output_tokens,
+                "cost": round(row.cost_usd),
+            }))
+            .collect::<Vec<_>>(),
     }))
 }
 

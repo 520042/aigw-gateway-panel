@@ -386,12 +386,45 @@ async fn usage_day_is_served_with_its_window_and_counts() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["data"]["calls"], 2, "{body}");
 
-    // A missing or malformed date is a parameter error, not a panic.
-    for params in [
-        json!({}),
-        json!({"date":"not-a-date"}),
-        json!({"date":"2026-13-01"}),
-    ] {
+    // The Day card's first call is `{ date: "", tz }` — it asks the gateway what
+    // today is and which days it has. Refusing that made the card read
+    // "Couldn't read usage", so an empty date answers with today's window.
+    let (status, body) = post(
+        &state,
+        &format!("{base}/read"),
+        json!({"name":"usage:day","params":{"date":"","tz":"Asia/Shanghai"}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let data = &body["data"];
+    assert_eq!(data["date"], today, "{body}");
+    assert_eq!(data["today"], today, "{body}");
+    assert_eq!(data["calls"], 2, "{body}");
+    // `days` is what the card computes its streak, average and cache hit rate
+    // from: one row per UTC day with the flat token fields it reads.
+    let days = data["days"].as_array().expect("days array");
+    assert_eq!(days.len(), 1, "{body}");
+    assert_eq!(days[0]["date"], today, "{body}");
+    assert_eq!(days[0]["calls"], 2, "{body}");
+    assert_eq!(days[0]["input"], 150, "{body}");
+    assert_eq!(days[0]["output"], 20, "{body}");
+    assert!(days[0].get("cacheRead").is_some(), "{body}");
+    assert!(days[0].get("cacheUnknown").is_some(), "{body}");
+
+    // `from: "all"` is the card's "all time" span: every day with traffic, and
+    // the literal is echoed back so the page knows it got a window.
+    let (status, body) = post(
+        &state,
+        &format!("{base}/read"),
+        json!({"name":"usage:day","params":{"date":today,"from":"all"}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["data"]["from"], "all", "{body}");
+    assert_eq!(body["data"]["calls"], 2, "{body}");
+
+    // A malformed date is still a parameter error, not a panic.
+    for params in [json!({"date":"not-a-date"}), json!({"date":"2026-13-01"})] {
         let (status, body) = post(
             &state,
             &format!("{base}/read"),
