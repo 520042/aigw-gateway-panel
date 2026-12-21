@@ -128,6 +128,23 @@ describe('connections and groups', () => {
     expect(screen.getByTestId('found-on-auto-glm-5.3')).toBeTruthy();
   });
 
+  it('names the members of a found group in one line, like a stored group', async () => {
+    vi.mocked(api.foundGroups).mockResolvedValue({
+      on: true,
+      groups: [{
+        name: 'auto-glm-5.3', model: 'glm-5.3', ref: 'group/auto-glm-5.3', providers: 2,
+        members: [
+          { source_id: 'pc_a', model: 'glm-5.3', display_name: 'River', provider_id: 'river' },
+          { source_id: 'pc_b', model: 'glm-5.3', display_name: 'Other', provider_id: 'other' },
+        ],
+      }],
+      skip: [], off: [], skippable: [],
+    });
+    mount();
+    const line = await screen.findByTestId('found-members-line-auto-glm-5.3');
+    expect(line.textContent).toContain('River · glm-5.3 → Other · glm-5.3');
+  });
+
   it('skips a provider from found groups', async () => {
     const state = {
       on: true, groups: [], skip: [] as string[], off: [] as string[],
@@ -218,8 +235,45 @@ describe('connections and groups', () => {
     // Provider and model are one piece, joined by the order arrow.
     expect(line.textContent).toContain('River · model-a → Lake · model-b');
     expect(line.textContent).toContain('已停用');
-    // The strategy label is on the closed row, not only in the editor.
-    expect(within(await screen.findByTestId('group-hand')).getByText('按列出顺序')).toBeTruthy();
+    // The routing of the closed row is a control, not just a label: it shows
+    // the current mode and can be switched without opening the editor.
+    const switcher = await screen.findByTestId('group-strategy-hand') as HTMLSelectElement;
+    expect(switcher.value).toBe('order');
+    expect(switcher.selectedOptions[0].textContent).toBe('按列出顺序');
+  });
+
+  it('saves the routing picked on a closed row without opening its editor', async () => {
+    vi.mocked(api.groups).mockResolvedValue([{
+      name: 'hand', description: null, strategy: 'order', enabled: true, position: 0,
+      members: [{ source_id: 'pc_a', model: 'model-a', weight: 1, enabled: true }],
+    }]);
+    const save = vi.spyOn(api, 'saveGroup').mockResolvedValue({
+      name: 'hand', description: null, strategy: 'rotate', members: [], enabled: true, position: 0, patterns: [],
+    });
+    mount();
+
+    const switcher = await screen.findByTestId('group-strategy-hand') as HTMLSelectElement;
+    fireEvent.change(switcher, { target: { value: 'rotate' } });
+
+    await waitFor(() => expect(save).toHaveBeenCalled());
+    expect(save.mock.calls.at(-1)![0].strategy).toBe('rotate');
+    // The editor stayed closed: the change went straight to the server.
+    expect(screen.getByTestId('group-head-hand').getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('shows a non-default weight beside a member on a weighted group', async () => {
+    vi.mocked(api.providerConnections).mockResolvedValue([connection({ id: 'pc_a', display_name: 'River' })]);
+    vi.mocked(api.groups).mockResolvedValue([{
+      name: 'w', description: null, strategy: 'weighted', enabled: true, position: 0,
+      members: [
+        { source_id: 'pc_a', model: 'model-a', weight: 3, enabled: true },
+        { source_id: 'pc_a', model: 'model-b', weight: 1, enabled: true },
+      ],
+    }]);
+    mount();
+    const line = await screen.findByTestId('group-members-line-w');
+    expect(line.textContent).toContain('River · model-a (权重 3), River · model-b');
+    expect(line.textContent).not.toContain('权重 1');
   });
 
   it('cuts a long member list to four names and a +N hint', async () => {
