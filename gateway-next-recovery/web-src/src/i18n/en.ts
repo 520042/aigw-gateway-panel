@@ -241,7 +241,7 @@ export const en = {
   connectionModelsSearch: 'Search models in this connection',
   catalogueFree: 'free', catalogueDeprecated: 'deprecated',
   catalogueContext: 'context {value}',
-  groupDelete: 'Delete group',   groupDeleteConfirm: 'Delete group "{name}"? Its members are removed with it; sources and models are not deleted.',
+  groupDelete: 'Delete group',   groupDeleteConfirm: 'Delete group "{name}"? Its members are removed with it; sources and models are not deleted.', groupSelect: 'Select', groupSelectDone: 'Done', groupSelectOne: 'Select group', groupSelectClear: 'Clear', groupSelectedCount: '{count} selected', groupDeleteSelected: 'Delete selected', groupDeleteSelectedConfirm: 'Delete the {count} selected groups? Calls using them will start failing.', groupDragHint: 'Drag to reorder; dropping saves the new order',
   groupsTitle: 'Route groups',
   groupsHint: 'A group name can be called as a model: the strategy picks one member to serve the request. The model catalogue is separate — it only answers "what does this connection serve?".',
   groupsEmpty: 'No groups of your own yet',

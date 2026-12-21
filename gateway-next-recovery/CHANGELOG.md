@@ -12,6 +12,25 @@
 
 ---
 
+## 2026-12-21（模型分组页第三批：拖拽排序、多选批量删除，参考实现的最后两处）
+
+- **需求**：上两轮之后剩下「拖拽排序」「多选批量删除」两处未对齐，用户「继续」后补齐。
+- **改了什么**（纯前端 + 测试脚本；后端/API/DB 未动）：
+  - **拖拽排序**：`GroupRow` 行左侧新增手柄（`group-grip-<name>`，`draggable`），容器持有 `dragName/overName` 状态；`dragover` 阻止默认行为并高亮目标行（`.drag-over` 内描边），`drop` 时按**未过滤的完整组序列**重排再 `POST /groups/order`。原 ↑↓ 按钮保留（键盘/无障碍），并且也改成基于完整序列——之前用搜索过滤后的 `myGroups` 计算，筛选中排序会把顺序算错。
+  - **多选批量删除**：工具栏在自有组 >1 时出现「选择」开关（`aria-pressed`）；进入后每行渲染勾选框（`group-pick-<name>`），条上显示「已选 N 个 / 删除所选 / 清空所选」（`group-pick-bar`）；删除先一次确认（列出数量），再**串行** `DELETE`（并发会与存储顺序竞争）。
+  - **拾起已选清理**：已选组被删除后自动从选择里剔除；依赖用 `mineNames` 字符串而非数组（数组每次渲染都是新引用 → effect 每次 setState → 无限重渲染，实测直接把 vitest worker 跑崩）。
+  - **`ui-crawl` 去重键修正**：`aria-pressed`/`aria-expanded` 的控件不再把文案算进 key。之前「选择」点一次变「完成」→ 被当成新控件又点一次 → 关回原状，它揭开的 `group-pick-*` 永远扫不到。修后一次爬取覆盖 toggle 1 次、3 个勾选、删除所选、清空所选。
+  - i18n：`groupSelect / groupSelectDone / groupSelectOne / groupSelectClear / groupSelectedCount / groupDeleteSelected / groupDeleteSelectedConfirm / groupDragHint`。
+  - CSS：`.group-row.dragging`（半透明）、`.group-row.drag-over`（accent 内描边）、`.group-grip`（居中抓手）、`.group-pick`、`.group-pick-bar`。
+- **证据**：
+  - **真浏览器**（`%TEMP%/gw-group-dnd-check.mjs`，demo 实例 18858，自建 zz-a/zz-b/zz-c 再清理）：6 项全过——三组按序、拖拽时目标行 `drag-over`、拖 zz-a 到 zz-c 后服务端顺序 `zz-b,zz-c,zz-a`、选择条显示「已选 2 个」、删除弹一次确认、只剩未勾选的 `zz-c`。拖拽事件必须**分三个任务**派发（同一 tick 内 React 状态还没提交，dragover 拿到的是 null——脚本第一版就踩了这个）。
+  - **门禁**：`tsc` 0；`vitest` **35 文件 / 283 项**（新增 2 项：拖拽重排调用 `orderGroups(['b','c','a'])`、多选删除只删勾选的两个且串行）；`vite build`（`index-GZdi4Ajz.js`）；`cargo build -p gatewayd`。
+  - **回归**（18815，最新构建）：`ui-audit` 390×844 与 1440×900 **PASS**；`console-errors-e2e` PASS。
+  - **全元素爬取**（18859 副本 + 18858 自建 4 组）：modelGroups 117 点击 / 0 error / remainingUnseen 0（18859）；18858 含选择模式时 68 点击 / 8 弹层 / 0 error，覆盖「选择 / 3 个勾选 / 删除所选 / 清空所选」；爬取点到「删除所选」会弹确认框，**没**点确认（组仍在），但这也说明爬取必须跑副本。
+- **备注**：爬虫点开关类控件会改数据（连接/分组/插件开关），这是既有约定，已写在 `scripts/README.md`。
+
+---
+
 ## 2026-12-21（模型分组页第二批：行内切路由、权重标注、自动组也显示成员行、390 宽溢出修复）
 
 - **需求**：上一轮把分组行改成「名字 + 成员行」，用户「继续吧」后继续补齐与参考实现的差距。

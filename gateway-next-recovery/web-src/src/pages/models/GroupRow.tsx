@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, GripVertical, Plus, Trash2 } from 'lucide-react';
 import { useGroupPlan, useKeys, useStrategies } from '../../lib/queries';
 import { usePreferences } from '../../components/Preferences';
 import { Badge, ErrorNotice, Loading } from '../../components/UI';
@@ -912,7 +912,7 @@ function InlineStrategy({ group, saving, onChange }: {
   </select>;
 }
 
-export function GroupRow({ group, connections, catalogue, groups, saving, deletable, auto, onSave, onDelete, onSwitch, onMove, onCopy, onShare }: {
+export function GroupRow({ group, connections, catalogue, groups, saving, deletable, auto, onSave, onDelete, onSwitch, onMove, onCopy, onShare, onDragStart, onDragEnd, onDragOver, onDrop, dragging, dragOver, picked, onPick }: {
   group: RouteGroup;
   connections: ProviderConnection[];
   catalogue: CatalogueConnection[] | undefined;
@@ -927,6 +927,16 @@ export function GroupRow({ group, connections, catalogue, groups, saving, deleta
   onMove?: (direction: -1 | 1) => void;
   onCopy?: () => void;
   onShare?: () => void;
+  /** Drag-to-reorder: the container owns the order, the row reports the events. */
+  onDragStart?: () => void;
+  onDragEnd?: () => void;
+  onDragOver?: (event: React.DragEvent) => void;
+  onDrop?: (event: React.DragEvent) => void;
+  dragging?: boolean;
+  dragOver?: boolean;
+  /** Present only in selection mode: whether this row is ticked. */
+  picked?: boolean;
+  onPick?: (picked: boolean) => void;
 }) {
   const { t } = usePreferences();
   const [open, setOpen] = useState(false);
@@ -942,9 +952,27 @@ export function GroupRow({ group, connections, catalogue, groups, saving, deleta
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [group, dirty]);
 
-  return <div className={`group-row${open ? ' open' : ''}${group.enabled ? '' : ' off'}`}
-    data-testid={`group-${group.name}`}>
+  return <div className={`group-row${open ? ' open' : ''}${group.enabled ? '' : ' off'}${dragging ? ' dragging' : ''}${dragOver ? ' drag-over' : ''}`}
+    data-testid={`group-${group.name}`}
+    onDragOver={onDragOver} onDrop={onDrop}>
     <div className="group-head-row">
+      {onPick && <input type="checkbox" className="group-pick" checked={!!picked}
+        aria-label={`${t('groupSelectOne')} ${group.name}`}
+        data-testid={`group-pick-${group.name}`}
+        onChange={event => onPick(event.target.checked)} />}
+      {onDragStart && <span className="group-grip" draggable
+        title={t('groupDragHint')}
+        data-testid={`group-grip-${group.name}`}
+        onDragStart={event => {
+          // A drag needs some payload to start in Chrome; the real order is kept
+          // in the container's state.
+          event.dataTransfer.setData('text/plain', group.name);
+          event.dataTransfer.effectAllowed = 'move';
+          onDragStart();
+        }}
+        onDragEnd={() => onDragEnd?.()}>
+        <GripVertical size={14} />
+      </span>}
       {onMove && <span className="group-order">
         <button type="button" className="icon-button" aria-label={t('groupMoveUp')}
           data-testid={`group-up-${group.name}`} onClick={() => onMove(-1)}><ArrowUp size={13} /></button>

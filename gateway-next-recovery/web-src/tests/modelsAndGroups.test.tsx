@@ -441,6 +441,48 @@ describe('connections and groups', () => {
     await waitFor(() => expect(toggle).toHaveBeenCalledWith('hand', false));
   });
 
+  it('reorders groups by dragging one onto another', async () => {
+    const group = (name: string, position: number) => ({
+      name, description: null, strategy: 'order' as const,
+      members: [{ source_id: 'pc_a', model: 'model-a', weight: 1 }], enabled: true, position, patterns: [],
+    });
+    vi.mocked(api.groups).mockResolvedValue([group('a', 0), group('b', 1), group('c', 2)]);
+    const order = vi.spyOn(api, 'orderGroups').mockResolvedValue({ order: ['b', 'c', 'a'] });
+    mount();
+
+    const grip = await screen.findByTestId('group-grip-a');
+    const target = await screen.findByTestId('group-c');
+    // jsdom has no DataTransfer: a stub with the two methods the handler uses.
+    const dataTransfer = { setData: vi.fn(), effectAllowed: '' };
+    fireEvent.dragStart(grip, { dataTransfer });
+    fireEvent.dragOver(target, { dataTransfer });
+    fireEvent.drop(target, { dataTransfer });
+
+    await waitFor(() => expect(order).toHaveBeenCalledWith(['b', 'c', 'a']));
+    expect(dataTransfer.setData).toHaveBeenCalledWith('text/plain', 'a');
+  });
+
+  it('deletes the groups ticked in selection mode after one confirmation', async () => {
+    const group = (name: string, position: number) => ({
+      name, description: null, strategy: 'order' as const,
+      members: [{ source_id: 'pc_a', model: 'model-a', weight: 1 }], enabled: true, position, patterns: [],
+    });
+    vi.mocked(api.groups).mockResolvedValue([group('a', 0), group('b', 1), group('c', 2)]);
+    const remove = vi.spyOn(api, 'deleteGroup').mockResolvedValue(undefined as never);
+    mount();
+
+    fireEvent.click(await screen.findByTestId('group-select-toggle'));
+    fireEvent.click(await screen.findByTestId('group-pick-a'));
+    fireEvent.click(screen.getByTestId('group-pick-c'));
+    expect(screen.getByTestId('group-pick-bar').textContent).toContain('已选 2 个');
+
+    fireEvent.click(screen.getByTestId('group-delete-selected'));
+    fireEvent.click(await screen.findByTestId('confirm-ok'));
+
+    await waitFor(() => expect(remove).toHaveBeenCalledTimes(2));
+    expect(remove.mock.calls.map(call => call[0])).toEqual(['a', 'c']);
+  });
+
   it('moves a group in the list by saving the new order', async () => {
     vi.mocked(api.groups).mockResolvedValue([
       {

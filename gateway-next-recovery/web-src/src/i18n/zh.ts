@@ -242,7 +242,7 @@ export const zh: Dictionary = {
   connectionModelsSearch: '搜索此连接的模型',
   catalogueFree: '免费', catalogueDeprecated: '已弃用',
   catalogueContext: '上下文 {value}',
-  groupDelete: '删除分组',   groupDeleteConfirm: '删除分组「{name}」？组内成员会一并移除，不会删除来源或模型。',
+  groupDelete: '删除分组',   groupDeleteConfirm: '删除分组「{name}」？组内成员会一并移除，不会删除来源或模型。', groupSelect: '选择', groupSelectDone: '完成', groupSelectOne: '选中分组', groupSelectClear: '清空所选', groupSelectedCount: '已选 {count} 个', groupDeleteSelected: '删除所选', groupDeleteSelectedConfirm: '确定删除选中的 {count} 个分组？删除后调用这些分组的请求会失败。', groupDragHint: '拖动这里调整顺序，松手即保存',
   groupsTitle: '路由分组',
   groupsHint: '组名可以当模型名调用：成员按策略选出一个来服务这次请求。与模型目录分开——目录只回答“这条连接有什么模型”。',
   groupsEmpty: '还没有我的组',
