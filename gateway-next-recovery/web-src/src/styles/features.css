@@ -482,6 +482,15 @@ tbody tr:last-child td { border-bottom: 0; }
 .group-order { display: inline-flex; flex-direction: column; gap: 0; flex: none; }
 .group-order .icon-button { padding: 0; height: 14px; }
 .group-row.off { opacity: .72; }
+/* Dragging a group: the row follows the pointer ghost, the target shows where it
+   would land. Both are only visual, the order is saved on drop. */
+.group-row.dragging { opacity: .5; }
+.group-row.drag-over { border-color: var(--accent); box-shadow: inset 0 2px 0 var(--accent); }
+.group-grip { display: grid; place-items: center; align-self: center; height: 100%; min-height: 24px; color: var(--muted); cursor: grab; flex: none; }
+.group-grip:active { cursor: grabbing; }
+.group-pick { width: 15px; height: 15px; margin: 0 2px 0 0; flex: none; cursor: pointer; }
+.group-pick-bar { display: flex; align-items: center; gap: 8px; margin-top: 8px; padding: 7px 10px;
+  border: 1px dashed var(--border); border-radius: 8px; background: var(--surface-subtle); }
 .group-members-line { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; font-size: 11px; color: var(--muted); min-width: 0; }
 .group-members-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; color: var(--text-secondary); }
 .group-members-line .hint { white-space: nowrap; }

@@ -109,7 +109,12 @@ const STEP = (seen) => `(() => {
       }
     }
     const aria = (el.getAttribute('aria-label') || '').slice(0, 60);
-    const key = el.tagName + '|' + testid + '|' + aria + '|' + text + '|' + hostId;
+    // A toggle's own label flips with its state ("选择" -> "完成"). Keying it by
+    // text made the crawler click it a second time and put the page back the way
+    // it was, so the rows the toggle reveals were never reached. For a control
+    // that reports its state, the test id alone identifies it.
+    const stateful = el.getAttribute('aria-pressed') !== null || el.getAttribute('aria-expanded') !== null;
+    const key = el.tagName + '|' + testid + '|' + aria + '|' + (stateful ? '' : text) + '|' + hostId;
     total++;
     if (seen.has(key)) continue;
     cands.push({ el, key, tag: el.tagName.toLowerCase(), testid, text });
@@ -153,7 +158,8 @@ const CANDIDATES = `(() => {
       }
     }
     const aria = (el.getAttribute('aria-label') || '').slice(0, 60);
-    out.push(el.tagName + '|' + testid + '|' + aria + '|' + text + '|' + hostId);
+    const stateful = el.getAttribute('aria-pressed') !== null || el.getAttribute('aria-expanded') !== null;
+    out.push(el.tagName + '|' + testid + '|' + aria + '|' + (stateful ? '' : text) + '|' + hostId);
   }
   return out;
 })()`;

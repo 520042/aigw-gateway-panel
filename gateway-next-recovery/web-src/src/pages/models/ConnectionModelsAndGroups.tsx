@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Layers, Plus, Search, Sparkles } from 'lucide-react';
+import { Layers, Plus, Search, Sparkles, Trash2 } from 'lucide-react';
 import { api } from '../../lib/api';
 import { queryKeys, useGroups, useProviderConnections } from '../../lib/queries';
 import { usePreferences } from '../../components/Preferences';
@@ -151,6 +151,12 @@ export function ConnectionModelsAndGroups() {
       void client.invalidateQueries({ queryKey: queryKeys.groups });
     },
   });
+  // Drag reorder and multi-select both act on the operator's own list; the
+  // gateway keeps the order, so the drop handler only sends the new sequence.
+  const [dragName, setDragName] = useState<string | null>(null);
+  const [overName, setOverName] = useState<string | null>(null);
+  const [picking, setPicking] = useState(false);
+  const [picked, setPicked] = useState<string[]>([]);
   const [shareText, setShareText] = useState<{ name: string; text: string } | null>(null);
   const shareGroup = useMutation({
     mutationFn: (name: string) => api.shareGroup(name),
@@ -209,7 +215,23 @@ export function ConnectionModelsAndGroups() {
     ].join(' ').toLocaleLowerCase().includes(needle);
   });
   const autoGroups = visible.filter(automatic);
+  // The stored order covers every one of the operator's groups, so a reorder
+  // must be computed over the unfiltered list: sending a filtered sequence
+  // would renumber only the visible rows and shuffle the rest.
+  const mine = groupList.filter(group => !automatic(group));
   const myGroups = visible.filter(group => !automatic(group));
+  // A group that disappears (deleted here or elsewhere) must not stay ticked.
+  // The dependency is the joined names, not the array: `mine` is rebuilt on every
+  // render, and an effect keyed on it would set state each time (endless loop).
+  const mineNames = mine.map(group => group.name).join('|');
+  useEffect(() => {
+    const known = new Set(mineNames ? mineNames.split('|') : []);
+    setPicked(current => {
+      const next = current.filter(name => known.has(name));
+      return next.length === current.length ? current : next;
+    });
+  }, [mineNames]);
+
   const foundGroups = (found.data?.groups ?? []).filter(group => {
     if (!needle) return true;
     return [group.name, group.model, ...group.members.map(member => member.display_name)]
@@ -217,6 +239,30 @@ export function ConnectionModelsAndGroups() {
   });
   const foundShown = showAllFound || needle ? foundGroups : foundGroups.slice(0, 8);
   const total = groupList.length;
+
+  const dropOn = (target: string) => {
+    const order = mine.map(group => group.name);
+    const from = order.indexOf(dragName ?? '');
+    const to = order.indexOf(target);
+    setDragName(null);
+    setOverName(null);
+    if (from < 0 || to < 0 || from === to) return;
+    const [moved] = order.splice(from, 1);
+    order.splice(to, 0, moved);
+    reorder.mutate(order);
+  };
+  const deletePicked = async () => {
+    const names = mine.map(group => group.name).filter(name => picked.includes(name));
+    if (!names.length) return;
+    if (!await ask(t('groupDeleteSelectedConfirm', { count: names.length }))) return;
+    for (const name of names) {
+      // Sequential on purpose: every delete invalidates the list, and a batch
+      // fired at once would race the same stored order.
+      await remove.mutateAsync(name);
+    }
+    setPicked([]);
+    setPicking(false);
+  };
 
   return <div className="stack">
     <div className="plugins-tabs model-tabs" role="tablist" aria-label={t('modelGroups')}>
@@ -262,11 +308,34 @@ export function ConnectionModelsAndGroups() {
             aria-expanded={templatesOpen} onClick={() => setTemplatesOpen(value => !value)}>
             <Sparkles size={13} />{t('groupTemplates')}
           </button>
+          {mine.length > 1 && <button type="button" className="button button-small"
+            aria-pressed={picking} data-testid="group-select-toggle"
+            onClick={() => {
+              setPicking(value => !value);
+              setPicked([]);
+            }}>
+            {t(picking ? 'groupSelectDone' : 'groupSelect')}
+          </button>}
           <button type="button" className="button button-small button-primary" data-testid="group-new"
             onClick={() => setDraft({ name: '', description: '', strategy: 'order', members: [], patterns: [], nested: [], picked: null, affinity: 'off', accounts: [], keys: [], rules: [] })}>
             <Plus size={13} />{t('groupNew')}
           </button>
         </div>
+
+        {picking && <div className="group-pick-bar" data-testid="group-pick-bar">
+          <span className="hint">{t('groupSelectedCount', { count: picked.length })}</span>
+          <span className="grow" />
+          <button type="button" className="button button-small button-danger"
+            data-testid="group-delete-selected" disabled={!picked.length || remove.isPending}
+            onClick={() => { void deletePicked(); }}>
+            <Trash2 size={13} />{t('groupDeleteSelected')}
+          </button>
+          <button type="button" className="button button-small"
+            data-testid="group-select-clear" disabled={!picked.length}
+            onClick={() => setPicked([])}>
+            {t('groupSelectClear')}
+          </button>
+        </div>}
 
         {importOpen && <div className="group-import" data-testid="group-import">
           <textarea className="code-input" rows={6} value={importText}
@@ -417,8 +486,25 @@ export function ConnectionModelsAndGroups() {
               catalogue={catalogue.data?.connections} groups={groupList}
               saving={save.isPending} onSave={value => save.mutate(value)}
               onCancel={() => setDraft(null)} />}
-            {myGroups.map((group, index) => <GroupRow key={group.name} group={group} connections={list}
+            {myGroups.map(group => <GroupRow key={group.name} group={group} connections={list}
               catalogue={catalogue.data?.connections} groups={groupList}
+              dragging={dragName === group.name}
+              dragOver={overName === group.name && dragName !== group.name}
+              onDragStart={() => setDragName(group.name)}
+              onDragEnd={() => { setDragName(null); setOverName(null); }}
+              onDragOver={event => {
+                if (!dragName || dragName === group.name) return;
+                // Without preventDefault the browser refuses the drop.
+                event.preventDefault();
+                if (overName !== group.name) setOverName(group.name);
+              }}
+              onDrop={event => { event.preventDefault(); dropOn(group.name); }}
+              picked={picking ? picked.includes(group.name) : undefined}
+              onPick={picking
+                ? next => setPicked(current => next
+                  ? [...current, group.name]
+                  : current.filter(name => name !== group.name))
+                : undefined}
               saving={save.isPending || remove.isPending || toggleGroup.isPending || reorder.isPending}
               deletable auto={false} onSave={value => save.mutate(value)}
               onSwitch={on => toggleGroup.mutate({ name: group.name, on })}
@@ -429,10 +515,11 @@ export function ConnectionModelsAndGroups() {
               }}
               onShare={() => shareGroup.mutate(group.name)}
               onMove={direction => {
-                const target = index + direction;
-                if (target < 0 || target >= myGroups.length) return;
-                const order = myGroups.map(item => item.name);
-                const [moved] = order.splice(index, 1);
+                const order = mine.map(item => item.name);
+                const at = order.indexOf(group.name);
+                const target = at + direction;
+                if (at < 0 || target < 0 || target >= order.length) return;
+                const [moved] = order.splice(at, 1);
                 order.splice(target, 0, moved);
                 reorder.mutate(order);
               }}
