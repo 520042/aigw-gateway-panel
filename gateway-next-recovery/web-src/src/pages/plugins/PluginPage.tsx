@@ -70,6 +70,14 @@ export function PluginPageEmbedded({ packageId, title }: {
   </section>;
 }
 
+/**
+ * How long an opened page may stay silent. The reference isolates a broken page
+ * the same way: no `ready` inside its window and the view becomes a card, while
+ * every other page keeps working. A page is given longer than a panel because a
+ * full page boots its own service and paints more.
+ */
+const PAGE_READY_TIMEOUT_MS = 15_000;
+
 function PluginFrame({ packageId, title, action }: {
   packageId: string;
   title: string;
@@ -81,6 +89,14 @@ function PluginFrame({ packageId, title, action }: {
   } | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [ready, setReady] = useState(false);
+  // The page never said hello: its frame is replaced by a card that says so,
+  // instead of a blank or a browser error page nobody can explain.
+  const [stalled, setStalled] = useState(false);
+  const readyRef = useRef(false);
+  // Any bridge traffic counts, because a page is not required to await `ready`:
+  // one that reads on load is obviously working, and killing it would be worse
+  // than the silence the card is meant to explain.
+  const spokenRef = useRef(false);
   // Opening failed, and the effect only runs when this changes: clearing the
   // error alone left the frame on a spinner that never retried.
   const [attempt, setAttempt] = useState(0);
@@ -93,7 +109,10 @@ function PluginFrame({ packageId, title, action }: {
 
   useEffect(() => {
     let cancelled = false;
+    readyRef.current = false;
+    spokenRef.current = false;
     setReady(false);
+    setStalled(false);
     setError(null);
     setSession(null);
     setSlow(false);
@@ -113,7 +132,32 @@ function PluginFrame({ packageId, title, action }: {
     return () => { cancelled = true; window.clearTimeout(slowTimer); };
   }, [packageId, attempt]);
 
-  usePluginBridge({ session, frame, theme, onReady: () => setReady(true) });
+  // Measured from the frame starting to load (the session), not from the click:
+  // `page/open` itself can spend half a minute starting the page's service, and
+  // that wait is already explained by `pluginPageStarting`.
+  useEffect(() => {
+    if (!session) return;
+    const timer = window.setTimeout(() => {
+      if (!spokenRef.current) setStalled(true);
+    }, PAGE_READY_TIMEOUT_MS);
+    return () => window.clearTimeout(timer);
+  }, [session]);
+
+  usePluginBridge({
+    session,
+    frame,
+    theme,
+    onReady: () => {
+      readyRef.current = true;
+      spokenRef.current = true;
+      setReady(true);
+      setStalled(false);
+    },
+    onActivity: () => {
+      spokenRef.current = true;
+      setStalled(false);
+    },
+  });
 
   // A menu item picked before the page was ready waits for its `ready`; the
   // page's own `onAction` queues it further if it registered its handler later.
@@ -134,6 +178,17 @@ function PluginFrame({ packageId, title, action }: {
           <Loading />
           {slow && <p className="hint" data-testid="plugin-page-starting">{t('pluginPageStarting')}</p>}
         </>
+        : stalled ? <div className="plugin-page-stalled" data-testid="plugin-page-stalled">
+            <strong>{t('pluginPageStopped', { name: title })}</strong>
+            <p className="hint">{t('pluginPageStoppedHint')}</p>
+            {session.serviceError && <p className="hint hint-warn">
+              {t('pluginPageServiceFailed', { reason: session.serviceError })}
+            </p>}
+            <button type="button" className="button button-small" data-testid="plugin-page-retry"
+              onClick={() => setAttempt(current => current + 1)}>
+              {t('retry')}
+            </button>
+          </div>
         : <iframe
             ref={frame}
             title={title}
@@ -147,7 +202,7 @@ function PluginFrame({ packageId, title, action }: {
           />}
     {/* A page whose own service would not start still opens; saying so is
         better than a blank frame the operator cannot explain. */}
-    {session?.serviceError && <p className="hint hint-warn" data-testid="plugin-page-service">
+    {session?.serviceError && !stalled && <p className="hint hint-warn" data-testid="plugin-page-service">
       {t('pluginPageServiceFailed', { reason: session.serviceError })}
     </p>}
     {session && <p className="hint" data-testid="plugin-page-permissions">
