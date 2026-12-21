@@ -94,7 +94,10 @@ coverage proof.
 
 Candidate identity is `tag|testid|aria-label|text|row-or-item identity` — two lessons pinned here:
 a repeated row button with identical text ("详情" × 60) must not collapse into one key, and the
-row's request id / item test id is what makes each row distinct. CDP calls time out at 25s (a
+row's request id / item test id is what makes each row distinct. A control that reports its own
+state (`aria-pressed` / `aria-expanded`) drops the text from its key: its label flips when it is
+clicked ("选择" → "完成"), so the crawl used to click it a second time, put the page back, and
+never reach the rows the first click had revealed. CDP calls time out at 25s (a
 stuck screenshot otherwise freezes the run silently); a drawer or modal that survives the first
 close pass gets a second Escape/close pass so its backdrop does not eat later clicks.
 
