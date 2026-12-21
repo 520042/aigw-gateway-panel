@@ -12,6 +12,25 @@
 
 ---
 
+## 2026-12-21（模型分组页第二批：行内切路由、权重标注、自动组也显示成员行、390 宽溢出修复）
+
+- **需求**：上一轮把分组行改成「名字 + 成员行」，用户「继续吧」后继续补齐与参考实现的差距。
+- **改了什么**（纯前端，后端/API/DB 未动）：
+  - **关闭态行直接改路由**：`GroupRow` 新增 `InlineStrategy`——行右侧一个紧凑下拉（`data-testid=group-strategy-<name>`）显示当前排序方式，选中即 `onSave` 立即保存。它放在 head 按钮**外面**（控件套按钮是非法结构，点一下也会把行展开），且只在行关闭时渲染，避免覆盖已打开的草稿。参考实现的「点路由 tag 直接换」由此对齐。
+  - **成员行权重**：`strategy === 'weighted'` 且 `weight !== 1` 时，成员后补 `(权重 N)`；默认权重不显示（全组都印「权重 1」只是噪声）。
+  - **自动发现组也有成员行**：`FoundGroupRow` 原来只有头像堆叠，现在补 `found-members-line-<name>`：`provider · model` 用 ` → ` 连接，超过 4 个截断为「… 另 N 个」，完整名单在 `title`；头像叠层去掉（成员名已列出）。
+  - **`.group-head` 只让可编辑行竖排**：上一轮把 `.group-head` 全局改成 `flex-direction: column`，连带把自动组行与路由别名 chip 也压成竖排（截图里「自动 / 2 个供应商 / 5 个成员」各占一行、头像被挤到右侧独立一行）。改为新增 `.group-head.stacked` 只给 `GroupRow` 用，`.group-head` 恢复单行。
+  - **390 宽溢出修复**：`.group-head.stacked > * { min-width: 0; max-width: 100% }`。列向 flex 的子项默认按 max-content 撑开，徽章行/成员行把整卡撑到 1043px（`ui-audit` 390 报 16 项 overflow）。
+  - i18n：新增 `groupMemberWeight`、`groupStrategyInlineHint`。
+- **证据**：
+  - **真浏览器功能验证**（`%TEMP%/gw-inline-strategy-check.mjs`，demo 实例 18855，脚本自建临时组再删除）：6 项全过——行内有下拉、初值等于存储值、`change` 后服务端存到 `rotate`、行未展开、权重组显示「(权重 3)」、临时组已删。
+  - **门禁**：`tsc --noEmit` 0；`vitest run` **35 文件 / 281 项全绿**（新增 3 项：策略下拉初值与文案、关闭态改路由直接保存且不展开、权重标注、自动组成员行）；`vite build` 过（`index-CIBvcK28.js`）；`cargo build -p gatewayd` 过。
+  - **回归**（18815 预览实例，34 连接已重新启用）：`ui-audit` 390×844 与 1440×900 **PASS**（390 修前 16 项 overflow → 修后 0）；`console-errors-e2e` **PASS**（0 页面问题）；`ui-crawl` modelGroups **117 点击 / 0 error / remainingUnseen 0**（含 3 次策略下拉、自动发现开关）。
+  - **截图目检**：桌面 14 个自动组行「名字 + group/ref + 徽章 + 成员行」单行不再错位；`free` 行成员行截断到 4 个 + 「另 N 个」；`steady` 行右下角「按列出顺序」下拉 + 开关；390 宽 `group-row` 宽 328、`scrollWidth` 与 `clientWidth` 相等。
+- **顺带发现**：18815 预览副本里 34 个连接在上次全元素爬取中被点成停用（models 全空），导致 `PUT /api/v1/groups` 一律 `400 INVALID_ROUTE_GROUP`（成员不可用）；已逐个 PATCH 重新启用，预览恢复正常。
+
+---
+
 ## 2026-12-21（模型分组页：关闭态行显示成员行与策略标签，对齐参考项目分组卡）
 
 - **需求**：用户「你这个模型的分组页还是很简陋呀。你看一下参考项目，它的模型分组就很简洁明了」→ 看参考项目 `_refs_magpie/client.js::groupRow`（行 = 图标栈 + 名字 + `group/<id>` + 成员行 `provider · model` + 路由 tag + 编辑/开关）后按方案改造。

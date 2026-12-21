@@ -866,8 +866,15 @@ function GroupMembersLine({ group, connections }: { group: RouteGroup; connectio
   const nameOf = (id: string) => connections.find(connection => connection.id === id)?.display_name ?? id;
   const count = group.members.length;
   if (!count && !group.patterns?.length && !group.nested?.length) return null;
-  const label = (member: RouteGroupMember) =>
-    `${nameOf(member.source_id)} · ${member.model}${member.enabled === false ? ` (${t('groupMemberPaused')})` : ''}`;
+  const label = (member: RouteGroupMember) => {
+    // A non-default weight only means something on a weighted group; printing
+    // "weight 1" on every member of every group would just be noise.
+    const weight = group.strategy === 'weighted' && member.weight !== 1
+      ? ` (${t('groupMemberWeight', { weight: member.weight })})`
+      : '';
+    const paused = member.enabled === false ? ` (${t('groupMemberPaused')})` : '';
+    return `${nameOf(member.source_id)} · ${member.model}${weight}${paused}`;
+  };
   const LIMIT = 4;
   const shown = group.members.slice(0, LIMIT);
   const rest = count - shown.length;
@@ -879,6 +886,30 @@ function GroupMembersLine({ group, connections }: { group: RouteGroup; connectio
     {!!group.nested?.length && <span className="hint">{t('groupNestedCount', { count: group.nested.length })}</span>}
     {!!group.patterns?.length && <span className="hint">{t('groupPatternsCount', { count: group.patterns.length })}</span>}
   </div>;
+}
+
+/**
+ * The routing of a closed row, switchable in place: the reference lets the
+ * operator click the row's routing tag and pick another mode without opening
+ * the editor. Rendered outside the head button (a control nested in a button is
+ * invalid and would also toggle the row), and only while the row is closed, so
+ * a change can never overwrite an open draft.
+ */
+function InlineStrategy({ group, saving, onChange }: {
+  group: RouteGroup;
+  saving: boolean;
+  onChange: (value: RouteStrategy) => void;
+}) {
+  const { t } = usePreferences();
+  const current = STRATEGIES.find(item => item.value === group.strategy);
+  return <select className="group-strategy-select" disabled={saving}
+    aria-label={t('groupStrategy')}
+    title={current ? t(current.hint) : t('groupStrategyInlineHint')}
+    data-testid={`group-strategy-${group.name}`}
+    value={group.strategy}
+    onChange={event => onChange(event.target.value as RouteStrategy)}>
+    {STRATEGIES.map(item => <option key={item.value} value={item.value}>{t(item.label)}</option>)}
+  </select>;
 }
 
 export function GroupRow({ group, connections, catalogue, groups, saving, deletable, auto, onSave, onDelete, onSwitch, onMove, onCopy, onShare }: {
@@ -902,7 +933,6 @@ export function GroupRow({ group, connections, catalogue, groups, saving, deleta
   const [draft, setDraft] = useState<GroupDraft>(() => draftOf(group));
   const dirty = !sameDraft(draft, draftOf(group));
   const nameOf = (id: string) => connections.find(connection => connection.id === id)?.display_name ?? id;
-  const strategy = STRATEGIES.find(item => item.value === group.strategy);
   const avatars = group.members.slice(0, 3);
 
   // A save from elsewhere (the free collector, another tab) must be reflected
@@ -921,7 +951,7 @@ export function GroupRow({ group, connections, catalogue, groups, saving, deleta
         <button type="button" className="icon-button" aria-label={t('groupMoveDown')}
           data-testid={`group-down-${group.name}`} onClick={() => onMove(1)}><ArrowDown size={13} /></button>
       </span>}
-      <button type="button" className="group-head" aria-expanded={open}
+      <button type="button" className="group-head stacked" aria-expanded={open}
         data-testid={`group-head-${group.name}`} onClick={() => setOpen(value => !value)}>
         <span className="group-head-title">
           <span className={open ? 'category-chevron open' : 'category-chevron'} aria-hidden="true">▸</span>
@@ -942,7 +972,6 @@ export function GroupRow({ group, connections, catalogue, groups, saving, deleta
           {!!group.accounts?.length && <span className="hint">{t('groupAccounts', { count: group.accounts.length })}</span>}
           {!!group.keys?.length && <span className="hint">{t('groupKeys', { count: group.keys.length })}</span>}
           {!!group.rules?.length && <span className="hint">{t('groupRulesCount', { count: group.rules.length })}</span>}
-          {strategy && <span className="hint group-strategy-tag">{t(strategy.label)}</span>}
           {!group.members.length && !group.patterns?.length && !group.nested?.length && <span className="hint">{t('groupEmptyWarning')}</span>}
           {!group.members.length && !!group.patterns?.length && !group.nested?.length && <span className="hint">{t('groupPatternOnlyWarning')}</span>}
           <span className="group-avatars" aria-hidden="true">
@@ -952,6 +981,8 @@ export function GroupRow({ group, connections, catalogue, groups, saving, deleta
         </span>
         <GroupMembersLine group={group} connections={connections} />
       </button>
+      {!open && <InlineStrategy group={group} saving={saving}
+        onChange={value => onSave({ ...draftOf(group), strategy: value })} />}
       {onSwitch && <label className="entity-switch" title={t('groupSwitchHint')}>
         <input type="checkbox" checked={group.enabled} disabled={saving}
           aria-label={`${t('groupSwitch')} ${group.name}`}
@@ -1016,12 +1047,15 @@ export function FoundGroupRow({ group, onAdopt, onSwitch }: {
         <Badge tone="accent">{t('groupAutoBadge')}</Badge>
         <Badge tone="neutral">{t('foundProviders', { count: group.providers })}</Badge>
         <span className="hint">{t('groupMemberCount', { count: group.members.length })}</span>
-        <span className="group-avatars" aria-hidden="true">
-          {group.members.slice(0, 3).map(member =>
-            <MemberAvatar key={`${member.source_id}-${member.model}`} name={member.display_name} />)}
-          {group.members.length > 3 && <span className="group-avatar more">+{group.members.length - 3}</span>}
-        </span>
       </button>
+      {!!group.members.length && <div className="group-members-line"
+        data-testid={`found-members-line-${group.name}`}
+        title={group.members.map(member => `${member.display_name} · ${member.model}`).join(' → ')}>
+        <span className="group-members-text">{sanitize(
+          group.members.slice(0, 4).map(member => `${member.display_name} · ${member.model}`).join(' → ')
+          + (group.members.length > 4 ? ` ${t('groupMembersMore', { count: group.members.length - 4 })}` : ''),
+        )}</span>
+      </div>}
       {onSwitch && <label className="entity-switch" title={t('foundSwitchHint')}>
         <input type="checkbox" checked
           aria-label={`${t('groupSwitch')} ${group.name}`}
