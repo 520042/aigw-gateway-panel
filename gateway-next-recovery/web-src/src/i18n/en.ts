@@ -254,7 +254,7 @@ export const en = {
   groupPatternRemove: 'Remove pattern',
   groupPatternInvalid: 'Expected <provider>/<model pattern>, optionally free:-prefixed.',
   groupPatternExamples: 'e.g. free:opencode-zen/*, */*free, loomy/DeepSeek-*',
-  groupPatternsTitle: 'Pattern members',
+  groupPatternsTitle: 'Pattern members', groupMembersMore: '… +{count} more', groupPatternsCount: '{count} pattern(s)',
   groupPatternMatched: 'matches {count} models',
   groupPatternNone: 'Nothing matches yet (a new model joins by itself)',
   groupEmptyWarning: 'Empty group: calls return GROUP_EMPTY',
