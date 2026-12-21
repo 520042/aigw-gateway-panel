@@ -29,7 +29,8 @@
   - `tsc --noEmit` 0；`vitest run` **36 文件 / 288 项全绿**，其中新 `tests/pluginPageStalled.test.tsx` 5 项：超时成卡片、及时 hello 不误伤、只 `read` 不 `ready` 不误伤、卡片重试会重新打开（`openPluginPage` 第二次调用）、服务失败原因只出现一次。测试要点：假定时器下必须用 `act` 包住推进（`useEffect` 挂在 React 调度器里，不在 timer 队列），否则「更新后新排定的定时器」永远不会跑。
   - 真浏览器（18860 健康副本，12 个启用 page 包）：`@magpie-community/opencode-atomcode-auth`（服务起来但根路径 404）与 `magpie-agy-switcher` **被隔离成卡片**，卡片文案「AtomCode diagnostics 停止了工作 / 沙箱页面 15 秒内没有应答…」，点重试后帧重新挂载（`retry re-mounts the frame: true`）；`page-day-card`、`page-usage`、`page-free-tokens`、`magpie-jet-hub`、`plugin-sync`、`providers-hub`、`workbuddy-plus`、`workbuddy-tasks`、`agy-usage`、`plugin-mobile` 等 **10 个仍在正常出帧**，无误伤。截图 `%TEMP%/gw-stall-shots`。
   - 服务型页面（Council / fingerprint / kettu-quotas）在 25 秒采样点仍是「既无卡片也无帧」——`page/open` 还在等它的服务（缺二进制/缺运行时，最长约 31 秒），属正常等待而非缺陷。
-  - Linux 编译验收：`rustup target add x86_64-unknown-linux-gnu` 成功后 `cargo check --workspace --target x86_64-unknown-linux-gnu` 首次失败于 `can't find crate for std`——target 装到了默认工具链（gnu），而构建用的是 `+stable-x86_64-pc-windows-msvc`；正在给该工具链补装后重试。运行期验收仍受环境限制（本机无 docker/podman，WSL 未装发行版）。
+  - **Linux 编译验收（本机推进到的极限）**：`rustup target add x86_64-unknown-linux-gnu --toolchain stable-x86_64-pc-windows-msvc` 装上 std 后，`cargo check --workspace --target x86_64-unknown-linux-gnu` 在 37 个 crate 通过后停在 `ring v0.17.14`：`failed to find tool "x86_64-linux-gnu-gcc"` —— 本机没有 Linux 的 C 交叉编译器（ring 的汇编与 rusqlite bundled 都需要），属环境限制而非代码缺陷。纯 Rust 的三个 crate 单独检查全绿：`gateway-domain`、`gateway-contracts`、`gateway-plugin-api`（EXIT=0）。运行期验收仍需 docker/podman/WSL 发行版（本机 `wsl --status` 报未安装）。
+  - 顺带修 `scripts/plugin-sidebar-check.mjs`：页面打开的判定从「必须有 iframe」改成「iframe **或** 停止工作卡片」，否则新加的失败隔离会让侧栏检查把「被正确隔离的页面」报成缺陷；同时 `page body is rendered` 在卡片态直接算通过。复跑 18860：**25 项全过 / 0 console error**。
 
 ---
 

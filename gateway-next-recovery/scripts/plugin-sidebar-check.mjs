@@ -159,6 +159,7 @@ try {
         hash: location.hash,
         inline: Boolean(inline),
         iframe: Boolean(frame),
+        stalled: Boolean(document.querySelector('[data-testid="plugin-page-stalled"]')),
         frameSrc: frame?.getAttribute('src')?.slice(0, 60) ?? null,
         serviceHint: Boolean(document.querySelector('[data-testid="plugin-page-service"]')),
         activeId: document.querySelector('.sidebar-pages a.nav-item.active')?.getAttribute('data-testid') ?? null,
@@ -166,10 +167,14 @@ try {
         text: inline?.innerText?.slice(0, 120) ?? '',
       };
     })()`);
+    // Either outcome proves the route works: the frame mounted, or the page
+    // stayed silent and was isolated into the "stopped working" card. A page
+    // that is neither is the failure this check exists to catch.
     note(`entry opens its page: ${entry.title ?? entry.text}`,
-      state.hash === entry.href && state.inline && state.iframe && state.activeId === entry.id,
-      JSON.stringify({ hash: state.hash, activeId: state.activeId, inline: state.inline, iframe: state.iframe, serviceHint: state.serviceHint, frameSrc: state.frameSrc }).slice(0, 280));
-    note(`page body is rendered: ${entry.title ?? entry.text}`, state.text.length > 0, state.text.replace(/\n+/g, ' | ').slice(0, 120));
+      state.hash === entry.href && state.inline && (state.iframe || state.stalled) && state.activeId === entry.id,
+      JSON.stringify({ hash: state.hash, activeId: state.activeId, inline: state.inline, iframe: state.iframe, stalled: state.stalled, serviceHint: state.serviceHint, frameSrc: state.frameSrc }).slice(0, 280));
+    note(`page body is rendered: ${entry.title ?? entry.text}`,
+      state.stalled || state.text.length > 0, state.text.replace(/\n+/g, ' | ').slice(0, 120));
     await shoot(`02-entry-${index}-${(entry.title || 'page').replace(/[^a-z0-9]+/gi, '-').slice(0, 30)}`);
   }
 
