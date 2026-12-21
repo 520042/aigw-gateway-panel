@@ -21,6 +21,9 @@
 #   plugin-page-inner-walk.mjs for one enabled page package, click every control
 #                            inside the sandboxed frame and screenshot each step
 #                            (opt-in: UI_E2E_INNER=1 UI_E2E_INNER_PKG=<pkg or id>)
+#   plugin-page-stall-check.mjs a page that never speaks through the bridge becomes
+#                            the "stopped working" card, one that reads does not
+#                            (opt-in: UI_E2E_STALL=1; ~30s per enabled page package)
 #   ui-crawl.mjs (opt-in)    clicks every visible control on the six pages once
 #                            and screenshots every dialog/drawer it opens. Slow
 #                            (minutes) and it really toggles switches, so it is
@@ -87,6 +90,10 @@ run "plugin-sidebar-check" node scripts/plugin-sidebar-check.mjs --port "$PORT" 
 if [ "${UI_E2E_INNER:-0}" = "1" ] && [ -n "${UI_E2E_INNER_PKG:-}" ]; then
   run "plugin-page-inner-walk" node scripts/plugin-page-inner-walk.mjs --port "$PORT" --token "$TOKEN" \
     --pkg "$UI_E2E_INNER_PKG" --shots "$SHOTS/inner" --max-clicks "${UI_E2E_INNER_CLICKS:-20}"
+fi
+if [ "${UI_E2E_STALL:-0}" = "1" ]; then
+  run "plugin-page-stall-check" node scripts/plugin-page-stall-check.mjs --port "$PORT" --token "$TOKEN" \
+    --shots "$SHOTS/stall"
 fi
 if [ "${UI_E2E_CRAWL:-0}" = "1" ]; then
   run "ui-crawl" env ADMIN_TOKEN="$TOKEN" BASE="http://127.0.0.1:$PORT" SHOTS="$SHOTS" \

@@ -38,12 +38,14 @@ export function usePluginBridge(options: {
   theme: 'light' | 'dark';
   onReady?: () => void;
   onHeight?: (height: number) => void;
+  /** Any message at all from the frame, not only `ready`: proof of life. */
+  onActivity?: () => void;
 }) {
   const { session, frame, theme } = options;
   // Callbacks change every render; keeping them in a ref means the message
   // listener is registered once per session instead of once per render.
-  const handlers = useRef({ onReady: options.onReady, onHeight: options.onHeight });
-  handlers.current = { onReady: options.onReady, onHeight: options.onHeight };
+  const handlers = useRef({ onReady: options.onReady, onHeight: options.onHeight, onActivity: options.onActivity });
+  handlers.current = { onReady: options.onReady, onHeight: options.onHeight, onActivity: options.onActivity };
   const themeRef = useRef(theme);
   themeRef.current = theme;
 
@@ -58,6 +60,11 @@ export function usePluginBridge(options: {
       if (!message || typeof message !== 'object') return;
       const window_ = frame.current?.contentWindow;
       if (window_ && event.source !== window_) return;
+      // A page that reads, saves an option or asks for a sheet is alive even if
+      // it never awaited `magpie.ready`; only total silence counts as stalled.
+      if (message.magpieBridge === true || message.magpiePanelHeight === true) {
+        handlers.current.onActivity?.();
+      }
       if (message.magpiePanelHeight === true) {
         if (typeof message.height === 'number') handlers.current.onHeight?.(message.height);
         return;

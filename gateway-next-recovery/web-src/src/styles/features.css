@@ -806,6 +806,8 @@ button.group-head { width: 100%; border: 0; background: none; padding: 0; color:
   border-radius: 10px;
   background: var(--surface);
 }
+.plugin-page-stalled { display: flex; flex-direction: column; gap: 8px; align-items: flex-start;
+  padding: 16px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-subtle); }
 .plugin-panel-failed {
   display: flex; flex-direction: column; gap: 8px; align-items: flex-start;
   padding: 12px 14px; border: 1px dashed var(--border-strong); border-radius: 10px;

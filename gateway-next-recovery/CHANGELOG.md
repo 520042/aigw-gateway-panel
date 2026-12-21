@@ -12,6 +12,28 @@
 
 ---
 
+## 2026-12-21（页面失败隔离：沙箱页面不答复就换成「停止了工作」卡片，对齐参考实现）
+
+- **需求**：用户「继续，把剩下差距也补齐」。先做只读盘点，确认剩下的真实差距：
+  - **读接口**：本机 18 个已装 page 包实际调用的 read 名只有 `usage:day`、`usage:summary`、`providers:list`（脚本扫 `page/*.js` 的 `read(...)` 与 `package.json` 的 `magpie.permissions` 双向核对），三者上一轮已全部支持 → **没有剩余缺口**；社区目录里另有 `skills:read`（`tools-skills`，本机未装，网关也没有 skills 概念）。
+  - **桥能力**：参考的页面桥是 `ready / read / options.get / options.set / theme`，我们五个都有（`usePluginBridge.ts`）→ 无缺口。
+  - **真正的缺口 = 失败隔离**：参考里页面 10 秒不 hello 就换成「此页面停止工作」卡片，其它页照常；我们**只有面板**有这道超时（`pluginPanelStopped`），页面没有——服务没起来的页面就永远是一张浏览器错误页或空白帧。
+  - `page.service` 的空闲释放/`keepAlive`：我们按会话 token 起停（`pages.rs:60-122`），会话结束即杀进程，比参考的 10 分钟空闲释放更保守，不算缺口。
+- **改了什么**（纯前端 + 脚本 + 文档；Rust 零改动）：
+  - `web-src/src/pages/plugins/PluginPage.tsx`：`PluginFrame` 新增 `PAGE_READY_TIMEOUT_MS = 15_000`，从**帧开始加载**（session 到手）计时而不是从点击计时——`page/open` 自己起服务可能吃掉半分钟，那段等待已经由「正在启动这个页面自带的服务」说明。超时后把帧换成卡片：`{name} 停止了工作` + 原因提示 + 服务失败原因（若有）+ 重试按钮，并**卸载 iframe**（页面自己的脚本一并停掉），`plugin-page-service` 那条重复提示在卡片态不再显示。
+  - 判活口径不是「必须 hello」：`usePluginBridge` 新增 `onActivity`，任何 `magpieBridge`/`magpiePanelHeight` 消息都算活着。契约要求页面 `await magpie.ready`，但现实里不少社区页面只调 `read`——把它们误判成死页比沉默更糟。
+  - i18n：`pluginPageStopped` / `pluginPageStoppedHint`（中英）；CSS：`.plugin-page-stalled`。
+  - `PLUGIN-PAGE-CONTRACT.md` §二 改写：页面与面板同样有失败隔离，窗口 15 秒、从帧加载算起、卡片会卸载帧。
+  - 新 `scripts/plugin-page-stall-check.mjs`（`--port/--token/--shots`）：逐个打开实例上启用的 page 包，25 秒后判定「卡片 / 帧仍在」，卡片态再点重试确认帧能重新挂上；两种样本都缺时输出 INCONCLUSIVE 而不是让套件变红。已接入 `ui-e2e-all.sh`（`UI_E2E_STALL=1`）。
+- **证据**：
+  - `tsc --noEmit` 0；`vitest run` **36 文件 / 288 项全绿**，其中新 `tests/pluginPageStalled.test.tsx` 5 项：超时成卡片、及时 hello 不误伤、只 `read` 不 `ready` 不误伤、卡片重试会重新打开（`openPluginPage` 第二次调用）、服务失败原因只出现一次。测试要点：假定时器下必须用 `act` 包住推进（`useEffect` 挂在 React 调度器里，不在 timer 队列），否则「更新后新排定的定时器」永远不会跑。
+  - 真浏览器（18860 健康副本，12 个启用 page 包）：`@magpie-community/opencode-atomcode-auth`（服务起来但根路径 404）与 `magpie-agy-switcher` **被隔离成卡片**，卡片文案「AtomCode diagnostics 停止了工作 / 沙箱页面 15 秒内没有应答…」，点重试后帧重新挂载（`retry re-mounts the frame: true`）；`page-day-card`、`page-usage`、`page-free-tokens`、`magpie-jet-hub`、`plugin-sync`、`providers-hub`、`workbuddy-plus`、`workbuddy-tasks`、`agy-usage`、`plugin-mobile` 等 **10 个仍在正常出帧**，无误伤。截图 `%TEMP%/gw-stall-shots`。
+  - 服务型页面（Council / fingerprint / kettu-quotas）在 25 秒采样点仍是「既无卡片也无帧」——`page/open` 还在等它的服务（缺二进制/缺运行时，最长约 31 秒），属正常等待而非缺陷。
+  - **Linux 编译验收（本机推进到的极限）**：`rustup target add x86_64-unknown-linux-gnu --toolchain stable-x86_64-pc-windows-msvc` 装上 std 后，`cargo check --workspace --target x86_64-unknown-linux-gnu` 在 37 个 crate 通过后停在 `ring v0.17.14`：`failed to find tool "x86_64-linux-gnu-gcc"` —— 本机没有 Linux 的 C 交叉编译器（ring 的汇编与 rusqlite bundled 都需要），属环境限制而非代码缺陷。纯 Rust 的三个 crate 单独检查全绿：`gateway-domain`、`gateway-contracts`、`gateway-plugin-api`（EXIT=0）。运行期验收仍需 docker/podman/WSL 发行版（本机 `wsl --status` 报未安装）。
+  - 顺带修 `scripts/plugin-sidebar-check.mjs`：页面打开的判定从「必须有 iframe」改成「iframe **或** 停止工作卡片」，否则新加的失败隔离会让侧栏检查把「被正确隔离的页面」报成缺陷；同时 `page body is rendered` 在卡片态直接算通过。复跑 18860：**25 项全过 / 0 console error**。
+
+---
+
 ## 2026-12-21（模型分组页第三批：拖拽排序、多选批量删除，参考实现的最后两处）
 
 - **需求**：上两轮之后剩下「拖拽排序」「多选批量删除」两处未对齐，用户「继续」后补齐。
