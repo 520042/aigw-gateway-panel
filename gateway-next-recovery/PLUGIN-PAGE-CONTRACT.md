@@ -44,7 +44,8 @@ const summary = await magpie.read('usage:summary', { period: 'today' });
 |---|---|
 | `magpie.ready` | promise（也可 `magpie.ready()`），解析出 `{ theme }` |
 | `magpie.theme` / `magpie.onTheme(fn)` | `{ dark, lang, tokens }`，主题变化时回调；桥也会改 `<html data-theme lang>` |
-| `magpie.read(name, params)` | 只允许 `permissions` 里声明过的名字：`usage:summary`（`period: today/7d/30d`）、`usage:day`（`date: YYYY-MM-DD`，可选 `from`、`tz`，返回 `{date, from, tz, calls, errors, unpriced, priced, tokens, cost, models}`，按 UTC 日窗口）、`providers:list`；未声明的立刻拒绝 |
+| `magpie.read(name, params)` | 只允许 `permissions` 里声明过的名字：`usage:summary`（`period: today/7d/30d`）、`usage:day`、`providers:list`；未声明的立刻拒绝 |
+| `magpie.read('usage:day', { date, from?, tz? })` | 社区卡片用的按天用量。`date` 是 `YYYY-MM-DD`，**空字符串表示「今天」**（卡片先这样问网关「今天是几号、有哪些天」，之前我们把它当参数错误，卡片就显示 `Couldn't read usage`）。`from` 是 `YYYY-MM-DD` 或字面量 `all`（全部历史），原样回显。返回：`{ date, from, today, tz, calls, errors, succeeded, cancelled, priced, unpriced, cost, input, output, cacheRead, cacheWrite, cacheUnknown, prompt, tokens, days: [...], models: [...] }`，其中 `days` 每天一行（同样的扁平 token 字段 + `calls/errors/cost`），卡片用它算连续天数、日均与缓存命中率。按 UTC 切天；`tz` 只回显——网关没有时区库，给一个明说的 UTC 日好过悄悄错一天 |
 | `magpie.options.get()` / `.set(obj)` | 这个包自己的选项，**与中间件/钩子读的是服务端同一份存储**；`set` 一秒一次 |
 | `magpie.openPlugin(name)` | 打开该 npm 包的安装 sheet（显示版本与 Install，按下才装；1.5 秒一次、已有对话框时不叠开） |
 | `magpie.onAction(fn)` | 接收菜单项点击 `{ id, provider?, agent? }`；`ready` 之后、注册之前到达的点击会在桥内排队 |

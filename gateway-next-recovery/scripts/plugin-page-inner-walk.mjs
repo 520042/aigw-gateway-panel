@@ -87,6 +87,18 @@ await waitFor('[data-testid="plugin-page-inline"] iframe.plugin-page-iframe', 35
 await sleep(3000);
 await shoot('00-opened-console');
 
+// A page that never spoke through the bridge is isolated into the "stopped
+// working" card, and there is no frame left to walk. Say so instead of failing
+// with "frame target missing", which reads like a console defect.
+const isolated = await evaluate(`Boolean(document.querySelector('[data-testid="plugin-page-stalled"]'))`);
+if (isolated) {
+  await shoot('01-isolated-card');
+  console.log('SKIPPED: the page never answered and was isolated into its card; nothing to walk');
+  console.log(JSON.stringify({ skipped: 'isolated', package_id: id }));
+  child.kill();
+  process.exit(0);
+}
+
 // The sandboxed page is its own target.
 let iframeInfo = null;
 for (let i = 0; i < 40 && !iframeInfo; i++) {

@@ -12,6 +12,24 @@
 
 ---
 
+## 2026-12-21（`usage:day` 对齐社区契约：空日期=今天、`from=all`、逐日 `days`）
+
+- **怎么发现的**：页面失败隔离做完后，用 `plugin-page-inner-walk` 点 Day card，帧里显示 **`Couldn't read usage: PAGE_READ_PARAMS_INVALID`** ——说明上一轮那个「上一轮已支持 `usage:day`」的结论只对了一半：名字对了，形状不对。
+- **真实契约**（从页面自己的 `page/app.js`、`view.js` 反推，不是猜）：
+  - 第一次调用是 `read('usage:day', { date: '', tz })` ——**空日期 = 今天**，页面用它同时拿到「今天是几号」和「有哪些天」。我们把它当参数错误拒了。
+  - `from` 可以是 `YYYY-MM-DD`，也可以是字面量 **`all`**（「全部历史」）；页面靠 `day.from` 判断自己拿到的是单日还是区间（`span !== 'day' && !day.from` → 报 `usage:day from`）。
+  - 返回必须是**扁平** token 字段 `input/output/cacheRead/cacheWrite`（外加 `cacheUnknown`），并且带一个 **`days` 数组**（每天一行同样的字段）——卡片用 `days` 算连续天数、日均、缓存命中率；只给一个聚合数字它算不出来。
+- **改了什么**：
+  - `crates/gateway-storage/src/requests.rs`：新增 `RequestDay` + `request_days(since, until)`，SQL 里按 `strftime('%Y-%m-%d', created_at/1000, 'unixepoch')` 分组，一次算出每天 calls/errors/cancelled、in/out/cacheRead/cacheWrite、`cache_unknown_tokens`（上游完全没报缓存的行）、cost、priced。聚合放在 SQL 里是必须的：表里是全部保留历史，浏览器侧求和会只算到一页。
+  - `crates/gateway-control/src/pages.rs::read_usage_day` 重写：空/缺日期 → 今天（UTC）；`from="all"` → 从 0 起；`from` 回显原样；返回 `{date, from, today, tz, calls, errors, succeeded, cancelled, priced, unpriced, cost, input, output, cacheRead, cacheWrite, cacheUnknown, prompt, tokens, days[], models[]}`；畸形日期仍是 `400 PAGE_READ_PARAMS_INVALID`。
+  - `PLUGIN-PAGE-CONTRACT.md` §三 补一段 `usage:day` 的完整形状与「空日期=今天」这条坑；`scripts/README.md` 无需改（不在脚本层）。
+- **证据**：
+  - Rust：`page_reads` **8 项全绿**，其中 `usage_day_is_served_with_its_window_and_counts` 新增/改写断言——`{date:""}` 返回今天且 `today` 一致、`days` 长度与字段（`input=150`、`output=20`、含 `cacheRead`/`cacheUnknown`）、`from:"all"` 回显 `all` 且 calls 累计、畸形日期仍 400。
+  - 真浏览器（18860 健康副本）：`plugin-page-inner-walk --pkg @magpie-community/page-day-card` → 帧里不再有 `Couldn't read usage`，Day card 渲染出**真实日报**（`DAILY AI STATEMENT / $6.00 TOTAL API COST / 6 DAYS`，来自副本里的请求账本）；点 Day/Week/Month/All 与 Today 均无报错，`PASS 5 checks / 0 console error`。
+  - `tsc`/`vitest` 未受影响（本轮无前端改动）；`vite build` 不需要重跑。
+
+---
+
 ## 2026-12-21（页面失败隔离：沙箱页面不答复就换成「停止了工作」卡片，对齐参考实现）
 
 - **需求**：用户「继续，把剩下差距也补齐」。先做只读盘点，确认剩下的真实差距：

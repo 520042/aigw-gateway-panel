@@ -293,6 +293,66 @@ impl Store {
         result
     }
 
+    /// One row per UTC calendar day in the window, newest day first.
+    ///
+    /// `usage:day` (the read community page plugins use) is a per-day view, and
+    /// the plugin asks for a window of up to "all my history". Doing that in the
+    /// browser would mean pulling every retained request row; SQLite groups it in
+    /// one pass and the answer stays small no matter how busy the gateway is.
+    pub fn request_days(&self, since: u64, until: u64) -> Result<Vec<RequestDay>> {
+        let connection = self.connection()?;
+        let mut statement = connection
+            .prepare(
+                "SELECT strftime('%Y-%m-%d', created_at / 1000, 'unixepoch') AS day,
+                        COUNT(*) AS calls,
+                        SUM(CASE WHEN status = 'success' THEN 1 ELSE 0 END) AS succeeded,
+                        SUM(CASE WHEN status = 'error' THEN 1 ELSE 0 END) AS failed,
+                        SUM(CASE WHEN status = 'cancelled' THEN 1 ELSE 0 END) AS cancelled,
+                        SUM(COALESCE(input_tokens, 0)) AS input_tokens,
+                        SUM(COALESCE(output_tokens, 0)) AS output_tokens,
+                        SUM(CASE WHEN prompt_includes_cache = 1
+                                 THEN COALESCE(input_tokens, 0)
+                                 ELSE COALESCE(input_tokens, 0)
+                                      + COALESCE(cache_read_tokens, 0)
+                                      + COALESCE(cache_write_tokens, 0) END) AS prompt_tokens,
+                        SUM(COALESCE(cache_read_tokens, 0)) AS cache_read_tokens,
+                        SUM(COALESCE(cache_write_tokens, 0)) AS cache_write_tokens,
+                        -- Rows whose upstream said nothing about cache: a day that
+                        -- is all of these has an unknown hit rate, not a zero one.
+                        SUM(CASE WHEN cache_read_tokens IS NULL AND cache_write_tokens IS NULL
+                                 THEN COALESCE(input_tokens, 0) ELSE 0 END) AS cache_unknown_tokens,
+                        SUM(COALESCE(cost_usd, 0)) AS cost_usd,
+                        COUNT(cost_usd) AS priced_calls
+                 FROM requests
+                 WHERE created_at >= ?1 AND created_at < ?2
+                 GROUP BY day
+                 ORDER BY day DESC",
+            )
+            .map_err(|_| anyhow!("request day query failed"))?;
+        let result = statement
+            .query_map(params![since as i64, until as i64], |row| {
+                Ok(RequestDay {
+                    date: row.get(0)?,
+                    calls: row.get::<_, i64>(1)? as u64,
+                    succeeded: row.get::<_, i64>(2)? as u64,
+                    failed: row.get::<_, i64>(3)? as u64,
+                    cancelled: row.get::<_, i64>(4)? as u64,
+                    input_tokens: row.get(5)?,
+                    output_tokens: row.get(6)?,
+                    prompt_tokens: row.get(7)?,
+                    cache_read_tokens: row.get(8)?,
+                    cache_write_tokens: row.get(9)?,
+                    cache_unknown_tokens: row.get(10)?,
+                    cost_usd: row.get(11)?,
+                    priced_calls: row.get(12)?,
+                })
+            })
+            .map_err(|_| anyhow!("request day query failed"))?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|_| anyhow!("request day record invalid"));
+        result
+    }
+
     /// One row per caller label (`X-Magpie-Agent`) in the window.
     ///
     /// Unnamed traffic is grouped under an empty label rather than dropped: a
@@ -432,6 +492,26 @@ impl Store {
             .map_err(|_| anyhow!("request window record invalid"));
         result
     }
+}
+
+/// One UTC calendar day of traffic, as `request_days` groups it.
+#[derive(Debug, Clone)]
+pub struct RequestDay {
+    pub date: String,
+    pub calls: u64,
+    pub succeeded: u64,
+    pub failed: u64,
+    pub cancelled: u64,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    /// The real prompt size, with the two cache reporting conventions reconciled.
+    pub prompt_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub cache_write_tokens: u64,
+    /// Prompt tokens from rows whose upstream never mentioned cache at all.
+    pub cache_unknown_tokens: u64,
+    pub cost_usd: f64,
+    pub priced_calls: u64,
 }
 
 /// One model's aggregated behaviour inside a window.
