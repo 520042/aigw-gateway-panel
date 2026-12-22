@@ -221,6 +221,12 @@ const rowButtons = await evaluate(`[...document.querySelectorAll(
   '[data-testid="group-body-${groupName}"] .group-members > li:first-child button')].length`);
 const arrowButtons = await evaluate(`document.querySelectorAll(
   '[data-testid^="group-member-up-"], [data-testid^="group-member-down-"]').length`);
+// The group row lost its own pair too; its grip is still there. Not dragged
+// here on purpose: a group drop saves the new order immediately, and this check
+// must not rewrite the preview instance.
+const groupRowArrows = await evaluate(`document.querySelectorAll(
+  '[data-testid^="group-up-"], [data-testid^="group-down-"]').length`);
+const groupGrip = await evaluate(`!!document.querySelector('[data-testid="group-grip-${groupName}"]')`);
 const saveEnabled = await evaluate(`!document.querySelector('[data-testid="group-save"]')?.disabled`);
 findings.steps.push({
   step: 'own-group-drag',
@@ -234,6 +240,8 @@ findings.steps.push({
     !== JSON.stringify(ownAfter.map(row => row.label)),
   rowButtons,
   arrowButtons,
+  groupRowArrows,
+  groupGrip,
   saveAfterFirstDrag,
   // The second drag returns the list to its stored order on purpose, so Save is
   // expected to be disabled again here — that is the dirty check working.

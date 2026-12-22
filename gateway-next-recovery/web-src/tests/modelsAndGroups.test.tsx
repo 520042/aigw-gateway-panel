@@ -494,7 +494,7 @@ describe('connections and groups', () => {
     expect(remove.mock.calls.map(call => call[0])).toEqual(['a', 'c']);
   });
 
-  it('moves a group in the list by saving the new order', async () => {
+  it('orders a group row by dragging it, with no up/down buttons left', async () => {
     vi.mocked(api.groups).mockResolvedValue([
       {
         name: 'first', description: null, strategy: 'order',
@@ -508,7 +508,15 @@ describe('connections and groups', () => {
     const order = vi.spyOn(api, 'orderGroups').mockResolvedValue({ order: ['second', 'first'] });
     mount();
     const second = await screen.findByTestId('group-second');
-    fireEvent.click(within(second).getByTestId('group-up-second'));
+    // The arrows are gone: a header row that carries the name, the ref, the
+    // badges and the member line cannot also carry two buttons nobody used.
+    expect(within(second).queryByTestId('group-up-second')).toBeNull();
+    expect(within(second).queryByTestId('group-down-second')).toBeNull();
+    const dataTransfer = { setData: vi.fn(), effectAllowed: '' };
+    fireEvent.dragStart(within(second).getByTestId('group-grip-second'), { dataTransfer });
+    const first = screen.getByTestId('group-first');
+    fireEvent.dragOver(first, { dataTransfer });
+    fireEvent.drop(first, { dataTransfer });
     await waitFor(() => expect(order).toHaveBeenCalledWith(['second', 'first']));
   });
 

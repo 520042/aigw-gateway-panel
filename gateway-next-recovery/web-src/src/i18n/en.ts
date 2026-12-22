@@ -1,7 +1,6 @@
 export const en = {
   console: 'Control console',  workspace: 'Workspace', navigation: 'Main navigation',
   accountPoolHint: 'Tried in order: the first usable account wins; a cooling account is skipped but stays in the pool.', accountPoolSyncAll: 'Sync all accounts', accountPoolSyncOne: 'Sync this account', accountPoolSynced: 'Synced all accounts; the source catalogue has {count} models.', accountPoolModels: '{count} models', accountPoolModelsUnknown: 'No account catalogue yet', accountPoolEmpty: 'This source has no accounts yet', accountPoolEmptyDesc: 'Accounts added by platform login or from the grant section below appear here.', accountPoolCooling: 'Cooling until {time} ({reason})', accountPoolRemove: 'Remove from pool',
-  groupMoveUp: 'Move up',   groupMoveDown: 'Move down',
   stream: 'Streaming',   completed: 'Completed',
   overview: 'Overview',   sources: 'Sources', keys: 'Access keys', activity: 'Activity',
   overviewKicker: 'LOCAL-FIRST · ROUTE CONTROL',   overviewBrandTitle: 'Every model route, one clear entry point.', overviewBrandDesc: 'Manage your own APIs, models and client keys. Validate locally, then move to the cloud on the same contract.',

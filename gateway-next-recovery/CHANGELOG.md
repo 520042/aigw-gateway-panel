@@ -12,6 +12,26 @@
 
 ---
 
+## 2026-12-22（组行 ↑↓ 同样撤掉：拖拽手柄成为列表唯一排序入口）
+
+- **需求**：成员行的箭头撤掉后，用户接着说「不止成员行，我的组↑↓ 也需要撤掉」。组头一行已经承载组名、`group/<name>`、自动/已关闭徽章、成员数、成员摘要行，右侧还有头像叠层和选择框，再放两个竖排小箭头纯属占位。
+- **改了什么**：
+  - `GroupRow.tsx`：删掉 `onMove?: (direction: -1 | 1) => void` 属性与 `.group-order` 里的两个按钮（`group-up-*` / `group-down-*`）；`ArrowUp`/`ArrowDown` 从 `lucide-react` 的 import 里移除（两处都不再用）；拖拽手柄 `.group-grip` 原样保留。
+  - `ConnectionModelsAndGroups.tsx`：删掉传进去的 `onMove` 实现（原本是 `orderGroups` 的重排逻辑），组排序只经由 `dropOn`。
+  - `features.css`：删掉 `.group-order` / `.group-order .icon-button` 两条规则；顺带修好 477 行一处被写成 `fit:/n` 的注释（`\n` 曾被误当作字面量写入）。
+  - `i18n/{zh,en}.ts`：删掉已无引用的 `groupMoveUp` / `groupMoveDown`。
+  - 测试：原来的「点 ↑ 保存新顺序」改成「组行没有 ↑↓，拖拽保存新顺序」——先断言两个 testid 为 null，再 `dragstart → dragover → drop` 断言 `orderGroups(['second','first'])`。
+- **证据**（18815 预览实例，最新构建）：
+  - `tsc` 干净；`vitest run tests/modelsAndGroups.test.tsx` **29 项全绿**。
+  - `ui-member-drag-check`：`arrowButtons: 0`（成员）、`groupRowArrows: 0`（组行）、`groupGrip: true`、成员拖拽与二次拖拽仍生效、`errors: []`。
+  - `ui-audit --width 390` 与 `--width 1440`：PASS，无溢出、无遮挡控件。
+  - `ui-group-editor-shot`：1440 折叠态 412px、390 下 675px（与撤成员箭头后一致，组头没有明显变矮是因为它不是行高瓶颈）。
+- **代价 / 边界**：
+  - 组排序**只剩拖拽**：没有键盘路径，也没有「上移一格」的精确操作（组数量少，拖拽足够；`list.slice` 折叠只影响成员，不影响组）。
+  - 组拖拽是**即时保存**（drop 即 `orderGroups`），没有撤销；这条测试里也因此不去真拖预览实例的组，只断言按钮不存在、手柄还在。
+
+---
+
 ## 2026-12-22（成员行撤掉 ↑↓：拖拽手柄成为唯一排序入口）
 
 - **需求**：用户圈着成员行右侧的 ↑↓ 说「这里就不需要增加上下排序按键了」。上一轮加拖拽时特意保留箭头（当键盘/逐格路径），这轮按用户判断撤掉——每行原本只有一条 480px 的宽度，模型名、来源、权重、三个按钮挤在同一行，箭头正是把模型名推成省略号的那部分。

@@ -2,7 +2,6 @@ import type { Dictionary } from './en';
 export const zh: Dictionary = {
   console: '控制台',  workspace: '工作空间', navigation: '主导航',
   accountPoolHint: '按顺序尝试：第一个可用账号优先；冷却中的账号会被跳过，但不会从池中移除。', accountPoolSyncAll: '同步全部账号', accountPoolSyncOne: '同步此账号', accountPoolSynced: '已同步全部账号，来源目录共 {count} 个模型。', accountPoolModels: '{count} 个模型', accountPoolModelsUnknown: '未同步目录', accountPoolEmpty: '这个来源还没有账号', accountPoolEmptyDesc: '从平台登录或在下方的授权区添加账号后，会出现在这里。', accountPoolCooling: '冷却至 {time}（{reason}）', accountPoolRemove: '从池中移除',
-  groupMoveUp: '上移',   groupMoveDown: '下移',
   stream: '流式响应',   completed: '已完成',
   overview: '概览',   sources: '上游源', keys: '访问密钥', activity: '请求记录',
   overviewKicker: 'LOCAL-FIRST · ROUTE CONTROL',   overviewBrandTitle: '把每条模型路径，收进一个清晰的入口。', overviewBrandDesc: '管理你自己的 API、模型与客户端密钥。先在本机验证，再按同一套契约迁移到云端。',
