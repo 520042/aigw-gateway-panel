@@ -1,5 +1,5 @@
 import { adminToken, notifyAuthRequired } from './auth';
-import type { AccessKey, MarketState, InstalledPackage, InstalledPackageList, PackageDescribe, PackageModels, PackageUpdates, PackageLatest, MarketStats, PriceSummary, PriceRefresh, ProviderConnection, ProviderConnectionInput, ProviderConnectionModel, ProviderConnectionSummary, RequestAttempt, RequestSkip, Insights, AllowanceOutlook, RouteGroup, RouteGroupMember, RouteStrategy, GroupAffinity, GroupPlan, GroupRule, ConnectionUsage, InsightsWindowKey, DevicePoll, DeviceStart, DeviceStartInput, Health, KeyCreated, ModelRoute, ModelRouteTarget, PkceStart, PkceStartInput, ProviderGroupCount, ProviderList, LoginPoll, LoginPlatform, LoginStart, PluginList, PresetPlatform, PresetStart, RequestRecord, SubscriptionAccount, PackageLoginStart, PackageLoginPoll, MarketMirror, MarketTagged, RetirementPreview, PluginPageSession, PluginPanelsState, PluginActionsState, AgentPreview, AgentApplied, AgentRestored, StrategyListing, PackageOptions, ModelCatalogue, FoundGroups, SharedRouteGroup, GroupImportResult } from './types';
+import type { AccessKey, MarketState, InstalledPackage, InstalledPackageList, PackageDescribe, PackageModels, PackageUpdates, PackageLatest, MarketStats, PriceSummary, PriceRefresh, ProviderConnection, ProviderConnectionInput, ProviderConnectionModel, ProviderConnectionSummary, RequestAttempt, RequestSkip, Insights, AllowanceOutlook, RouteGroup, RouteGroupMember, RouteStrategy, GroupAffinity, GroupPlan, GroupRule, ConnectionUsage, InsightsWindowKey, DevicePoll, DeviceStart, DeviceStartInput, Health, KeyCreated, ModelRoute, ModelRouteTarget, PkceStart, PkceStartInput, ProviderGroupCount, ProviderList, LoginPoll, LoginPlatform, LoginStart, PluginList, PresetPlatform, PresetStart, RequestRecord, OtlpStatus, SubscriptionAccount, PackageLoginStart, PackageLoginPoll, MarketMirror, MarketTagged, RetirementPreview, PluginPageSession, PluginPanelsState, PluginActionsState, AgentPreview, AgentApplied, AgentRestored, StrategyListing, PackageOptions, ModelCatalogue, FoundGroups, SharedRouteGroup, GroupImportResult } from './types';
 import type { MessageKey } from '../i18n';
 
 export class ApiError extends Error {
@@ -147,6 +147,8 @@ export const api = {
   subscriptions: (signal?: AbortSignal) => json<SubscriptionAccount[]>('/subscriptions', { signal }),
   refreshSubscription: (id: string) => json<{ outcome: 'renewed' | 'already_fresh' | 'not_refreshable'; account: SubscriptionAccount }>(`${idPath('subscriptions', id)}/refresh`, { method: 'POST', body: body({}) }),
   requests: (signal?: AbortSignal) => json<RequestRecord[]>('/requests', { signal }),
+  otlp: (signal?: AbortSignal) => json<OtlpStatus>('/otlp', { signal }),
+  otlpTest: () => json<{ ok: boolean; delivered: boolean; message: string }>('/otlp/test', { method: 'POST', body: body({}) }),
   /** The same rows as a CSV download. A Blob, not text: the browser's download
    *  path decides the encoding, and a 20k-row file is not parsed in JS. */
   requestsCsv: async (signal?: AbortSignal): Promise<Blob> => {

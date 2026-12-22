@@ -12,6 +12,19 @@
 
 ---
 
+## 2026-12-22（OTLP 导出：P1 可观测深度最后一项，`GET /api/v1/otlp` + 后台 exporter）
+
+- 新模块 `crates/gateway-control/src/otlp.rs`：
+  - `OtlpConfig`（`GATEWAY_OTLP_ENDPOINT` / `GATEWAY_OTLP_HEADERS` / `GATEWAY_OTLP_SAMPLE`，仅 `http(s)://`，采样按请求 id 的哈希切分——FNV-1a + **splitmix64 末混**，否则顺序 id 在 0.5 采样下 200 个里出 190 个）。
+  - `OtlpExporter`：有界队列 1024（满时丢最旧并计数），batch 64，10s 超时，3 次重试（250ms/1s），成功/失败/最近错误计数；`enqueue()` 只入队，不 await。
+  - OTLP/HTTP JSON 编码：一请求一 span（`gateway.request`，`kind=3`，`traceId`=SHA-256(请求 id) 前 16 字节 / `spanId` 前 8 字节，`startTime`=created_at、`end`=+duration_ms）；属性只含允许列表元数据（id/model/source/status/status_code/stream/duration/ttfb/error_code/各 token 数/reasoning_tokens/cost/agent/purpose），不含 prompt/响应正文/凭据；`error`/`cancelled` → `STATUS_CODE_ERROR` + message=error_code。
+  - 两个端点：`GET /api/v1/otlp`（状态：enabled/endpoint/header **名**（值永不回显）/计数/最近错误；未配置返回 enabled:false）+ `POST /api/v1/otlp/test`（发一条合成探针 span，回采集器结论；唯一会等待采集器的路径）。
+- `Journal::finish` 里 `if let Some(exporter) = &state.otlp { exporter.enqueue(&self.record) }`；`GatewayContext.otlp: Option<OtlpExporter>`（37 处构造点补 `otlp: None`，gatewayd 读 env 后 `Some`）。
+- gatewayd：配置错误只打日志并保持关闭，**不阻止启动**（可观测性不能成为启动失败的理由）。
+- 前端：`OtlpStatus` 类型、`api.otlp/otlpTest`、`useOtlp`（5s 轮询）、`pages/activity/OtlpPanel.tsx`（只在 enabled 时渲染：端点/请求头名/采样/入队/已送达/丢弃/失败 + 「发送测试 span」按钮与结论）；i18n zh+en 各 14 个 key。
+- 测试：`otlp` 模块单测 8（span 结构/失败状态/trace 稳定/批/采样分布/配置校验/头部解析/队列不阻塞且满时丢弃）；`tests/otlp_export.rs` 4（真实 mock 采集器收到 span 与鉴权头；死采集器等 `settle_watch` 计数 failed 且 enqueue <50ms；状态端点未配置/已配置且不回显凭据；探针端点）；前端 `tests/otlpPanel.test.tsx` 4。
+- 真机：gatewayd 带 `GATEWAY_OTLP_ENDPOINT=http://127.0.0.1:4318/v1/traces` + `GATEWAY_OTLP_HEADERS=authorization=Bearer collector-token` 启动，本地 mock 采集器（node http，4318）收包：探针 span + 一次真实 chat（502）的 span，均带 `authorization: Bearer collector-token`、`content-type: application/json`；`/api/v1/otlp` 显示 `queued 1 / delivered 1 / dropped 0 / failed 0`；面板截图（1440 与 390）正常，ui-audit 双端 PASS。验证后预览已恢复为不带 OTLP 配置启动（面板默认不可见）。
+
 ## 2026-12-22（实时流的四处修正：计数盖章、耗时滴答、完成即刷新表、重连文案）
 
 用户问「还有可以优化的地方吗」逐项列出后确认「可以一起修吧」，四项同一个小提交：

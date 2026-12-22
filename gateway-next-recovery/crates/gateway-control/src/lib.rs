@@ -46,6 +46,7 @@ pub mod provider_timer;
 // Tests assert against the real answer rather than a hardcoded `false`; the
 // module stays private, the one fact they need is re-exported.
 pub use provider_host::host_available;
+pub mod otlp;
 pub mod progress;
 pub mod reqlog;
 pub mod request_csv;
@@ -142,6 +143,10 @@ pub struct GatewayContext {
     /// `Journal::started`/`finished`, consumed by the `/api/v1/requests/stream`
     /// SSE endpoint. In memory only — a restart has nothing to replay.
     pub progress: Arc<progress::ProgressHub>,
+    /// OTLP/HTTP exporter for finished requests. `None` when
+    /// `GATEWAY_OTLP_ENDPOINT` is not set: no exporter, no background task, no
+    /// timers — the gateway behaves exactly as before.
+    pub otlp: Option<otlp::OtlpExporter>,
 }
 
 impl GatewayContext {
@@ -462,6 +467,8 @@ pub fn router(state: GatewayContext) -> Router {
         .route("/api/v1/requests", get(requests))
         .route("/api/v1/requests/export.csv", get(requests_export_csv))
         .route("/api/v1/requests/stream", get(request_stream))
+        .route("/api/v1/otlp", get(otlp::status))
+        .route("/api/v1/otlp/test", post(otlp::test))
         .route("/api/v1/requests/:id/attempts", get(request_attempts))
         .route("/api/v1/requests/:id/skips", get(request_skips))
         .route("/api/v1/insights", get(insights::insights))

@@ -9,6 +9,7 @@ import { sanitize } from '../lib/format';
 import { EmptyState, ErrorNotice, Loading, PageHeading, RefreshButton } from '../components/UI';
 import { ActivityTable } from './activity/ActivityTable';
 import { LiveRequests } from './activity/LiveRequests';
+import { OtlpPanel } from './activity/OtlpPanel';
 import { useRequestStream } from '../lib/progressStream';
 import { PluginPanels } from './plugins/PluginPanel';
 import { useMediaQuery, useNarrowLayout } from '../lib/useMediaQuery';
@@ -101,6 +102,7 @@ export function ActivityPage() {
     {exportCsv.error && <ErrorNotice error={exportCsv.error} />}
     {live && <LiveRequests snapshot={stream.snapshot} sources={sources.data ?? []}
       state={stream.state} receivedAt={stream.receivedAt} />}
+    <OtlpPanel />
     <section className="panel"><div className="filter-bar"><label className="search-field"><Search size={16} /><input aria-label={t('filterActivity')} placeholder={t('filterActivity')} value={search} onChange={event => { setSearch(event.target.value); setShowAll(false); }} /></label>
       <select aria-label={t('status')} value={status} onChange={event => { setStatus(event.target.value); setShowAll(false); }}><option value="">{t('allStatuses')}</option>{statuses.map(value => <option key={value} value={value}>{sanitize(statusLabel(value, t))}</option>)}</select></div>
       {query.isPending ? <Loading /> : records.length ? <>

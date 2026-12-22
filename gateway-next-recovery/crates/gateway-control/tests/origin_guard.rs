@@ -40,6 +40,8 @@ fn context_with(dir: &Path, trust_forwarded_host: bool) -> GatewayContext {
         providers: Arc::new(gateway_plugin_registry::providers::ProviderCatalog::default()),
         allowances: Arc::default(),
         routing_cursors: Arc::default(),
+        progress: Arc::default(),
+        otlp: None,
     }
 }
 

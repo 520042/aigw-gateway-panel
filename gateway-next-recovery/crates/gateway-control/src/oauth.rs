@@ -1068,6 +1068,7 @@ mod tests {
             allowances: Arc::default(),
             routing_cursors: Arc::default(),
             progress: Arc::default(),
+            otlp: None,
         }
     }
 
