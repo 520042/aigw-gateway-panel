@@ -8,7 +8,7 @@ import { useConfirm, usePrompt } from '../../components/Confirm';
 import { EmptyState, ErrorNotice, Loading } from '../../components/UI';
 import { Drawer } from '../../components/Drawer';
 import { sanitize } from '../../lib/format';
-import type { RouteGroup } from '../../lib/types';
+import type { FoundGroup, FoundGroupMember, RouteGroup } from '../../lib/types';
 import { GroupRow, NewGroupRow, FoundGroupRow, type GroupDraft } from './GroupRow';
 import { ModelCatalogue } from './ModelCatalogue';
 import { buildTemplates } from './templates';
@@ -251,6 +251,30 @@ export function ConnectionModelsAndGroups() {
     order.splice(to, 0, moved);
     reorder.mutate(order);
   };
+  // A found group belongs to the gateway; the only way to own its order is a
+  // draft. Both "make it my group" and dragging a member land here, so the drag
+  // is not a dead gesture that the next refresh silently undoes.
+  const adoptFound = (group: FoundGroup, members: FoundGroupMember[] = group.members) => {
+    setTemplatesOpen(false);
+    setDraft({
+      name: group.name,
+      description: t('foundAdoptDesc', { model: group.model }),
+      strategy: 'order',
+      members: members.map(member => ({
+        source_id: member.source_id,
+        model: member.model,
+        weight: 1,
+        enabled: true,
+      })),
+      patterns: [],
+      nested: [],
+      picked: null,
+      affinity: 'off',
+      accounts: [],
+      keys: [],
+      rules: [],
+    });
+  };
   const deletePicked = async () => {
     const names = mine.map(group => group.name).filter(name => picked.includes(name));
     if (!names.length) return;
@@ -447,26 +471,10 @@ export function ConnectionModelsAndGroups() {
                       </div>
                       {foundShown.map(group => <FoundGroupRow key={group.name} group={group}
                         onSwitch={() => foundSwitch.mutate({ name: group.name, on: false })}
-                        onAdopt={() => {
-                          setTemplatesOpen(false);
-                          setDraft({
-                            name: group.name,
-                            description: t('foundAdoptDesc', { model: group.model }),
-                            strategy: 'order',
-                            members: group.members.map(member => ({
-                              source_id: member.source_id,
-                              model: member.model,
-                              weight: 1,
-                              enabled: true,
-                            })),
-                            patterns: [],
-                            nested: [],
-                            picked: null,
-                            affinity: 'off',
-                            accounts: [],
-                            keys: [],
-                            rules: [],
-                          });
+                        onAdopt={() => adoptFound(group)}
+                        onReorder={members => {
+                          adoptFound(group, members);
+                          setNotice(t('foundReorderNotice'));
                         }} />)}
                       {foundGroups.length > 8 && !needle && <button type="button"
                         className="button button-small" data-testid="found-groups-more"

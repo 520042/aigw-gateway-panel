@@ -108,6 +108,33 @@ collapsed to their disabled state. `SQLite backup API` copies live preview data 
 `provider_connections.enabled`, `access_keys.enabled`, `route_groups.enabled` and one active
 version per `installed_packages.package` before starting the instance.
 
+## ui-member-drag-check.mjs
+
+`ADMIN_TOKEN=<token> BASE=http://127.0.0.1:18815 FOUND=auto-deepseek-v4.1-flash \
+  GROUP=steady SHOTS=<dir> node scripts/ui-member-drag-check.mjs` proves member
+reordering in the real console, not in jsdom: a group of the operator's moves a
+member by dragging one row onto another (positions renumber, the arrows still
+move a row afterwards, Save becomes enabled) and a **read-only found group**
+cannot be saved but a drag opens a draft of the operator's own in exactly the
+dropped order, with the notice saying so. Both drafts are cancelled at the end,
+so the stored order on the preview instance survives the check; `errors` must
+stay empty.
+
+Three traps are pinned in this script:
+
+- **The token is read once, at module load.** Writing `gateway.console.admin`
+  into `sessionStorage` and then only changing the hash leaves the loaded module
+  with an empty token and the run stops at 「需要认证」. Navigate, write the
+  token, then `Page.reload`.
+- **Each drag event needs its own task.** `dragstart`, `dragover` and `drop`
+  dispatched in one `evaluate` leave React with `dragAt === null` when the drop
+  handler runs (state commits after the event), so the drop is declined and the
+  check reports `reordered: false`. The script fires them in three evaluations
+  ~200ms apart and keeps the `DataTransfer` on `window` so all three share one
+  payload; `payload: ['text/plain']` is the proof the `dragstart` handler ran.
+- **jsdom has no `DataTransfer`** — the unit tests stub it, this script uses the
+  real one Chrome provides.
+
 ## Third migration batch (2026-12-18, night)
 
 All API-level integration scripts now run against Provider connections; none

@@ -637,4 +637,77 @@ describe('connections and groups', () => {
       }],
     })));
   });
+
+  it('reorders the members of a group by dragging one onto another', async () => {
+    vi.mocked(api.groups).mockResolvedValue([{
+      name: 'hand', description: null, strategy: 'order',
+      members: [
+        { source_id: 'pc_a', model: 'model-a', weight: 1 },
+        { source_id: 'pc_b', model: 'model-b', weight: 1 },
+      ],
+      enabled: true, position: 0, patterns: [],
+    }]);
+    const save = vi.spyOn(api, 'saveGroup').mockResolvedValue({
+      name: 'hand', description: null, strategy: 'order',
+      members: [
+        { source_id: 'pc_b', model: 'model-b', weight: 1 },
+        { source_id: 'pc_a', model: 'model-a', weight: 1 },
+      ],
+      enabled: true, position: 0, patterns: [],
+    });
+    mount();
+    const row = await screen.findByTestId('group-hand');
+    fireEvent.click(within(row).getByTestId('group-head-hand'));
+    const dataTransfer = { setData: vi.fn(), effectAllowed: '' };
+    fireEvent.dragStart(within(row).getByTestId('group-member-grip-0'), { dataTransfer });
+    // The handlers read the index from state, so the drop runs on a later task.
+    await Promise.resolve();
+    fireEvent.dragOver(within(row).getByTestId('group-member-grip-1'), { dataTransfer });
+    fireEvent.drop(within(row).getByTestId('group-member-grip-1'), { dataTransfer });
+    fireEvent.click(within(row).getByTestId('group-save'));
+    await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({
+      name: 'hand',
+      members: [
+        { source_id: 'pc_b', model: 'model-b', weight: 1, enabled: true },
+        { source_id: 'pc_a', model: 'model-a', weight: 1, enabled: true },
+      ],
+    })));
+    // The drag must not leak to the group list: dropping a member is not a
+    // request to reorder the groups themselves.
+    expect(vi.mocked(api.orderGroups)).not.toHaveBeenCalled();
+  });
+
+  it('turns a found group into a draft in the order its members were dropped', async () => {
+    vi.mocked(api.providerConnections).mockResolvedValue([
+      connection(),
+      connection({ id: 'pc_b', provider_id: 'other', display_name: 'Other' }),
+    ]);
+    vi.mocked(api.foundGroups).mockResolvedValue({
+      on: true,
+      groups: [{
+        name: 'auto-glm-5.3', model: 'glm-5.3', ref: 'group/auto-glm-5.3', providers: 2,
+        members: [
+          { source_id: 'pc_a', model: 'glm-5.3', display_name: 'River', provider_id: 'river' },
+          { source_id: 'pc_b', model: 'glm-5.3', display_name: 'Other', provider_id: 'other' },
+        ],
+      }],
+    });
+    mount();
+    const row = await screen.findByTestId('found-group-auto-glm-5.3');
+    fireEvent.click(within(row).getByTestId('found-head-auto-glm-5.3'));
+    const dataTransfer = { setData: vi.fn(), effectAllowed: '' };
+    fireEvent.dragStart(within(row).getByTestId('found-member-grip-auto-glm-5.3-1'), { dataTransfer });
+    await Promise.resolve();
+    fireEvent.dragOver(within(row).getByTestId('found-member-grip-auto-glm-5.3-0'), { dataTransfer });
+    fireEvent.drop(within(row).getByTestId('found-member-grip-auto-glm-5.3-0'), { dataTransfer });
+
+    const draft = await screen.findByTestId('group-draft');
+    const rows = [...draft.querySelectorAll('.group-members li')];
+    expect(rows.length).toBe(2);
+    // Both members serve the same model, so the connection name is what tells
+    // the new order apart.
+    expect(rows[0].textContent).toContain('Other');
+    expect(rows[1].textContent).toContain('River');
+    expect(screen.getByTestId('group-notice').textContent).toContain('草稿');
+  });
 });
