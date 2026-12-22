@@ -556,3 +556,112 @@ async fn decode_speed_is_over_the_rows_that_measured_it() {
     // Totals are token sum over time sum, not an average of the two models' rates.
     assert_eq!(body["totals"]["output_tps"], 100.0, "{body}");
 }
+
+/// A connection whose catalogue advertises one model with a given context window.
+fn seed_window(state: &GatewayContext, id: &str, model: &str, window: u64) {
+    use gateway_domain::{ProviderConnection, ProviderConnectionModel};
+    state
+        .store
+        .create_provider_connection(
+            &ProviderConnection {
+                id: id.into(),
+                provider_id: "demo".into(),
+                display_name: id.into(),
+                site: None,
+                implementation_kind: "first_party".into(),
+                implementation_id: Some("openai-compatible".into()),
+                package_name: None,
+                package_version: None,
+                package_sha256: None,
+                execution_fingerprint: None,
+                base_url: None,
+                allow_private: true,
+                auth_kind: "none".into(),
+                credential_ref: None,
+                capabilities: vec!["chat".into(), "models".into()],
+                enabled: true,
+                status: "ready".into(),
+                last_error: None,
+                revision: 1,
+                created_at: 1,
+                updated_at: 1,
+                checkin_enabled: true,
+            },
+            None,
+        )
+        .unwrap();
+    state
+        .store
+        .replace_provider_connection_models(
+            id,
+            &[ProviderConnectionModel {
+                model: model.into(),
+                display_name: None,
+                owned_by: None,
+                context_window: Some(window),
+                max_output_tokens: None,
+                modalities: vec!["text".into()],
+                reasoning: false,
+                free: false,
+                rate: 0.0,
+                cost: None,
+                status: "available".into(),
+                fetched_at: Some(1),
+                first_seen_at: 1,
+                last_seen_at: 1,
+            }],
+        )
+        .unwrap();
+}
+
+#[tokio::test]
+async fn context_usage_is_the_largest_prompt_over_the_widest_advertised_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = context(dir.path());
+    // Same model on two connections with different windows: the wider one is
+    // reported, so the ratio is a lower bound on how full a call was.
+    seed_window(&state, "pc_small", "wide", 1_000);
+    seed_window(&state, "pc_large", "wide", 4_000);
+    let now = now_ms();
+    record_with_usage(
+        &state,
+        "r1",
+        "wide",
+        "success",
+        100,
+        now - 1_000,
+        Usage { input_tokens: Some(300), output_tokens: Some(5), total_tokens: Some(305), ..Default::default() },
+    );
+    record_with_usage(
+        &state,
+        "r2",
+        "wide",
+        "success",
+        100,
+        now - 2_000,
+        Usage { input_tokens: Some(100), output_tokens: Some(5), total_tokens: Some(105), ..Default::default() },
+    );
+    // A model no connection describes: the prompt is known, the window is not.
+    record_with_usage(
+        &state,
+        "r3",
+        "nowindow",
+        "success",
+        100,
+        now - 3_000,
+        Usage { input_tokens: Some(50), output_tokens: Some(5), total_tokens: Some(55), ..Default::default() },
+    );
+
+    let (status, body) = get(&state, "/api/v1/insights?window=1h").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let wide = model(&body, "wide").expect("wide model reported");
+    assert_eq!(wide["largest_prompt"], 300, "{wide}");
+    assert_eq!(wide["context_window"], 4_000, "{wide}");
+    assert_eq!(wide["context_used_pct"], 7.5, "{wide}");
+
+    let unknown = model(&body, "nowindow").expect("nowindow model reported");
+    assert_eq!(unknown["largest_prompt"], 50, "{unknown}");
+    assert!(unknown["context_window"].is_null(), "{unknown}");
+    assert!(unknown["context_used_pct"].is_null(), "no window -> null, not 0%: {unknown}");
+}

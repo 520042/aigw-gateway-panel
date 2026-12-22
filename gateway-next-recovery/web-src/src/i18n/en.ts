@@ -525,6 +525,8 @@ export const en = {
   outputSpeedHint: 'Output tokens ÷ (duration − time to first token); shows — when either is unreported',
   occupancyOutputSpeed: 'Output speed',
   outputSpeedSummary: 'Overall output speed {tps} (weighted by decode time)',
+  occupancyContext: 'Context used',
+  occupancyContextDetail: 'Largest single prompt {used} / context window {window}',
   activityRetention: 'Showing up to the latest 200 records returned by the gateway; this is not a complete billing ledger.',
   requestDetails: 'Request details',   sourceId: 'Source ID', clientKey: 'Client key ID', showDetails: 'Details',
   resultSection: 'Final result', attemptsSection: 'Actual attempts', skippedSection: 'Candidates never sent', attemptsLoadFailed: 'Attempt history could not be read; the final result above is still authoritative.', skipsLoadFailed: 'Candidate history could not be read; the list of candidates never sent may be incomplete.',

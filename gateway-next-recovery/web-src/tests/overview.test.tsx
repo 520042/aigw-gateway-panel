@@ -83,6 +83,9 @@ const insights = (overrides: Partial<Insights> = {}): Insights => {
       in_flight: 0, peak_in_flight: 2,
       prompt_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, cache_hit_rate: null, cost_usd: 0, priced_calls: 0,
       output_tps: null,
+      largest_prompt: 0,
+      context_window: null,
+      context_used_pct: null,
     }],
     agents: [],
     calls: [
@@ -171,6 +174,24 @@ describe('overview', () => {
     expect(stats.textContent).not.toMatch(/\d+\s*\/\s*\d+/);
   });
 
+  it('shows how full the context window got, and a dash when no window is known', async () => {
+    vi.spyOn(api, 'health').mockResolvedValue(health);
+    vi.spyOn(api, 'providerConnections').mockResolvedValue([connection({})]);
+    vi.spyOn(api, 'keys').mockResolvedValue([key]);
+    const withWindow = insights();
+    withWindow.models[0].largest_prompt = 250;
+    withWindow.models[0].context_window = 1000;
+    withWindow.models[0].context_used_pct = 25;
+    vi.spyOn(api, 'insights').mockResolvedValue(withWindow);
+    mount();
+    const row = await screen.findByTestId('occupancy-model-a');
+    const cell = within(row).getByTestId('occupancy-context-model-a');
+    expect(cell.textContent).toBe('25.0%');
+    // The raw figures stay in the tooltip: the stat itself is one short number.
+    expect(cell.getAttribute('title')).toContain('250');
+    expect(cell.getAttribute('title')).toContain('1,000');
+  });
+
   it('lists the busiest models and offers the rest, instead of growing without bound', async () => {
     vi.spyOn(api, 'health').mockResolvedValue(health);
     vi.spyOn(api, 'providerConnections').mockResolvedValue([connection({})]);
@@ -181,6 +202,9 @@ describe('overview', () => {
         average_ms: 100, slowest_ms: 200, first_at: 1, last_at: 2, in_flight: 0, peak_in_flight: 10 - index,
         prompt_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, cache_hit_rate: null, cost_usd: 0, priced_calls: 0,
         output_tps: null,
+        largest_prompt: 0,
+        context_window: null,
+        context_used_pct: null,
       })),
     });
     vi.spyOn(api, 'insights').mockResolvedValue(many);
@@ -256,6 +280,9 @@ describe('overview', () => {
         average_ms: 10, slowest_ms: 10, first_at: 1, last_at: 1, in_flight: 0, peak_in_flight: 1,
         prompt_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, cache_hit_rate: null, cost_usd: 0, priced_calls: 0,
         output_tps: null,
+        largest_prompt: 0,
+        context_window: null,
+        context_used_pct: null,
       }],
       // The success went to the demo source, so the backend counts zero real
       // successes. The page must not infer it from `models[].succeeded`: the

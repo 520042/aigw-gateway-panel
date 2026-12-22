@@ -113,6 +113,12 @@ export interface ModelLoad {
   priced_calls: number;
   /** Output tokens per second of decode time; null when nothing measured time. */
   output_tps: number | null;
+  /** Largest single prompt in the window (conventions reconciled). */
+  largest_prompt: number;
+  /** Widest context window any connection advertises for this model. */
+  context_window: number | null;
+  /** largest_prompt / context_window as a percentage; null when unknown. */
+  context_used_pct: number | null;
 }
 
 /** One caller label's traffic in the window. `agent` is null when unnamed. */

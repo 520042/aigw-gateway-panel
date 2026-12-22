@@ -394,6 +394,34 @@ impl Store {
     /// serve this model" for every connection. Asking per connection turned one
     /// client call into two queries per configured upstream; on a machine with
     /// dozens of connections that is the dominant cost of a routing miss.
+    /// The widest context window any connection advertises for each model name.
+    ///
+    /// The same model can sit on several connections with different limits; the
+    /// insights page groups by model name, so it reports the widest one and the
+    /// ratio it shows is therefore a lower bound on how full a call was.
+    pub fn model_context_windows(&self) -> Result<std::collections::HashMap<String, u64>> {
+        let connection = self.connection()?;
+        let mut statement = connection
+            .prepare(
+                "SELECT model, MAX(context_window)
+                 FROM provider_connection_models
+                 WHERE context_window IS NOT NULL AND context_window > 0
+                 GROUP BY model",
+            )
+            .map_err(|_| anyhow!("connection model query failed"))?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)? as u64))
+            })
+            .map_err(|_| anyhow!("connection model query failed"))?;
+        let mut windows = std::collections::HashMap::new();
+        for row in rows {
+            let (model, window) = row.map_err(|_| anyhow!("connection model query failed"))?;
+            windows.insert(model, window);
+        }
+        Ok(windows)
+    }
+
     pub fn provider_connection_models_all(
         &self,
     ) -> Result<std::collections::HashMap<String, Vec<gateway_domain::ProviderConnectionModel>>>
