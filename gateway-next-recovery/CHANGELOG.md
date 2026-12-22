@@ -12,6 +12,26 @@
 
 ---
 
+## 2026-12-22（收尾三件事：补齐 plugins 开关截图、group crawl 点完、free 顺序契约定死）
+
+- **背景**：上一轮留了三个尾巴 —— plugins 页首个开关没截到（只按共用 CSS 推断）、`ui-crawl` 两次都没点完（`remainingUnseen` 172 / 181）、`free` 自动组拖动顺序会不会被自动收集重写「未验证」。
+- **做了什么**：
+  1. **`scripts/ui-switch-pages.mjs`（新）**：给 providers / plugins 两页找首个**可见**的 `.entity-switch`（`offsetParent !== null`），截它所在卡片 + 开关特写，并打印实测尺寸与状态。结果：`providers` 34×20 checked=true（`agnes`），`plugins` 34×20 checked=false（`豆包工作`，与「已禁用」徽章一致）。两个坑写进了脚本注释：`querySelector` 会命中折叠区里的 0×0 元素；plugins 的开关在首屏外，必须 `scrollIntoView` 后才测得到矩形。
+  2. **crawl 点完**：`PAGES=modelGroups BUDGET_MS=900000` → `clicked: 177 / remainingUnseen: 0 / overlays: 3 / reloads: 4 / errors: [] / secs: 92`。上次 240s 停在 172 未点是因为中途点了刷新和展开打断了列表，本轮从头一次过。
+  3. **`free` 顺序契约定死**：`sync_free_group` 的注释写着「append new candidates and preserve the existing order」，但**没有任何测试约束**。在 `crates/gateway-control/tests/retirement.rs` 补 `syncing_free_keeps_an_operator_reordered_member_list`：把 free 存成 `[free-b, free-a]`（逆目录序），再 seed 一个带 `free-c` 的连接，`sync_free_group` 后断言 `[free-b, free-a, free-c]` —— 重排前缀保留、新候选只追加。`cargo test -p gateway-control --test retirement syncing_free_keeps` **1 passed**。
+- **副作用与恢复（必须记住）**：
+  - 本轮 crawl **真的改写了预览数据**：`steady` 从 off 变 on、`free` 从 65 个成员掉到 2 个、模型目录被走查里点的「刷新」换成了带 `:free` 后缀的新 id（`ui-crawl` 会点删除、保存、刷新、开关，README 早写了要 throwaway 副本，但没写恢复步骤 —— 这次补上）。
+  - 恢复动作（全部走 API，没有手改库）：`POST /groups/steady/switch {on:false}` 复原；`POST /groups/found {on:true}` 复原自动发现开关（crawl 每轮都会关它）；`PUT /groups` 带旧 65 成员清掉排除记录（`excluded = previous - requested` 归零）；**重启 gatewayd** 触发启动时的 `sync_free_group`（`gatewayd/src/main.rs:231`）把 free 按新目录补回 65。
+  - 不可逆的部分：模型目录的 `:free` 后缀漂移（19 个旧 id 消失 / 21 个新 id 出现，数量 65 不变，是「刷新」按新目录重算的正常结果）。`groups-snapshot` diff 只剩这一处。
+  - 流程要求：以后跑 crawl 前先 `node groups-snapshot.mjs save`，跑完 `diff`，按上面的顺序恢复；预览数据是 throwaway，但看的人会以为它是正常的。
+- **证据**：
+  - `providers-switch.png` / `plugins-switch.png` / `plugins-card.png` 三张实拍：尺寸 34×20，状态与徽章一致，卡片没被撑坏（与 `ui-audit` 双端 PASS 互相印证）。
+  - `crawl` summary: `remainingUnseen: 0`。
+  - `cargo test ... syncing_free_keeps`：`1 passed`。
+  - 恢复后：`groups: auto[order](0) free[order](65) steady[order](3)`，`found on=true count=14`。
+
+---
+
 ## 2026-12-22（收掉三个既有组件问题：组头头像叠层、假开关、重复密钥 label）
 
 - **需求**：上一轮逐段截图后列了三个「看到了但没动」的既有问题，用户「好，那 3 个既有组件问题也一起收掉」。
