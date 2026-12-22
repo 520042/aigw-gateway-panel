@@ -12,6 +12,20 @@
 
 ---
 
+## 2026-12-23（`turn` 会话亲和：轮内保持、用户再开口重新选路）
+
+- **为什么做**：magpie 亲和模式有 `auto/session/turn/off/strict`；本项目此前只有 `off/session/strict`。`turn` 与 `session` 同表（`group_affinity`），差别只在：请求是不是同一轮里的工具回传。
+- **改了什么**：
+  - `plan_context.rs`：`PlanContext.within_turn`（最后一条是 `tool`，或助手带 `tool_calls` 的续写 → true；普通用户消息 → false）。2 条单测。
+  - `routes.rs::affinity_hold(…, within_turn)`：`turn` 且非轮内 → 返回 None（不读 hold → 下一轮重新选路）；轮内照常读 hold。
+  - `groups.rs`：保存/导入校验允许 `"turn"`；`GET /groups/{name}/plan` 新增查询参数 `within_turn`（默认 false，只读不写）。
+  - 存储层 `allowances.rs::last_used_by_connection`：`created_at` 同毫秒时用 `rowid` 破平（否则 `rotate` 的「最近最少用」会退回列表顺序）。
+  - 前端：`GroupAffinity` 加 `'turn'`；组编辑器「会话保持」下拉加「单轮内」；zh/en 文案 + `INVALID_GROUP_AFFINITY` 错误文案；`openapi.json` 枚举 `off/session/turn/strict` + plan 的 `within_turn` 参数。
+  - 顺手修契约漂移：`openapi.mjs` 补注册 4 个已挂载路径（`/api/v1/otlp`、`/api/v1/otlp/test`、`/api/v1/requests/export.csv`、`/api/v1/requests/stream`）；`backup.ps1` schema 45→46（迁移 046 已存在）。
+- **证据**：`cargo test -p gateway-control --lib` 204；`--test group_controls` 6（新增 `turn_affinity_holds_within_a_turn_and_routes_afresh_on_the_next`）；`route_strategy` 19、`route_groups` 9、`gateway_strategy` 8、`failover` 7、`magpie_accounts` 6；`gateway-storage --lib` 52（新增 `last_used_order_breaks_millisecond_ties_by_insertion`）；`vitest run` 309；`tsc --noEmit` 干净；`vite build` OK；`node scripts/contracts.mjs` PASS（114 路径 / 133 操作）。
+  - 真机 18815（`%TEMP%/gw-ui-audit/data`）：`PUT /api/v1/groups` 存 `affinity:"turn"` 201；`plan?within_turn=true/false` 200；`affinity:"forever"` 400 `INVALID_GROUP_AFFINITY`；DELETE 204；`ui-audit 390/1440` 双端 PASS。
+- **剩余（待确认）**：`auto` 亲和档位（依赖缓存命中数据，接口形态未定）；`fast` 每第 5 个未测成员主动探测；默认策略是否从 `order` 改 Quota first（magpie 默认，属行为变更）。
+
 ## 2026-12-23（路由策略补 `pace` / `smart`；magpie 差距巡检收口）
 
 - **为什么做**：magpie 差距巡检（对比 `_refs_magpie/gateway-routing.md` + `client.js` 的 MODES）——上轮已完成 `cheap/fast/usage`，剩 `pace`（按剩余额度/小时到重置）与 `smart`（Quota first：最早到期优先、90%+ 降档）可落地；`Allowance.windows` 已有 `resets_at/runs_out_at/used_percent/aside/credits`，不需要新数据模型。

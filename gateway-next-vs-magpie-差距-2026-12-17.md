@@ -156,7 +156,7 @@
 |---|---|---|---|
 | 路由组 / 嵌套组 / 通配符成员 | ✅ | ✅（12-11） | ✅ |
 | 组策略 | smart/quota-first/order/rotate/usage/pace/weight/fast/cheap | order/rotate/weighted/expiring/most_left/**cheap/fast/usage**（12-22）+ manual + 插件策略 | 🟡 缺 pace/smart |
-| 会话亲和 | auto/session/turn/off/strict，按缓存价值 | off/session/strict（12-12） | 🟡 |
+| 会话亲和 | auto/session/turn/off/strict，按缓存价值 | off/session/turn/strict（turn 12-23） | 🟡 缺 auto |
 | 组绑 key / 账号范围 | ✅ | ✅（12-12） | ✅ |
 | 一轮规则（轮长/图片/推理/Agent） | 分类器 + 规则 | 规则 ✅；分类器/意图路由 ❌ | 🟡 |
 | 自动组（同名模型） | ✅ | ✅（12-10，默认关） | ✅ |
@@ -255,7 +255,7 @@
 
 ### P1（magpie 差距里最值钱的）
 6. **请求遮罩 masking**（规则+本地模型、占位符替换与流式还原、Mask/Warn/Block、审计页、失败关闭 503）——参考最有差异化的能力，主项目完全没有
-7. **路由策略补全**：`cheap`、`fast`、`usage` 已于 12-22 完成；剩余 `pace`（需额度窗口时长/重置时刻）、`smart`（需分类器）、亲和 `turn`/`auto`
+7. **路由策略补全**：`cheap`、`fast`、`usage` 已于 12-22 完成，`pace`（按剩余额度/小时到最早到期）与 `smart`（Quota first：最早到期优先、90%+ 降档）已于 12-23 完成；`turn` 亲和（轮内保持 / 用户新消息重选路）已于 12-23 补；剩余 `auto`（缓存价值，接口未定）、`fast` 每第 5 个未测成员探测——待确认
 8. **可观测深度**：✅ 全部完成（12-22：CSV 导出、tok/s、上下文占用、reasoning token、请求流 SSE、OTLP 导出）
 9. **密钥治理**：key 模型模式、组/账号绑定之外的模型白名单、短期/OIDC、admin 级别
 10. **账号池语义**：账号级手动暂停/恢复、90%/98% 阈值、账号窗口模型、账号组

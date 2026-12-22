@@ -82,7 +82,7 @@ export const errorMessages: Record<string, { zh: string; en: string }> = {
   GROUP_ACCOUNTS_NONE: { zh: '分组被限制在指定账号上，但它当前的成员都不在那些账号里。请调整账号范围或成员。', en: 'This group is held to specific accounts, but none of its current members lives on one. Adjust the account scope or the members.' },
   GROUP_RULE_NO_CONDITION: { zh: '这条规则没有任何条件，会永远命中；请至少设置轮长、图片、推理强度或 Agent 之一。', en: 'This rule has no condition and would always match; set at least one of length, image, reasoning or agent.' },
   INVALID_GROUP_RULE: { zh: '规则无效：条件或目标不合法。目标必须是本组的成员。', en: 'Invalid rule: its condition or targets are not usable. Targets must be members of the group.' },
-  INVALID_GROUP_AFFINITY: { zh: '会话保持只能是关闭、整个会话或严格。', en: 'Session affinity must be off, session or strict.' },
+  INVALID_GROUP_AFFINITY: { zh: '会话保持只能是关闭、整个会话、单轮内或严格。', en: 'Session affinity must be off, session, turn or strict.' },
   INVALID_GROUP_ACCOUNT: { zh: '账号范围里有一个不存在的连接 ID；请刷新后重选。', en: 'The account scope names a connection that does not exist; refresh and pick again.' },
   INVALID_GROUP_KEY: { zh: '访问密钥名单里有一个不存在的密钥；请刷新后重选。', en: 'The key binding names a key that does not exist; refresh and pick again.' },
   INVALID_GROUP_PLAN_PREVIEW: { zh: '计划预览的推理强度无效。', en: 'The plan preview names an invalid reasoning level.' },

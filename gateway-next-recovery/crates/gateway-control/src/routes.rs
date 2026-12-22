@@ -620,6 +620,11 @@ pub(crate) fn resolve_stored_group(
 /// The member a conversation is currently held to, when the hold is fresh and
 /// that member can still serve. `strict` refuses to move even when it cannot;
 /// `session` lets the request route afresh.
+///
+/// `turn` only keeps a conversation within one turn (the agent sending tool
+/// results back after an assistant call). A request that is the user's own
+/// words again begins a new turn and routes afresh, so `within_turn == false`
+/// returns `None`; the hold is still stored so the tool loop can read it.
 pub(crate) fn affinity_hold(
     state: &GatewayContext,
     name: &str,
@@ -627,8 +632,12 @@ pub(crate) fn affinity_hold(
     members: &[(String, String, u32)],
     session: Option<&str>,
     now: u64,
+    within_turn: bool,
 ) -> Result<Option<(String, String)>, ApiError> {
     if affinity == "off" {
+        return Ok(None);
+    }
+    if affinity == "turn" && !within_turn {
         return Ok(None);
     }
     let Some(session) = session else {
@@ -765,6 +774,7 @@ fn plan_group_targets(
                 &resolved.members,
                 ctx.session.as_deref(),
                 now,
+                ctx.within_turn,
             )?;
             if hold.is_some_and(|(id, model)| id != order[0].0.id || model != order[0].1) {
                 return Err(ApiError::new(409, "GROUP_AFFINITY_STRICT"));
@@ -783,6 +793,7 @@ fn plan_group_targets(
         &resolved.members,
         ctx.session.as_deref(),
         now,
+        ctx.within_turn,
     )?;
     let strict_hold = if shape.affinity == "strict" {
         hold.clone()

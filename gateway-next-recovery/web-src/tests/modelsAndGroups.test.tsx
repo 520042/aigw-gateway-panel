@@ -657,6 +657,32 @@ describe('connections and groups', () => {
     })));
   });
 
+  it('offers the turn affinity mode and saves it', async () => {
+    vi.mocked(api.groups).mockResolvedValue([{
+      name: 'hand', description: null, strategy: 'rotate',
+      members: [{ source_id: 'pc_a', model: 'model-a', weight: 1 }],
+      enabled: true, position: 0, patterns: [],
+    }]);
+    const save = vi.spyOn(api, 'saveGroup').mockResolvedValue({
+      name: 'hand', description: null, strategy: 'rotate',
+      members: [{ source_id: 'pc_a', model: 'model-a', weight: 1 }],
+      enabled: true, position: 0, patterns: [],
+      affinity: 'turn',
+    });
+    mount();
+    const row = await screen.findByTestId('group-hand');
+    fireEvent.click(within(row).getByTestId('group-head-hand'));
+    const select = within(row).getByTestId('group-affinity') as HTMLSelectElement;
+    const values = [...select.options].map(option => option.value);
+    expect(values).toEqual(['off', 'session', 'turn', 'strict']);
+    fireEvent.change(select, { target: { value: 'turn' } });
+    fireEvent.click(within(row).getByTestId('group-save'));
+    await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({
+      name: 'hand',
+      affinity: 'turn',
+    })));
+  });
+
   it('reorders the members of a group by dragging one onto another', async () => {
     vi.mocked(api.groups).mockResolvedValue([{
       name: 'hand', description: null, strategy: 'order',
