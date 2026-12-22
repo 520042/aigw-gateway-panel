@@ -111,10 +111,13 @@ async function readStream(
 export function useRequestStream(enabled: boolean): {
   state: StreamState;
   snapshot: ProgressSnapshot | null;
+  /** Local clock when `snapshot` arrived: elapsed times tick from here. */
+  receivedAt: number;
   stops: number;
 } {
   const [state, setState] = useState<StreamState>('off');
   const [snapshot, setSnapshot] = useState<ProgressSnapshot | null>(null);
+  const [receivedAt, setReceivedAt] = useState(0);
   const [stops, setStops] = useState(0);
   const stopsRef = useRef(0);
 
@@ -127,6 +130,7 @@ export function useRequestStream(enabled: boolean): {
     if (!enabled) {
       setState('off');
       setSnapshot(null);
+      setReceivedAt(0);
       return;
     }
     const controller = new AbortController();
@@ -141,6 +145,7 @@ export function useRequestStream(enabled: boolean): {
             next => {
               backoff = 1000;
               setSnapshot(next);
+              setReceivedAt(Date.now());
               setState('live');
             },
             () => setState(current => (current === 'reconnecting' ? current : 'connecting')),
@@ -163,5 +168,5 @@ export function useRequestStream(enabled: boolean): {
     };
   }, [enabled, noteDown]);
 
-  return { state, snapshot, stops };
+  return { state, snapshot, receivedAt, stops };
 }

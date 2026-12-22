@@ -531,6 +531,8 @@ export const en = {
   liveTitle: 'Live progress', liveRunning: '{count} running', liveTotals: '{total} total · {failed} failed',
   liveRouting: 'routing…', liveMoreRunning: '{hidden} more running', liveEmpty: 'Nothing running or finished recently',
   liveAgo: '{seconds}s ago',
+  liveReconnecting: 'Connection lost, reconnecting…',
+  liveConnecting: 'Connecting…',
   activityRetention: 'Showing up to the latest 200 records returned by the gateway; this is not a complete billing ledger.',
   requestDetails: 'Request details',   sourceId: 'Source ID', clientKey: 'Client key ID', showDetails: 'Details',
   resultSection: 'Final result', attemptsSection: 'Actual attempts', skippedSection: 'Candidates never sent', attemptsLoadFailed: 'Attempt history could not be read; the final result above is still authoritative.', skipsLoadFailed: 'Candidate history could not be read; the list of candidates never sent may be incomplete.',

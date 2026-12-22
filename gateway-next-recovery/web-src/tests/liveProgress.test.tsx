@@ -104,6 +104,50 @@ describe('live progress stream', () => {
     expect(screen.getByTestId('live-requests').textContent).not.toContain('gpt-5');
   });
 
+  it('shows the elapsed time from the server figure plus local time since it arrived', () => {
+    const at = 1_000_000;
+    render(<PreferencesProvider><LiveRequests
+      snapshot={{ ...snapshot, live: [{ id: 'req_1', model: 'gpt-5', elapsed_ms: 2_000 }] }}
+      sources={[]} receivedAt={at} now={at + 5_000} /></PreferencesProvider>);
+    // 2s measured by the gateway at publish + 5s since the frame arrived.
+    expect(screen.getByTestId('live-elapsed-req_1').textContent).toBe('7,000 ms');
+  });
+
+  it('says it is reconnecting instead of looking live but silent', () => {
+    render(<PreferencesProvider><LiveRequests snapshot={snapshot} sources={[]} state="reconnecting" /></PreferencesProvider>);
+    expect(screen.getByTestId('live-reconnecting').textContent).toBe('连接断开，重连中…');
+    cleanup();
+    render(<PreferencesProvider><LiveRequests snapshot={snapshot} sources={[]} state="live" /></PreferencesProvider>);
+    expect(screen.queryByTestId('live-reconnecting')).toBeNull();
+  });
+
+  it('refetches the request table when the stream reports a new completion', async () => {
+    const first = { ...snapshot, recent: [] };
+    const done = {
+      ...snapshot,
+      live: [], live_count: 0,
+      recent: [{ ...snapshot.recent[0], id: 'req_new' }],
+    };
+    let push: ((text: string) => void) | null = null;
+    const encoder = new TextEncoder();
+    const delayed = {
+      ok: true, status: 200,
+      body: new ReadableStream<Uint8Array>({
+        start(controller) {
+          push = text => controller.enqueue(encoder.encode(text));
+          controller.enqueue(encoder.encode(`event: update\ndata: ${JSON.stringify(first)}\n\n`));
+        },
+      }),
+    } as unknown as Response;
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(delayed);
+    const requests = vi.spyOn(api, 'requests').mockResolvedValue([]);
+    mount();
+    fireEvent.click(await screen.findByTestId('activity-live-toggle'));
+    await waitFor(() => expect(requests).toHaveBeenCalledTimes(1));
+    push!(`event: update\ndata: ${JSON.stringify(done)}\n\n`);
+    await waitFor(() => expect(requests.mock.calls.length).toBeGreaterThan(1));
+  });
+
   it('shows the empty state and the running counter when nothing is happening', () => {
     render(<PreferencesProvider><LiveRequests
       snapshot={{ live: [], live_count: 0, recent: [], requests_total: 3, requests_failed: 0, requests_cancelled: 0 }}

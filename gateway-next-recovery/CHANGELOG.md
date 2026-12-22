@@ -12,6 +12,17 @@
 
 ---
 
+## 2026-12-22（实时流的四处修正：计数盖章、耗时滴答、完成即刷新表、重连文案）
+
+用户问「还有可以优化的地方吗」逐项列出后确认「可以一起修吧」，四项同一个小提交：
+
+- **广播帧计数为 0（自引入缺陷）**：`publish()` 调 `snapshot((0,0,0))`，计数器在 `Metrics` 上 → 第二帧起面板「累计 / 失败」会掉成 0。改在 SSE 边缘统一盖章：handler 内 `fn stamp(state, snapshot)` 每帧读三个原子计数；`Lagged` 重读分支同样走 `stamp`。`subscribe` 改为传 `(0,0,0)` 后立刻 `stamp(&state, first)`。
+- **耗时冻结**：`elapsed_ms` 只在发布时算一次，长请求期间不动。`useRequestStream` 增加 `receivedAt`（本地时钟收到快照的时刻），面板加 1s ticker 用 `elapsed_ms + (now - receivedAt)`（单调量 + 本地增量，互不依赖时钟同步）；`liveAgo` 也随 ticker 走。测试可用 `now` prop 固定时钟。
+- **表格不刷新**：实时开着时流只更新面板，下方请求记录表仍是旧列表。`Activity` 里 `useEffect` 监听 `snapshot.recent[0].id`，变化即 `invalidateQueries(queryKeys.requests)`（仅 `live` 时）。
+- **重连无提示**：`state === 'reconnecting'` 时面板头显示「连接断开，重连中…」（`live-conn` 橙色），`connecting` 显示「连接中…」；开关 `title` 同步。新增 i18n `liveReconnecting` / `liveConnecting`。
+
+验证：`--test progress_stream` 新断言第二帧 `requests_total=1 / requests_failed=1`，**临时去掉 `stamp` 确认断言会红（left 0 right 1）再恢复**；control lib 185、progress_stream 2、vitest 39 文件 303（新增 3：耗时滴答 7,000 ms、重连文案显隐、完成触发 refetch）。真机 18815：一次 chat（502）三帧 `live 0→1→0`，计数 `0→0→1 / failed 0→0→1`（不再掉 0）；截图 1440 面板 82px / 390 108px，`errors: []`；ui-audit 双端 PASS。
+
 ## 2026-12-22（请求流 SSE：`GET /api/v1/requests/stream` + 活动页实时进度面板）
 
 - 新增 `gateway-control/src/progress.rs`：`ProgressHub`（运行中 ≤100 / 刚结束 ≤50，broadcast 16 帧，快照非增量——重连或慢消费者一帧对齐；无订阅者时 publish 只读一个原子）。
