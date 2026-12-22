@@ -376,7 +376,19 @@ pub(crate) fn report_usage(state: &GatewayContext, record: &gateway_domain::Requ
 
 /// `GET /api/v1/strategies`: what a group's strategy may name.
 pub async fn list(State(state): State<GatewayContext>) -> Result<Json<Value>, ApiError> {
-    let builtin: Vec<&str> = ["order", "rotate", "weighted", "expiring", "most_left", "cheap", "fast", "usage"].to_vec();
+    let builtin: Vec<&str> = [
+        "order",
+        "rotate",
+        "weighted",
+        "expiring",
+        "most_left",
+        "cheap",
+        "fast",
+        "usage",
+        "pace",
+        "smart",
+    ]
+    .to_vec();
     let discover_state = state.clone();
     let plugins = tokio::task::spawn_blocking(move || discover(&discover_state))
         .await

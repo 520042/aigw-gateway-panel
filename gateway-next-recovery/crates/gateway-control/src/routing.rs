@@ -48,6 +48,12 @@ pub enum Strategy {
     Fast,
     /// The member this gateway used least lately first (`usage`).
     Usage,
+    /// The member with the most allowance left per hour until it renews
+    /// (`pace`), so the least of it is lost at the reset.
+    Pace,
+    /// Quota first (`smart`): the member whose allowance renews soonest among
+    /// those with room, with a near-full account (90%+) held back.
+    Smart,
 }
 
 impl Strategy {
@@ -61,6 +67,8 @@ impl Strategy {
             "cheap" => Some(Self::Cheap),
             "fast" => Some(Self::Fast),
             "usage" => Some(Self::Usage),
+            "pace" => Some(Self::Pace),
+            "smart" => Some(Self::Smart),
             _ => None,
         }
     }
@@ -75,13 +83,18 @@ impl Strategy {
             Self::Cheap => "cheap",
             Self::Fast => "fast",
             Self::Usage => "usage",
+            Self::Pace => "pace",
+            Self::Smart => "smart",
         }
     }
 
     /// Whether the strategy reads allowance readings at all. The console uses
     /// this to decide whether a missing reading is worth explaining.
     pub fn uses_allowance(self) -> bool {
-        matches!(self, Self::Expiring | Self::MostLeft)
+        matches!(
+            self,
+            Self::Expiring | Self::MostLeft | Self::Pace | Self::Smart
+        )
     }
 }
 
@@ -120,6 +133,9 @@ pub struct Seat {
     /// Decayed output tokens this gateway sent through the member lately, from
     /// the `usage` strategy's window. `None` = no usage yet, the lowest weight.
     pub used_weight: Option<f64>,
+    /// Share of the soonest-expiring window left, per hour until it renews
+    /// (`pace`). `None` = no usable deadline or no reading.
+    pub pace: Option<f64>,
 }
 
 /// A seat's recent speed, as the `fast` strategy compares it.
@@ -149,10 +165,22 @@ impl Speed {
 }
 
 impl Seat {
+    /// One near its ceiling is kept for when nothing else can answer: a reading
+    /// at or above 98% used waits behind a 90%+ one, and any 90%+ one waits
+    /// behind everything with room. This is magpie's tiering for Quota first /
+    /// Use before expiry; a reading that is unknown is not near its ceiling.
+    fn tier(&self) -> u8 {
+        match self.used_percent {
+            Some(used) if used >= 98.0 => 2,
+            Some(used) if used >= 90.0 => 1,
+            _ => 0,
+        }
+    }
+
     /// Where the member stands for the allowance-aware strategies.
     ///
     /// Cooldown is deliberately not part of this: it is applied after ordering
-    /// so it holds under every strategy, not just the two that read allowances.
+    /// so it holds under every strategy, not just the ones that read allowances.
     fn band(&self) -> Band {
         match &self.allowance {
             Some(allowance) if allowance.spent => Band::Spent,
@@ -161,7 +189,6 @@ impl Seat {
         }
     }
 }
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Band {
     /// A reading says there is room left.
@@ -290,12 +317,71 @@ fn order_by(strategy: Strategy, seats: &[Seat], cursor: u64) -> Vec<usize> {
                 let (b_known, b_price) = price_key(&seats[*right]);
                 a_known
                     .cmp(&b_known)
-                    .then_with(|| a_price.partial_cmp(&b_price).unwrap_or(std::cmp::Ordering::Equal))
+                    .then_with(|| {
+                        a_price
+                            .partial_cmp(&b_price)
+                            .unwrap_or(std::cmp::Ordering::Equal)
+                    })
                     .then_with(|| left.cmp(right))
             });
             order
         }
         Strategy::Fast => fast_order(seats),
+        Strategy::Pace => {
+            // More allowance left per hour until it renews goes first; a 90%+
+            // member is held back (band 1) and a spent one goes last (band 2);
+            // a member with no pace known sorts after every known one in its
+            // band (band 0), so an unread account is neither preferred nor
+            // benched.
+            let mut order: Vec<usize> = (0..seats.len()).collect();
+            order.sort_by(|left, right| {
+                let a = &seats[*left];
+                let b = &seats[*right];
+                let band = |seat: &Seat| -> u8 {
+                    match seat.band() {
+                        Band::Spent => 2,
+                        _ if seat.tier() > 0 => 1,
+                        _ => 0,
+                    }
+                };
+                band(a)
+                    .cmp(&band(b))
+                    .then_with(|| match (a.pace, b.pace) {
+                        (Some(x), Some(y)) => {
+                            y.partial_cmp(&x).unwrap_or(std::cmp::Ordering::Equal)
+                        }
+                        (Some(_), None) => std::cmp::Ordering::Less,
+                        (None, Some(_)) => std::cmp::Ordering::Greater,
+                        (None, None) => std::cmp::Ordering::Equal,
+                    })
+                    .then_with(|| left.cmp(right))
+            });
+            order
+        }
+        Strategy::Smart => {
+            // Quota first: the member whose allowance renews soonest among those
+            // that have room; a 90%+ reading waits behind those with room, a
+            // spent one last. An unknown reading sits between those with room
+            // and the held-back ones, so it is not mistaken for empty.
+            let mut order: Vec<usize> = (0..seats.len()).collect();
+            order.sort_by(|left, right| {
+                let a = &seats[*left];
+                let b = &seats[*right];
+                let rank = |seat: &Seat| -> (u8, u8) {
+                    match seat.band() {
+                        Band::Spent => (2, 2),
+                        Band::Known if seat.tier() > 0 => (2, seat.tier()),
+                        Band::Known => (0, 0),
+                        Band::Unknown => (1, 0),
+                    }
+                };
+                rank(a)
+                    .cmp(&rank(b))
+                    .then_with(|| expiry_key(a).cmp(&expiry_key(b)))
+                    .then_with(|| left.cmp(right))
+            });
+            order
+        }
         Strategy::Usage => {
             // Least decayed usage first. No usage yet sorts as zero, which is
             // the honest reading: this gateway has sent the member nothing.
@@ -355,13 +441,12 @@ fn fast_order(seats: &[Seat]) -> Vec<usize> {
     };
     let keys: Vec<Option<f64>> = seats
         .iter()
-        .map(|seat| seat.speed.and_then(|speed| speed.comparable_key(median_ttft, median_tps)))
+        .map(|seat| {
+            seat.speed
+                .and_then(|speed| speed.comparable_key(median_ttft, median_tps))
+        })
         .collect();
-    let fastest = keys
-        .iter()
-        .flatten()
-        .cloned()
-        .fold(f64::INFINITY, f64::min);
+    let fastest = keys.iter().flatten().cloned().fold(f64::INFINITY, f64::min);
     if !fastest.is_finite() {
         return (0..seats.len()).collect();
     }
@@ -377,7 +462,12 @@ fn fast_order(seats: &[Seat]) -> Vec<usize> {
         key(*left)
             .0
             .cmp(&key(*right).0)
-            .then_with(|| key(*left).1.partial_cmp(&key(*right).1).unwrap_or(std::cmp::Ordering::Equal))
+            .then_with(|| {
+                key(*left)
+                    .1
+                    .partial_cmp(&key(*right).1)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
             // Inside one band (measured, within 10% of the fastest) keep the
             // listed order; a clearly slower member keeps its measured rank.
             .then_with(|| {
@@ -503,6 +593,7 @@ mod tests {
             price: None,
             speed: None,
             used_weight: None,
+            pace: None,
         }
     }
 
@@ -763,10 +854,12 @@ mod tests {
             Strategy::Cheap,
             Strategy::Fast,
             Strategy::Usage,
+            Strategy::Pace,
+            Strategy::Smart,
         ] {
             assert_eq!(Strategy::parse(strategy.as_str()), Some(strategy));
         }
-        assert_eq!(Strategy::parse("smart"), None, "a name we do not implement");
+        assert_eq!(Strategy::parse("nope"), None, "a name we do not implement");
         assert_eq!(Strategy::parse(""), None);
     }
 
@@ -777,6 +870,8 @@ mod tests {
         assert!(!Strategy::Weighted.uses_allowance());
         assert!(Strategy::Expiring.uses_allowance());
         assert!(Strategy::MostLeft.uses_allowance());
+        assert!(Strategy::Pace.uses_allowance());
+        assert!(Strategy::Smart.uses_allowance());
     }
 
     #[test]
@@ -794,24 +889,53 @@ mod tests {
         let mut tied = vec![seat("x", 1), seat("y", 1)];
         tied[0].price = Some(1.0);
         tied[1].price = Some(1.0);
-        assert_eq!(ids(&tied, &arrange(Strategy::Cheap, &tied, 0, 1)), vec!["x", "y"]);
+        assert_eq!(
+            ids(&tied, &arrange(Strategy::Cheap, &tied, 0, 1)),
+            vec!["x", "y"]
+        );
     }
 
     #[test]
     fn fast_ranks_by_ttft_plus_a_200_token_decode_and_skips_the_unmeasured() {
-        let mut seats = vec![seat("slow", 1), seat("unknown", 1), seat("quick", 1), seat("mid", 1)];
-        seats[0].speed = Some(Speed { ttft_ms: Some(500.0), decode_tps: Some(20.0) }); // 500+10000=10500
-        seats[2].speed = Some(Speed { ttft_ms: Some(100.0), decode_tps: Some(100.0) }); // 100+2000=2100
-        seats[3].speed = Some(Speed { ttft_ms: Some(200.0), decode_tps: Some(50.0) }); // 200+4000=4200
+        let mut seats = vec![
+            seat("slow", 1),
+            seat("unknown", 1),
+            seat("quick", 1),
+            seat("mid", 1),
+        ];
+        seats[0].speed = Some(Speed {
+            ttft_ms: Some(500.0),
+            decode_tps: Some(20.0),
+        }); // 500+10000=10500
+        seats[2].speed = Some(Speed {
+            ttft_ms: Some(100.0),
+            decode_tps: Some(100.0),
+        }); // 100+2000=2100
+        seats[3].speed = Some(Speed {
+            ttft_ms: Some(200.0),
+            decode_tps: Some(50.0),
+        }); // 200+4000=4200
         let order = ids(&seats, &arrange(Strategy::Fast, &seats, 0, 1));
         assert_eq!(order, vec!["quick", "mid", "slow", "unknown"]);
         // A seat within 10% of the fastest keeps its listed order against it.
         let mut near = vec![seat("first", 1), seat("second", 1)];
-        near[0].speed = Some(Speed { ttft_ms: Some(100.0), decode_tps: Some(101.0) }); // 100+1980=2080
-        near[1].speed = Some(Speed { ttft_ms: Some(100.0), decode_tps: Some(100.0) }); // 100+2000=2100
-        assert_eq!(ids(&near, &arrange(Strategy::Fast, &near, 0, 1)), vec!["first", "second"]);
+        near[0].speed = Some(Speed {
+            ttft_ms: Some(100.0),
+            decode_tps: Some(101.0),
+        }); // 100+1980=2080
+        near[1].speed = Some(Speed {
+            ttft_ms: Some(100.0),
+            decode_tps: Some(100.0),
+        }); // 100+2000=2100
+        assert_eq!(
+            ids(&near, &arrange(Strategy::Fast, &near, 0, 1)),
+            vec!["first", "second"]
+        );
         // No measurements at all: the listed order stands.
-        assert_eq!(ids(&seats[..1], &arrange(Strategy::Fast, &seats[..1], 0, 1)), vec!["slow"]);
+        assert_eq!(
+            ids(&seats[..1], &arrange(Strategy::Fast, &seats[..1], 0, 1)),
+            vec!["slow"]
+        );
     }
 
     #[test]
@@ -828,7 +952,75 @@ mod tests {
         let mut tied = vec![seat("a", 1), seat("b", 1)];
         tied[0].used_weight = Some(5.0);
         tied[1].used_weight = Some(5.0);
-        assert_eq!(ids(&tied, &arrange(Strategy::Usage, &tied, 0, 1)), vec!["a", "b"]);
+        assert_eq!(
+            ids(&tied, &arrange(Strategy::Usage, &tied, 0, 1)),
+            vec!["a", "b"]
+        );
+    }
+
+    #[test]
+    fn pace_puts_more_allowance_per_hour_first_and_unknown_last() {
+        let mut seats = vec![seat("slow", 1), seat("unknown", 1), seat("fast", 1)];
+        seats[0].pace = Some(0.1);
+        seats[2].pace = Some(0.5);
+        assert_eq!(
+            ids(&seats, &arrange(Strategy::Pace, &seats, 0, 1)),
+            vec!["fast", "slow", "unknown"]
+        );
+    }
+
+    #[test]
+    fn pace_holds_a_near_full_member_back_until_the_others_cannot_answer() {
+        let mut seats = vec![
+            with_allowance(
+                seat("near", 1),
+                json!([{ "name": "w", "used": 92, "resetsAt": 3_600_000u64 }]),
+            ),
+            with_allowance(
+                seat("room", 1),
+                json!([{ "name": "w", "used": 10, "resetsAt": 3_600_000u64 }]),
+            ),
+        ];
+        seats[0].used_percent = Some(92.0);
+        seats[1].used_percent = Some(10.0);
+        seats[0].pace = Some(8.0);
+        seats[1].pace = Some(0.9);
+        assert_eq!(
+            ids(&seats, &arrange(Strategy::Pace, &seats, 0, 1)),
+            vec!["room", "near"],
+            "a 90%+ member waits behind one with room even with the higher pace"
+        );
+    }
+
+    #[test]
+    fn smart_prefers_the_soonest_renewal_and_tiers_near_full_and_unknown() {
+        let mut seats = vec![
+            with_allowance(
+                seat("near", 1),
+                json!([{ "name": "w", "used": 95, "resetsAt": 3_600_000u64 }]),
+            ),
+            seat("unknown", 1),
+            with_allowance(
+                seat("later", 1),
+                json!([{ "name": "w", "used": 10, "resetsAt": 30 * 86_400_000u64 }]),
+            ),
+            with_allowance(
+                seat("soon", 1),
+                json!([{ "name": "w", "used": 10, "resetsAt": 3 * 3_600_000u64 }]),
+            ),
+            with_allowance(
+                seat("spent", 1),
+                json!([{ "name": "w", "used": 100, "resetsAt": 600_000u64 }]),
+            ),
+        ];
+        seats[0].used_percent = Some(95.0);
+        seats[2].used_percent = Some(10.0);
+        seats[3].used_percent = Some(10.0);
+        seats[4].used_percent = Some(100.0);
+        assert_eq!(
+            ids(&seats, &arrange(Strategy::Smart, &seats, 0, 1)),
+            vec!["soon", "later", "unknown", "near", "spent"]
+        );
     }
 
     #[test]

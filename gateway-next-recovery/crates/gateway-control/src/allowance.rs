@@ -113,6 +113,29 @@ impl Allowance {
     pub fn is_known(&self) -> bool {
         self.left_share.is_some() || self.balance.is_some()
     }
+
+    /// Allowance left per hour until the soonest deadline among the windows that
+    /// still have room: the share left in that window divided by the hours to
+    /// its renewal (or to when its credits lapse, whichever is sooner). `None`
+    /// when no window has a usable deadline or no share can be derived, which
+    /// the `pace` strategy treats as unknown rather than zero.
+    pub fn pace_per_hour(&self, now: u64) -> Option<f64> {
+        let window = self
+            .windows
+            .iter()
+            .filter(|window| window.counts() && !window.credits)
+            .filter(|window| window.left().is_none_or(|left| left > 0.0))
+            .filter_map(|window| window.expires_at().map(|at| (window, at)))
+            .min_by_key(|(_, at)| *at)
+            .map(|(window, _)| window)?;
+        let left = window.left()?;
+        let at = window.expires_at()?;
+        if at <= now {
+            return None;
+        }
+        let hours = ((at - now) as f64) / 3_600_000.0;
+        Some(left / hours)
+    }
 }
 
 /// Turn the package's `auth.usage` answer into a reading.
@@ -974,5 +997,44 @@ mod tests {
         // Callers that already unwrapped `result` still work.
         let reading = parse_usage(&json!({ "windows": [{ "name": "w", "used": 50 }] }), "x", 1);
         assert_eq!(reading.left_share, Some(0.5));
+    }
+
+    #[test]
+    fn pace_per_hour_is_the_left_share_over_the_hours_to_the_sooner_deadline() {
+        let now = 1_700_000_000_000u64;
+        let one_hour = 3_600_000u64;
+        // 20% used of a 1-hour window = 0.8 left over one hour -> 0.8/h.
+        let reading = allowance(json!([{
+            "name": "w", "used": 20, "resetsAt": now + one_hour,
+        }]));
+        let pace = reading.pace_per_hour(now).unwrap();
+        assert!((pace - 0.8).abs() < 1e-9, "pace {pace}");
+    }
+
+    #[test]
+    fn pace_per_hour_uses_the_credit_lapse_when_it_is_sooner() {
+        let now = 1_700_000_000_000u64;
+        let two_hours = 2 * 3_600_000u64;
+        let reading = allowance(json!([{
+            "name": "w", "used": 50,
+            "resetsAt": now + two_hours, "runsOutAt": now + 3_600_000u64,
+        }]));
+        // 0.5 left over the 1-hour lapse -> 0.5/h, not 0.25/h.
+        let pace = reading.pace_per_hour(now).unwrap();
+        assert!((pace - 0.5).abs() < 1e-9, "pace {pace}");
+    }
+
+    #[test]
+    fn pace_per_hour_is_none_without_a_deadline_or_a_share() {
+        let now = 1_700_000_000_000u64;
+        let no_deadline = allowance(json!([{ "name": "w", "used": 20 }]));
+        assert_eq!(no_deadline.pace_per_hour(now), None);
+        let past = allowance(json!([{
+            "name": "w", "used": 20, "resetsAt": now - 1_000u64,
+        }]));
+        assert_eq!(past.pace_per_hour(now), None);
+        let no_share =
+            allowance(json!([{ "name": "w", "credits": true, "resetsAt": now + 3_600_000u64 }]));
+        assert_eq!(no_share.pace_per_hour(now), None);
     }
 }

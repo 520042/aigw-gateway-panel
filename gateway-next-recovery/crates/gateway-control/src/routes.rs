@@ -901,18 +901,20 @@ pub(crate) fn plan_group(
     const SPEED_HALF_LIFE_MS: u64 = 20 * 60 * 1000;
     const USAGE_WINDOW_MS: u64 = 60 * 60 * 1000;
     const USAGE_HALF_LIFE_MS: u64 = 60 * 60 * 1000;
-    let speed_map: std::collections::HashMap<(String, String), gateway_storage::requests::SpeedSample> =
-        if builtin == Some(crate::routing::Strategy::Fast) {
-            state
-                .store
-                .speed_samples(now, SPEED_WINDOW_MS, SPEED_HALF_LIFE_MS)
-                .map_err(ApiError::storage)?
-                .into_iter()
-                .map(|sample| ((sample.source_id.clone(), sample.model.clone()), sample))
-                .collect()
-        } else {
-            std::collections::HashMap::new()
-        };
+    let speed_map: std::collections::HashMap<
+        (String, String),
+        gateway_storage::requests::SpeedSample,
+    > = if builtin == Some(crate::routing::Strategy::Fast) {
+        state
+            .store
+            .speed_samples(now, SPEED_WINDOW_MS, SPEED_HALF_LIFE_MS)
+            .map_err(ApiError::storage)?
+            .into_iter()
+            .map(|sample| ((sample.source_id.clone(), sample.model.clone()), sample))
+            .collect()
+    } else {
+        std::collections::HashMap::new()
+    };
     let usage_map: std::collections::HashMap<(String, String), f64> =
         if builtin == Some(crate::routing::Strategy::Usage) {
             state
@@ -980,9 +982,8 @@ pub(crate) fn plan_group(
             // An output price missing means the comparison is on input alone
             // and the console's cost view already calls that a floor.
             price: if builtin == Some(crate::routing::Strategy::Cheap) {
-                crate::prices::priced_for(state, source_id, model).map(|(price, _)| {
-                    price.base.input + price.base.output.unwrap_or(0.0)
-                })
+                crate::prices::priced_for(state, source_id, model)
+                    .map(|(price, _)| price.base.input + price.base.output.unwrap_or(0.0))
             } else {
                 None
             },
@@ -993,6 +994,16 @@ pub(crate) fn plan_group(
                     decode_tps: sample.decode_tps,
                 }),
             used_weight: usage_map.get(&(source_id.clone(), model.clone())).copied(),
+            // `pace`: share left per hour until the soonest deadline of the
+            // allowance reading; only read when the strategy asks for it.
+            pace: if builtin == Some(crate::routing::Strategy::Pace) {
+                state
+                    .allowances
+                    .get(source_id)
+                    .and_then(|reading| reading.pace_per_hour(now))
+            } else {
+                None
+            },
         });
         connections.push((connection, model.clone()));
     }

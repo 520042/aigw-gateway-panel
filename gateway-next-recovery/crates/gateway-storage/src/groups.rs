@@ -78,6 +78,8 @@ pub const STRATEGIES: &[&str] = &[
     "cheap",
     "fast",
     "usage",
+    "pace",
+    "smart",
     "manual",
 ];
 
