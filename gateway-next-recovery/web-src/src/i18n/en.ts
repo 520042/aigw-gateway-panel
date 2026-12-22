@@ -520,6 +520,7 @@ export const en = {
   keySecurity: 'Tokens are only kept in memory while this message is open. Send them as Bearer credentials to /v1, never as admin tokens.',
   filterActivity: 'Search request ID, model or source',   allStatuses: 'All statuses', noMatches: 'No matching requests',
   clearFilter: 'Clear filters',   streamMode: 'SSE', jsonMode: 'JSON', httpStatus: 'HTTP',
+  activityExportCsv: 'Export CSV', activityExportCsvHint: 'Download the full request log as CSV (every retained row, not only the 200 on this page)',
   activityRetention: 'Showing up to the latest 200 records returned by the gateway; this is not a complete billing ledger.',
   requestDetails: 'Request details',   sourceId: 'Source ID', clientKey: 'Client key ID', showDetails: 'Details',
   resultSection: 'Final result', attemptsSection: 'Actual attempts', skippedSection: 'Candidates never sent', attemptsLoadFailed: 'Attempt history could not be read; the final result above is still authoritative.', skipsLoadFailed: 'Candidate history could not be read; the list of candidates never sent may be incomplete.',

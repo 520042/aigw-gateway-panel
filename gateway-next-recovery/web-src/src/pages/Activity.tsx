@@ -1,5 +1,7 @@
 import { useState } from 'react';
-import { Search } from 'lucide-react';
+import { useMutation } from '@tanstack/react-query';
+import { Download, Search } from 'lucide-react';
+import { api } from '../lib/api';
 import { useProviderConnections, useRequests } from '../lib/queries';
 import { usePreferences } from '../components/Preferences';
 import { statusLabel } from '../i18n';
@@ -35,6 +37,22 @@ export function ActivityPage() {
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
   const [showAll, setShowAll] = useState(false);
+  // The table shows the first 200 rows at most; the CSV is the whole log, which
+  // is the point of exporting. The browser's download path handles the file —
+  // it is a Blob, never a React state string.
+  const exportCsv = useMutation({
+    mutationFn: () => api.requestsCsv(),
+    onSuccess: blob => {
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'requests.csv';
+      document.body.append(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+    },
+  });
   // A hook, not a render-time read: rotating a phone changes the answer without
   // React re-rendering, and the page would keep the desktop cap.
   const narrow = useNarrowLayout();
@@ -49,8 +67,16 @@ export function ActivityPage() {
   // A filter change should not leave the list pinned open from a previous
   // filter's "show all", so any change to the query resets it.
   const hidden = records.length - shown.length;
-  return <div className="page stack"><PageHeading title={t('activity')} description={t('activityDesc')}><RefreshButton refresh={() => { void query.refetch(); void sources.refetch(); }} busy={query.isFetching} /></PageHeading>
+  return <div className="page stack"><PageHeading title={t('activity')} description={t('activityDesc')}>
+    <button type="button" className="button" data-testid="activity-export-csv"
+      disabled={exportCsv.isPending || !query.data?.length}
+      title={t('activityExportCsvHint')} onClick={() => exportCsv.mutate()}>
+      <Download size={15} />{t('activityExportCsv')}
+    </button>
+    <RefreshButton refresh={() => { void query.refetch(); void sources.refetch(); }} busy={query.isFetching} />
+  </PageHeading>
     {query.error && <ErrorNotice error={query.error} retry={() => { void query.refetch(); }} />}
+    {exportCsv.error && <ErrorNotice error={exportCsv.error} />}
     <section className="panel"><div className="filter-bar"><label className="search-field"><Search size={16} /><input aria-label={t('filterActivity')} placeholder={t('filterActivity')} value={search} onChange={event => { setSearch(event.target.value); setShowAll(false); }} /></label>
       <select aria-label={t('status')} value={status} onChange={event => { setStatus(event.target.value); setShowAll(false); }}><option value="">{t('allStatuses')}</option>{statuses.map(value => <option key={value} value={value}>{sanitize(statusLabel(value, t))}</option>)}</select></div>
       {query.isPending ? <Loading /> : records.length ? <>
