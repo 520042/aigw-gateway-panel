@@ -136,6 +136,23 @@ Three traps are pinned in this script:
 - **jsdom has no `DataTransfer`** — the unit tests stub it, this script uses the
   real one Chrome provides.
 
+## ui-group-editor-sections.mjs
+
+`ADMIN_TOKEN=<token> BASE=http://127.0.0.1:18815 GROUP=steady SHOTS=<dir> \
+  [WIDTH=1440] node scripts/ui-group-editor-sections.mjs` clips **one image per
+block** of a group row instead of one tall page shot: the found-group header and
+first found row, the closed header, the members block head and body, a single
+member row, the add-model row, the advanced summary, the action row, then each
+advanced sub-section (affinity, patterns, nested, accounts, keys, rules), the
+whole advanced block, and the row footer. `captureBeyondViewport` plus a clip in
+page coordinates means a scrolled block is captured whole.
+
+Why it exists: a whole-page screenshot at 1440 hides the things that actually
+broke here — a `<button>` in a column flex block stretched to 1086px and read as
+a submit bar, a `▸` glyph at 11px disappeared into the background, and long
+provider ids wrapped into rows of three different heights. Each of those is
+invisible at page scale and obvious at block scale.
+
 ## ui-group-editor-shot.mjs
 
 `ADMIN_TOKEN=<token> BASE=http://127.0.0.1:18815 GROUP=steady SHOTS=<dir> \

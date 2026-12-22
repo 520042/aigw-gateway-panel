@@ -12,6 +12,31 @@
 
 ---
 
+## 2026-12-22（逐段截图复查：修掉 5 处只有放大才看得见的排版问题）
+
+- **怎么发现的**：用户问「你是不是又忘了每一段截图检查了」。确实漏了——前面几轮只截了整页折叠/展开三态，没有按**区块**逐个看。补了一轮逐段截图（`scripts/ui-group-editor-sections.mjs`，14 张，每张按元素边界裁剪），问题立刻暴出来：
+  1. **「+ 加一条规则」被拉成 1086px 的整行按钮**：`.group-sub` 是 column flex，按钮默认 `align-self: stretch`，看起来像个表单提交条。
+  2. **成员行模型名与来源之间一大片空档**：`.mono { flex: 1 1 auto }` 吃满剩余宽度，把来源推到最右，一行读成两列。
+  3. **折叠箭头看不见**：`▸` 用 10px muted 字符渲染成一个点，整行读成静态标题而不是可点控件。
+  4. **账号/访问密钥列表高低不齐**：`cloudflare-workers-ai`、`doubao-work-direct`、`opencode-zen-free` 这类长 provider id 换行，一行 1 行、一行 2 行。
+  5. **列表容器没有边界**：`--surface-subtle` 与块底色太接近，34 个复选框漂在块里。
+- **改了什么**（纯 CSS，四个文件里只有 `features.css` 动了）：
+  - `.group-block-body > .button, .group-sub > .button { align-self: flex-start; }` —— 按钮不再被拉伸。
+  - `.group-members li .mono` 从 `flex: 1 1 auto` 改 `flex: 0 1 auto; min-width: 6ch`，删除按钮用既有的 `margin-left: auto` 吃掉空档。
+  - 折叠指示器改成 **CSS 三角**（`border-left` 5px）而不是字符：`▸` 在两个网络字体里都渲染成虚点；summary 同时加 `padding/margin + border-radius`，hover 有底色，整行都是可点区。
+  - `.group-scope-item { white-space: nowrap; overflow: hidden }`，名称 `flex: 1 1 auto` + ellipsis、provider 列 `flex: 0 1 42%` 右对齐；列宽 250 → 280px（1440 下 4 列变 3 列，换行消失）。
+  - `.group-scope-list` 加 `box-shadow: inset 0 0 0 1px var(--border)`，把 34 个复选框圈成一个区域。
+- **证据**：
+  - 逐段截图前后对比：`advanced-rules` 从整行按钮变左对齐小按钮；`member-row` 的空档消失（名称与来源相邻）；`advanced-accounts` 从 4 列参差变 3 列整齐；`advanced-summary` 从一行灰字变带三角的浅底条。
+  - `vitest run` **290 项全绿**；`ui-audit --width 390` 与 `--width 1440` 均 PASS；`ui-member-drag-check` 仍通过（`arrowButtons: 0`、`groupRowArrows: 0`、两次拖拽均生效、`errors: []`）。
+  - 新增 `scripts/ui-group-editor-sections.mjs`（14 张分区截图）并写进 `scripts/README.md`，以后再改这块直接跑它，不再靠一张整页图。
+- **剩余（看到了但本轮没动，属于既有组件）**：
+  - 组头右侧 `InlineStrategy` 的下拉、成员头像叠层、选择模式复选框挤在同一行末尾，层级偏乱——那是闭合行控件，不属于本次编辑区分层。
+  - 自动发现组行右侧的 `entity-switch` 渲染成一个紫色方块勾选，与页面其它开关样式不一致。
+  - 访问密钥列表里 label 本身有重复项（`port-smoke` / `dbg` 各出现两次），属于数据而非样式。
+
+---
+
 ## 2026-12-22（组行 ↑↓ 同样撤掉：拖拽手柄成为列表唯一排序入口）
 
 - **需求**：成员行的箭头撤掉后，用户接着说「不止成员行，我的组↑↓ 也需要撤掉」。组头一行已经承载组名、`group/<name>`、自动/已关闭徽章、成员数、成员摘要行，右侧还有头像叠层和选择框，再放两个竖排小箭头纯属占位。
