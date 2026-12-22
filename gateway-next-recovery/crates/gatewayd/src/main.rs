@@ -224,6 +224,7 @@ async fn main() -> anyhow::Result<()> {
         providers: Arc::new(providers),
         allowances: Arc::default(),
         routing_cursors: Arc::default(),
+        progress: Arc::default(),
     };
     // G6: prune the auto-collected `free` group to connection members once at
     // startup. Legacy `src_...` members are retained as rows only until this

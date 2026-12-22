@@ -46,6 +46,7 @@ pub mod provider_timer;
 // Tests assert against the real answer rather than a hardcoded `false`; the
 // module stays private, the one fact they need is re-exported.
 pub use provider_host::host_available;
+pub mod progress;
 pub mod reqlog;
 pub mod request_csv;
 mod response_fields;
@@ -137,6 +138,10 @@ pub struct GatewayContext {
     /// a restart starting from the first member is correct behaviour, not a loss.
     /// Persisting it would need a write on every request for no observable gain.
     pub routing_cursors: Arc<std::sync::Mutex<std::collections::HashMap<String, u64>>>,
+    /// Live request progress: who is running, what just finished. Published by
+    /// `Journal::started`/`finished`, consumed by the `/api/v1/requests/stream`
+    /// SSE endpoint. In memory only — a restart has nothing to replay.
+    pub progress: Arc<progress::ProgressHub>,
 }
 
 impl GatewayContext {
@@ -456,6 +461,7 @@ pub fn router(state: GatewayContext) -> Router {
         .route("/api/v1/keys/:id/rotate", post(keys::rotate))
         .route("/api/v1/requests", get(requests))
         .route("/api/v1/requests/export.csv", get(requests_export_csv))
+        .route("/api/v1/requests/stream", get(request_stream))
         .route("/api/v1/requests/:id/attempts", get(request_attempts))
         .route("/api/v1/requests/:id/skips", get(request_skips))
         .route("/api/v1/insights", get(insights::insights))
@@ -625,6 +631,86 @@ async fn requests_export_csv(
             ),
         ],
         body,
+    )
+        .into_response())
+}
+
+/// Live request progress over Server-Sent Events: one `update` event per
+/// change, each carrying the whole snapshot (running requests, the last
+/// completed ones, process counters). Snapshots rather than deltas so a
+/// reconnect or a slow reader cannot drift; a comment heartbeat every 15s keeps
+/// middleboxes from closing the connection while the gateway is idle.
+///
+/// The admin token is checked by the `/api/` middleware before this handler
+/// runs. A browser cannot attach a header to `EventSource`, so the console
+/// reads this with `fetch` + a stream reader instead of `EventSource`.
+async fn request_stream(
+    State(state): State<GatewayContext>,
+) -> Result<Response, ApiError> {
+    use futures_util::StreamExt;
+    let counters = (
+        state.metrics.requests_total.load(std::sync::atomic::Ordering::Relaxed),
+        state.metrics.requests_failed.load(std::sync::atomic::Ordering::Relaxed),
+        state.metrics.requests_cancelled.load(std::sync::atomic::Ordering::Relaxed),
+    );
+    let (first, updates) = state.progress.subscribe(counters);
+    let first_event = format!(
+        "event: update\ndata: {}\n\n",
+        serde_json::to_string(&first).unwrap_or_else(|_| "{}".into())
+    );
+    // The first frame is the snapshot as of connecting; then every change.
+    // `BroadcastStream` turns a lag into an error item; the snapshot is
+    // self-contained, so on a lag we re-read the live state rather than
+    // disconnect a slow console.
+    let updates_state = state.clone();
+    let counter_stream = tokio_stream::wrappers::BroadcastStream::new(updates).map(
+        move |item| {
+            let snapshot = match item {
+                Ok(snapshot) => snapshot,
+                Err(tokio_stream::wrappers::errors::BroadcastStreamRecvError::Lagged(_)) => {
+                    let counters = (
+                        updates_state
+                            .metrics
+                            .requests_total
+                            .load(std::sync::atomic::Ordering::Relaxed),
+                        updates_state
+                            .metrics
+                            .requests_failed
+                            .load(std::sync::atomic::Ordering::Relaxed),
+                        updates_state
+                            .metrics
+                            .requests_cancelled
+                            .load(std::sync::atomic::Ordering::Relaxed),
+                    );
+                    updates_state.progress.snapshot(counters)
+                }
+            };
+            Ok::<_, std::convert::Infallible>(axum::body::Bytes::from(format!(
+                "event: update\ndata: {}\n\n",
+                serde_json::to_string(&snapshot).unwrap_or_else(|_| "{}".into())
+            )))
+        },
+    );
+    let heartbeat = tokio_stream::wrappers::IntervalStream::new({
+        let mut interval = tokio::time::interval(std::time::Duration::from_secs(15));
+        interval.tick().await; // the first tick is immediate; drop it
+        interval
+    })
+    .map(|_| Ok::<_, std::convert::Infallible>(axum::body::Bytes::from_static(b": heartbeat\n\n")));
+    let body = futures_util::stream::once(async move {
+        Ok::<_, std::convert::Infallible>(axum::body::Bytes::from(first_event))
+    })
+    .chain(tokio_stream::StreamExt::merge(counter_stream, heartbeat));
+    Ok((
+        [
+            (header::CONTENT_TYPE, "text/event-stream; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-cache"),
+            (
+                header::HeaderName::from_static("x-accel-buffering"),
+                "no",
+            ),
+        ],
+        axum::body::Body::from_stream(body),
     )
         .into_response())
 }

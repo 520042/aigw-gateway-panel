@@ -45,4 +45,5 @@ toml_edit = "0.22.27"
 
 [dev-dependencies]
 tempfile.workspace = true
+http-body-util = "0.1"
 tower = { version = "0.5", features = ["util"] }
