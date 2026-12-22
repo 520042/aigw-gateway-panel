@@ -135,6 +135,17 @@ Three traps are pinned in this script:
 - **jsdom has no `DataTransfer`** — the unit tests stub it, this script uses the
   real one Chrome provides.
 
+## ui-group-editor-shot.mjs
+
+`ADMIN_TOKEN=<token> BASE=http://127.0.0.1:18815 GROUP=steady SHOTS=<dir> \
+  node scripts/ui-group-editor-shot.mjs` opens one group's editor, screenshots it
+folded, with the advanced block expanded, and at 390 wide, and prints the numbers
+that make the layout claim checkable: `editorHeight`, `rowHeight`,
+`advancedOpen`, `advancedSummary`, `descriptionInput`, and
+`controlsVisible`/`controlsTotal`. The last pair is the point of the fold: the
+advanced controls stay in the DOM (so tests and `ui-crawl` still reach them) but
+are not on screen until the summary is clicked — 5 of 61 on a three-member group.
+
 ## Third migration batch (2026-12-18, night)
 
 All API-level integration scripts now run against Provider connections; none

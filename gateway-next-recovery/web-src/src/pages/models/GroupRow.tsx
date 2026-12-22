@@ -270,25 +270,22 @@ function StrategySelect({ value, onChange, saving, name, allowManual }: {
   const pluginStrategies = catalogue.data?.plugins ?? [];
   const options = allowManual ? STRATEGIES : STRATEGIES.filter(item => item.value !== 'manual');
   const current = STRATEGIES.find(item => item.value === value);
-  const currentLabel = current ? t(current.label) : value;
   const currentHint = current ? t(current.hint) : t('strategyPluginHint');
-  return <div className="group-strategy">
-    <label className="field field-inline">
-      <span>{t('groupStrategy')}</span>
-      <select value={value} disabled={saving}
-        aria-label={t('groupStrategy')}
-        title={currentHint}
-        data-testid={`group-strategy-${name}`}
-        onChange={event => onChange(event.target.value as RouteStrategy)}>
-        {options.map(item => <option key={item.value} value={item.value}>{t(item.label)}</option>)}
-        {pluginStrategies.length > 0 && <optgroup label={t('strategyPluginGroup')}>
-          {pluginStrategies.map(item => <option key={item.id} value={item.id}>{item.id}</option>)}
-        </optgroup>}
-        {!current && !pluginStrategies.some(item => item.id === value) &&
-          <option value={value}>{value}</option>}
-      </select>
-    </label>
-    <span className="hint">{currentHint} · {currentLabel}</span>
+  return <div className="group-strategy group-field-row">
+    <span className="group-field-label">{t('groupStrategy')}</span>
+    <select value={value} disabled={saving}
+      aria-label={t('groupStrategy')}
+      title={currentHint}
+      data-testid={`group-strategy-${name}`}
+      onChange={event => onChange(event.target.value as RouteStrategy)}>
+      {options.map(item => <option key={item.value} value={item.value}>{t(item.label)}</option>)}
+      {pluginStrategies.length > 0 && <optgroup label={t('strategyPluginGroup')}>
+        {pluginStrategies.map(item => <option key={item.id} value={item.id}>{item.id}</option>)}
+      </optgroup>}
+      {!current && !pluginStrategies.some(item => item.id === value) &&
+        <option value={value}>{value}</option>}
+    </select>
+    <span className="hint">{currentHint}</span>
   </div>;
 }
 
@@ -325,9 +322,10 @@ function NestedGroups({ draft, onChange, groups, saving }: {
       nested: draft.nested.map((entry, at) => at === index ? { ...entry, weight } : entry),
     });
   };
-  return <div className="group-patterns" data-testid="group-nested">
-    <div className="group-patterns-head">
-      <span>{t('groupNested')}</span>
+  return <section className="group-sub" data-testid="group-nested">
+    <div className="group-sub-head">
+      <h5>{t('groupNested')}</h5>
+      {!!draft.nested.length && <Badge tone="neutral">{draft.nested.length}</Badge>}
       <span className="hint">{t('groupNestedHint')}</span>
     </div>
     {draft.nested.length > 0 && <ul className="group-pattern-list">
@@ -364,7 +362,7 @@ function NestedGroups({ draft, onChange, groups, saving }: {
         }}>{t('groupNestedAdd')}</button>
       <span className="hint">{t('groupNestedExamples')}</span>
     </div>
-  </div>;
+  </section>;
 }
 
 /** The one member a manual group sends every request to. */
@@ -378,10 +376,11 @@ function ManualPick({ draft, onChange, connections, saving }: {
   const nameOf = (id: string) => connections.find(connection => connection.id === id)?.display_name ?? id;
   const index = draft.members.findIndex(member =>
     draft.picked?.source_id === member.source_id && draft.picked?.model === member.model);
-  return <label className="field field-inline">
-    <span>{t('groupManualPick')}</span>
+  return <div className="group-field-row">
+    <span className="group-field-label">{t('groupManualPick')}</span>
     <select value={index >= 0 ? String(index) : ''} disabled={saving || !draft.members.length}
       data-testid="group-manual-pick"
+      aria-label={t('groupManualPick')} title={t('groupManualPickHint')}
       onChange={event => {
         const member = draft.members[Number(event.target.value)];
         if (!member) return;
@@ -393,7 +392,7 @@ function ManualPick({ draft, onChange, connections, saving }: {
       </option>)}
     </select>
     <span className="hint">{t('groupManualPickHint')}</span>
-  </label>;
+  </div>;
 }
 
 function AffinitySelect({ draft, onChange, saving }: {
@@ -407,16 +406,17 @@ function AffinitySelect({ draft, onChange, saving }: {
     session: 'affinitySessionHint',
     strict: 'affinityStrictHint',
   };
-  return <label className="field field-inline">
-    <span>{t('groupAffinity')}</span>
+  return <div className="group-field-row">
+    <span className="group-field-label">{t('groupAffinity')}</span>
     <select value={draft.affinity} disabled={saving} data-testid="group-affinity"
+      aria-label={t('groupAffinity')} title={t(hints[draft.affinity])}
       onChange={event => onChange({ ...draft, affinity: event.target.value as GroupAffinity })}>
       <option value="off">{t('affinityOff')}</option>
       <option value="session">{t('affinitySession')}</option>
       <option value="strict">{t('affinityStrict')}</option>
     </select>
     <span className="hint">{t(hints[draft.affinity])}</span>
-  </label>;
+  </div>;
 }
 
 /** A list of checkboxes over connections, with the chosen ids kept in order. */
@@ -437,10 +437,14 @@ function AccountScope({ draft, onChange, connections, saving }: {
     ...draft,
     accounts: on ? [...draft.accounts, id] : draft.accounts.filter(entry => entry !== id),
   });
-  return <details className="group-scope" data-testid="group-accounts">
-    <summary>{t('groupAccounts', { count: draft.accounts.length })}</summary>
-    <p className="hint">{t('groupAccountsHint')}</p>
-    {!draft.accounts.length && <p className="hint">{t('groupAccountsAny')}</p>}
+  return <section className="group-sub" data-testid="group-accounts">
+    <div className="group-sub-head">
+      <h5>{t('groupAccountsTitle')}</h5>
+      <Badge tone={draft.accounts.length ? 'accent' : 'neutral'}>{draft.accounts.length}</Badge>
+      <span className="hint" title={t('groupAccountsHint')}>
+        {draft.accounts.length ? t('groupAccountsHint') : t('groupAccountsAny')}
+      </span>
+    </div>
     <input value={filter} onChange={event => setFilter(event.target.value)}
       placeholder={t('groupScopeFilter')} aria-label={t('groupScopeFilter')}
       className="group-scope-filter" data-testid="group-accounts-filter" />
@@ -462,7 +466,7 @@ function AccountScope({ draft, onChange, connections, saving }: {
         {t('groupScopeClearStale')}
       </button>
     </p>}
-  </details>;
+  </section>;
 }
 
 /** The gateway keys allowed to call this group; none means any key. */
@@ -479,10 +483,14 @@ function KeyScope({ draft, onChange, saving }: {
     ...draft,
     keys: on ? [...draft.keys, id] : draft.keys.filter(entry => entry !== id),
   });
-  return <details className="group-scope" data-testid="group-keys">
-    <summary>{t('groupKeys', { count: draft.keys.length })}</summary>
-    <p className="hint">{t('groupKeysHint')}</p>
-    {!draft.keys.length && <p className="hint">{t('groupKeysAny')}</p>}
+  return <section className="group-sub" data-testid="group-keys">
+    <div className="group-sub-head">
+      <h5>{t('groupKeysTitle')}</h5>
+      <Badge tone={draft.keys.length ? 'accent' : 'neutral'}>{draft.keys.length}</Badge>
+      <span className="hint" title={t('groupKeysHint')}>
+        {draft.keys.length ? t('groupKeysHint') : t('groupKeysAny')}
+      </span>
+    </div>
     {keys.isPending ? <Loading /> : list.length === 0
       ? <p className="hint">{t('groupKeysNone')}</p>
       : <div className="group-scope-list">
@@ -494,7 +502,7 @@ function KeyScope({ draft, onChange, saving }: {
           <span className="hint mono">{sanitize(key.prefix)}…</span>
         </label>)}
       </div>}
-  </details>;
+  </section>;
 }
 
 /** Parse the comma-separated agent field into the labels the server stores. */
@@ -556,9 +564,10 @@ function RulesEditor({ draft, onChange, connections, saving }: {
       }],
     });
   };
-  return <div className="group-rules" data-testid="group-rules">
-    <div className="group-patterns-head">
-      <span>{t('groupRules')}</span>
+  return <section className="group-sub" data-testid="group-rules">
+    <div className="group-sub-head">
+      <h5>{t('groupRulesTitle')}</h5>
+      {!!draft.rules.length && <Badge tone="neutral">{draft.rules.length}</Badge>}
       <span className="hint">{t('groupRulesHint')}</span>
     </div>
     {draft.strategy === 'manual' && <p className="hint hint-warn">{t('groupRulesManual')}</p>}
@@ -650,7 +659,7 @@ function RulesEditor({ draft, onChange, connections, saving }: {
       data-testid="group-rule-add" onClick={add}>
       <Plus size={12} />{t('groupRuleAdd')}
     </button>
-  </div>;
+  </section>;
 }
 
 function MemberList({ draft, onChange, connections, saving }: {
@@ -806,6 +815,16 @@ function EditorBody({
     : draft.members.length === 0 && draft.patterns.length > 0 && draft.nested.length === 0
       ? t('groupPatternOnlyWarning')
       : null;
+  // The closed summary of the advanced block: what is actually configured, so
+  // folding it away cannot hide a scope or a rule that is still in force.
+  const advancedItems = [
+    draft.affinity !== 'off' ? t('groupAffinity') : '',
+    draft.patterns.length ? `${t('groupPatterns')} ×${draft.patterns.length}` : '',
+    draft.nested.length ? `${t('groupNested')} ×${draft.nested.length}` : '',
+    draft.accounts.length ? `${t('groupAccountsTitle')} ×${draft.accounts.length}` : '',
+    draft.keys.length ? `${t('groupKeysTitle')} ×${draft.keys.length}` : '',
+    draft.rules.length ? `${t('groupRulesTitle')} ×${draft.rules.length}` : '',
+  ].filter(Boolean);
   return <div className="group-editor">
     {isNew && <label className="field">
       <span>{t('groupName')}</span>
@@ -813,77 +832,101 @@ function EditorBody({
         placeholder={t('groupNamePlaceholder')}
         onChange={event => onChange({ ...draft, name: event.target.value })} />
     </label>}
-    <label className="field">
-      <span>{t('groupDescription')}</span>
-      <input value={draft.description} maxLength={256} data-testid="group-description-input"
-        placeholder={t('groupDescriptionPlaceholder')}
-        onChange={event => onChange({ ...draft, description: event.target.value })} />
-    </label>
-    <StrategySelect value={draft.strategy} saving={saving} name={editorName}
-      allowManual={editorName !== 'free'}
-      onChange={strategy => onChange({ ...draft, strategy })} />
-    {draft.strategy === 'manual' && <ManualPick draft={draft} onChange={onChange}
-      connections={connections} saving={saving} />}
-    <AffinitySelect draft={draft} onChange={onChange} saving={saving} />
-    {headerNote && <p className="hint hint-warn">{headerNote}</p>}
-    <MemberList draft={draft} onChange={onChange} connections={connections} saving={saving} />
-    <div className="group-add">
-      <ModelPicker catalogue={catalogue} disabled={saving}
-        isMember={(sourceId, model) => memberPairs.has(`${sourceId}:${model}`)}
-        onPick={(sourceId, model) => onChange({
-          ...draft,
-          members: [...draft.members, { source_id: sourceId, model, weight: 1 }],
-        })} />
-      <span className="hint">{t('groupAddModelHint')}</span>
-    </div>
 
-    {/* A pattern member covers models this machine publishes later, which is why
-        it is stored as text and expanded at request time. */}
-    <div className="group-patterns" data-testid="group-patterns">
-      <div className="group-patterns-head">
-        <span>{t('groupPatterns')}</span>
-        <span className="hint">{t('groupPatternsHint')}</span>
+    {/* What a group is edited for: which members serve it, in what order. The
+        strategy sits here because it decides what the order means; everything
+        else is folded away below. */}
+    <section className="group-block" data-testid="group-block-members">
+      <div className="group-block-head">
+        <h4>{t('groupBlockMembers')}</h4>
+        <Badge tone={draft.members.length ? 'neutral' : 'warning'}>{draft.members.length}</Badge>
+        <span className="hint">{t('groupBlockMembersHint')}</span>
       </div>
-      {draft.patterns.length > 0 && <ul className="group-pattern-list">
-        {draft.patterns.map((entry, index) => <li key={entry.pattern}>
-          <code>{sanitize(entry.pattern)}</code>
-          {draft.strategy === 'weighted' && <span className="hint">×{entry.weight}</span>}
-          <button type="button" className="icon-button button-danger" aria-label={t('groupPatternRemove')}
-            disabled={saving} data-testid={`group-pattern-remove-${index}`}
-            onClick={() => onChange({
+      <div className="group-block-body">
+        <StrategySelect value={draft.strategy} saving={saving} name={editorName}
+          allowManual={editorName !== 'free'}
+          onChange={strategy => onChange({ ...draft, strategy })} />
+        {draft.strategy === 'manual' && <ManualPick draft={draft} onChange={onChange}
+          connections={connections} saving={saving} />}
+        {headerNote && <p className="hint hint-warn">{headerNote}</p>}
+        <MemberList draft={draft} onChange={onChange} connections={connections} saving={saving} />
+        <div className="group-add">
+          <ModelPicker catalogue={catalogue} disabled={saving}
+            isMember={(sourceId, model) => memberPairs.has(`${sourceId}:${model}`)}
+            onPick={(sourceId, model) => onChange({
               ...draft,
-              patterns: draft.patterns.filter((_, at) => at !== index),
-            })}><Trash2 size={12} /></button>
-        </li>)}
-      </ul>}
-      <div className="group-add">
-        <input value={patternInput} maxLength={256} disabled={saving}
-          placeholder={t('groupPatternPlaceholder')}
-          aria-label={t('groupPatterns')}
-          data-testid="group-pattern-input"
-          onChange={event => setPatternInput(event.target.value)}
-          onKeyDown={event => {
-            if (event.key !== 'Enter') return;
-            event.preventDefault();
-            const value = patternInput.trim();
-            if (!value || patternError) return;
-            onChange({ ...draft, patterns: [...draft.patterns, { pattern: value, weight: 1 }] });
-            setPatternInput('');
-          }} />
-        <button type="button" className="button button-small" disabled={saving || !patternInput.trim() || !!patternError}
-          data-testid="group-pattern-add"
-          onClick={() => {
-            const value = patternInput.trim();
-            onChange({ ...draft, patterns: [...draft.patterns, { pattern: value, weight: 1 }] });
-            setPatternInput('');
-          }}>{t('groupPatternAdd')}</button>
-        <span className="hint">{patternError ?? t('groupPatternExamples')}</span>
+              members: [...draft.members, { source_id: sourceId, model, weight: 1 }],
+            })} />
+          <span className="hint">{t('groupAddModelHint')}</span>
+        </div>
       </div>
-    </div>
-    <NestedGroups draft={draft} onChange={onChange} groups={groups} saving={saving} />
-    <AccountScope draft={draft} onChange={onChange} connections={connections} saving={saving} />
-    <KeyScope draft={draft} onChange={onChange} saving={saving} />
-    <RulesEditor draft={draft} onChange={onChange} connections={connections} saving={saving} />
+    </section>
+
+    {/* Folded by default: a group is usually just members in an order, and five
+        always-open blocks turned one row into a page of scroll. `<details>` keeps
+        every control in the DOM, so the crawl and the tests still reach them. */}
+    <details className="group-block group-block-advanced" data-testid="group-advanced">
+      <summary className="group-block-head">
+        <h4>{t('groupBlockAdvanced')}</h4>
+        <span className="hint">{advancedItems.length
+          ? t('groupAdvancedConfigured', { list: advancedItems.join(' · ') })
+          : t('groupAdvancedNone')}</span>
+      </summary>
+      <div className="group-block-body">
+        <AffinitySelect draft={draft} onChange={onChange} saving={saving} />
+
+        {/* A pattern member covers models this machine publishes later, which is
+            why it is stored as text and expanded at request time. */}
+        <section className="group-sub" data-testid="group-patterns">
+          <div className="group-sub-head">
+            <h5>{t('groupPatterns')}</h5>
+            {!!draft.patterns.length && <Badge tone="neutral">{draft.patterns.length}</Badge>}
+            <span className="hint">{t('groupPatternsHint')}</span>
+          </div>
+          {draft.patterns.length > 0 && <ul className="group-pattern-list">
+            {draft.patterns.map((entry, index) => <li key={entry.pattern}>
+              <code>{sanitize(entry.pattern)}</code>
+              {draft.strategy === 'weighted' && <span className="hint">×{entry.weight}</span>}
+              <button type="button" className="icon-button button-danger" aria-label={t('groupPatternRemove')}
+                disabled={saving} data-testid={`group-pattern-remove-${index}`}
+                onClick={() => onChange({
+                  ...draft,
+                  patterns: draft.patterns.filter((_, at) => at !== index),
+                })}><Trash2 size={12} /></button>
+            </li>)}
+          </ul>}
+          <div className="group-add">
+            <input value={patternInput} maxLength={256} disabled={saving}
+              placeholder={t('groupPatternPlaceholder')}
+              aria-label={t('groupPatterns')}
+              data-testid="group-pattern-input"
+              onChange={event => setPatternInput(event.target.value)}
+              onKeyDown={event => {
+                if (event.key !== 'Enter') return;
+                event.preventDefault();
+                const value = patternInput.trim();
+                if (!value || patternError) return;
+                onChange({ ...draft, patterns: [...draft.patterns, { pattern: value, weight: 1 }] });
+                setPatternInput('');
+              }} />
+            <button type="button" className="button button-small" disabled={saving || !patternInput.trim() || !!patternError}
+              data-testid="group-pattern-add"
+              onClick={() => {
+                const value = patternInput.trim();
+                onChange({ ...draft, patterns: [...draft.patterns, { pattern: value, weight: 1 }] });
+                setPatternInput('');
+              }}>{t('groupPatternAdd')}</button>
+            <span className="hint">{patternError ?? t('groupPatternExamples')}</span>
+          </div>
+        </section>
+
+        <NestedGroups draft={draft} onChange={onChange} groups={groups} saving={saving} />
+        <AccountScope draft={draft} onChange={onChange} connections={connections} saving={saving} />
+        <KeyScope draft={draft} onChange={onChange} saving={saving} />
+        <RulesEditor draft={draft} onChange={onChange} connections={connections} saving={saving} />
+      </div>
+    </details>
+
     {planGroup && (dirty ? <p className="hint">{t('groupPlanDirty')}</p>
       : <PlanPanel group={planGroup} open connections={connections} />)}
     <div className="group-actions">
