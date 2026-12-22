@@ -75,6 +75,9 @@ pub const STRATEGIES: &[&str] = &[
     "weighted",
     "expiring",
     "most_left",
+    "cheap",
+    "fast",
+    "usage",
     "manual",
 ];
 

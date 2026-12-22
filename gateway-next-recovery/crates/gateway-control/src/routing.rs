@@ -42,6 +42,12 @@ pub enum Strategy {
     Expiring,
     /// The member with the most of its allowance left first.
     MostLeft,
+    /// The cheapest member by list price first (`cheap`).
+    Cheap,
+    /// The fastest member lately first (`fast`).
+    Fast,
+    /// The member this gateway used least lately first (`usage`).
+    Usage,
 }
 
 impl Strategy {
@@ -52,6 +58,9 @@ impl Strategy {
             "weighted" => Some(Self::Weighted),
             "expiring" => Some(Self::Expiring),
             "most_left" => Some(Self::MostLeft),
+            "cheap" => Some(Self::Cheap),
+            "fast" => Some(Self::Fast),
+            "usage" => Some(Self::Usage),
             _ => None,
         }
     }
@@ -63,6 +72,9 @@ impl Strategy {
             Self::Weighted => "weighted",
             Self::Expiring => "expiring",
             Self::MostLeft => "most_left",
+            Self::Cheap => "cheap",
+            Self::Fast => "fast",
+            Self::Usage => "usage",
         }
     }
 
@@ -98,6 +110,42 @@ pub struct Seat {
     /// of the same meaning: a strategy compares it to a ceiling. `None` is
     /// unknown, never 0.
     pub used_percent: Option<f64>,
+    /// List price of the model at this connection, `input + output` per million
+    /// tokens in US$ (the shape magpie compares for `cheap`). `None` = no price
+    /// known, which sorts after every known price.
+    pub price: Option<f64>,
+    /// Recent measured speed, `None` when the member has no streamed sample in
+    /// the window (never a guessed 0).
+    pub speed: Option<Speed>,
+    /// Decayed output tokens this gateway sent through the member lately, from
+    /// the `usage` strategy's window. `None` = no usage yet, the lowest weight.
+    pub used_weight: Option<f64>,
+}
+
+/// A seat's recent speed, as the `fast` strategy compares it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Speed {
+    /// Weighted mean time to first token, milliseconds.
+    pub ttft_ms: Option<f64>,
+    /// Weighted mean decode speed, output tokens per second.
+    pub decode_tps: Option<f64>,
+}
+
+impl Speed {
+    /// The single number `fast` sorts by: the wait to the first token plus the
+    /// time to decode a 200-token answer at this member's speed.
+    ///
+    /// A seat measured for only one of the two uses the other seats' median for
+    /// the missing half, so a member missing TTFT is not silently ranked as
+    /// zero-wait. With neither measured it cannot join the ordering.
+    pub fn comparable_key(&self, median_ttft: f64, median_tps: f64) -> Option<f64> {
+        let ttft = self.ttft_ms.unwrap_or(median_ttft);
+        let tps = self.decode_tps.unwrap_or(median_tps);
+        if !ttft.is_finite() || ttft < 0.0 || !tps.is_finite() || tps <= 0.0 {
+            return None;
+        }
+        Some(ttft + 200.0 / tps * 1000.0)
+    }
 }
 
 impl Seat {
@@ -233,7 +281,117 @@ fn order_by(strategy: Strategy, seats: &[Seat], cursor: u64) -> Vec<usize> {
             });
             order
         }
+        Strategy::Cheap => {
+            // Cheapest list price first; no known price sorts after every known
+            // one (never as free). Ties keep the listed order.
+            let mut order: Vec<usize> = (0..seats.len()).collect();
+            order.sort_by(|left, right| {
+                let (a_known, a_price) = price_key(&seats[*left]);
+                let (b_known, b_price) = price_key(&seats[*right]);
+                a_known
+                    .cmp(&b_known)
+                    .then_with(|| a_price.partial_cmp(&b_price).unwrap_or(std::cmp::Ordering::Equal))
+                    .then_with(|| left.cmp(right))
+            });
+            order
+        }
+        Strategy::Fast => fast_order(seats),
+        Strategy::Usage => {
+            // Least decayed usage first. No usage yet sorts as zero, which is
+            // the honest reading: this gateway has sent the member nothing.
+            let mut order: Vec<usize> = (0..seats.len()).collect();
+            order.sort_by(|left, right| {
+                let a = seats[*left].used_weight.unwrap_or(0.0);
+                let b = seats[*right].used_weight.unwrap_or(0.0);
+                a.partial_cmp(&b)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+                    .then_with(|| left.cmp(right))
+            });
+            order
+        }
     }
+}
+
+/// Sort key for `cheap`: known prices by value, unknown after them.
+fn price_key(seat: &Seat) -> (u8, f64) {
+    match seat.price {
+        Some(price) if price.is_finite() => (0, price),
+        _ => (1, 0.0),
+    }
+}
+
+/// `fast`: rank the measured seats by `ttft + 200/tps`, keep the unmeasured
+/// last in listed order.
+///
+/// Magpie's band rule is kept in a simpler form: a seat within 10% of the
+/// fastest in this pool keeps the listed order among the near-fast ones, so
+/// tiny timing noise cannot shuffle a group every request. Speed first, no
+/// state: the readings themselves are already decayed by the storage window.
+fn fast_order(seats: &[Seat]) -> Vec<usize> {
+    // Medians for the half a seat did not measure (ttft or tps), over seats
+    // that have at least one number.
+    let mut ttfts: Vec<f64> = seats
+        .iter()
+        .filter_map(|seat| seat.speed.and_then(|speed| speed.ttft_ms))
+        .filter(|value| value.is_finite() && *value >= 0.0)
+        .collect();
+    let mut tps: Vec<f64> = seats
+        .iter()
+        .filter_map(|seat| seat.speed.and_then(|speed| speed.decode_tps))
+        .filter(|value| value.is_finite() && *value > 0.0)
+        .collect();
+    ttfts.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    tps.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let median = |values: &[f64]| -> Option<f64> {
+        if values.is_empty() {
+            return None;
+        }
+        Some(values[values.len() / 2])
+    };
+    let (median_ttft, median_tps) = match (median(&ttfts), median(&tps)) {
+        (Some(ttft), Some(tps)) => (ttft, tps),
+        // No seat measured anything: nothing to rank by but the listed order.
+        _ => return (0..seats.len()).collect(),
+    };
+    let keys: Vec<Option<f64>> = seats
+        .iter()
+        .map(|seat| seat.speed.and_then(|speed| speed.comparable_key(median_ttft, median_tps)))
+        .collect();
+    let fastest = keys
+        .iter()
+        .flatten()
+        .cloned()
+        .fold(f64::INFINITY, f64::min);
+    if !fastest.is_finite() {
+        return (0..seats.len()).collect();
+    }
+    let band = fastest * 1.10;
+    let mut health: Vec<usize> = (0..seats.len()).collect();
+    health.sort_by(|left, right| {
+        let key = |index: usize| -> (u8, f64) {
+            match keys[index] {
+                Some(value) => (0, value),
+                None => (1, 0.0),
+            }
+        };
+        key(*left)
+            .0
+            .cmp(&key(*right).0)
+            .then_with(|| key(*left).1.partial_cmp(&key(*right).1).unwrap_or(std::cmp::Ordering::Equal))
+            // Inside one band (measured, within 10% of the fastest) keep the
+            // listed order; a clearly slower member keeps its measured rank.
+            .then_with(|| {
+                let left_fast = keys[*left].is_some_and(|value| value <= band);
+                let right_fast = keys[*right].is_some_and(|value| value <= band);
+                if left_fast && right_fast {
+                    left.cmp(right)
+                } else {
+                    std::cmp::Ordering::Equal
+                }
+            })
+            .then_with(|| left.cmp(right))
+    });
+    health
 }
 
 /// `(band, expiry)` where a missing expiry sorts after a known one but before
@@ -342,6 +500,9 @@ mod tests {
             allowance: None,
             last_used_at: None,
             cooling_until: None,
+            price: None,
+            speed: None,
+            used_weight: None,
         }
     }
 
@@ -599,6 +760,9 @@ mod tests {
             Strategy::Weighted,
             Strategy::Expiring,
             Strategy::MostLeft,
+            Strategy::Cheap,
+            Strategy::Fast,
+            Strategy::Usage,
         ] {
             assert_eq!(Strategy::parse(strategy.as_str()), Some(strategy));
         }
@@ -613,6 +777,58 @@ mod tests {
         assert!(!Strategy::Weighted.uses_allowance());
         assert!(Strategy::Expiring.uses_allowance());
         assert!(Strategy::MostLeft.uses_allowance());
+    }
+
+    #[test]
+    fn cheap_puts_known_prices_in_order_and_unknown_last() {
+        let mut seats = vec![seat("a", 1), seat("unknown", 1), seat("c", 1), seat("s", 1)];
+        seats[0].price = Some(3.0);
+        seats[2].price = Some(0.5);
+        seats[3].price = Some(1.2);
+        // Unknown price is never treated as free: it lands after every known one.
+        assert_eq!(
+            ids(&seats, &arrange(Strategy::Cheap, &seats, 0, 1)),
+            vec!["c", "s", "a", "unknown"]
+        );
+        // Ties keep the listed order.
+        let mut tied = vec![seat("x", 1), seat("y", 1)];
+        tied[0].price = Some(1.0);
+        tied[1].price = Some(1.0);
+        assert_eq!(ids(&tied, &arrange(Strategy::Cheap, &tied, 0, 1)), vec!["x", "y"]);
+    }
+
+    #[test]
+    fn fast_ranks_by_ttft_plus_a_200_token_decode_and_skips_the_unmeasured() {
+        let mut seats = vec![seat("slow", 1), seat("unknown", 1), seat("quick", 1), seat("mid", 1)];
+        seats[0].speed = Some(Speed { ttft_ms: Some(500.0), decode_tps: Some(20.0) }); // 500+10000=10500
+        seats[2].speed = Some(Speed { ttft_ms: Some(100.0), decode_tps: Some(100.0) }); // 100+2000=2100
+        seats[3].speed = Some(Speed { ttft_ms: Some(200.0), decode_tps: Some(50.0) }); // 200+4000=4200
+        let order = ids(&seats, &arrange(Strategy::Fast, &seats, 0, 1));
+        assert_eq!(order, vec!["quick", "mid", "slow", "unknown"]);
+        // A seat within 10% of the fastest keeps its listed order against it.
+        let mut near = vec![seat("first", 1), seat("second", 1)];
+        near[0].speed = Some(Speed { ttft_ms: Some(100.0), decode_tps: Some(101.0) }); // 100+1980=2080
+        near[1].speed = Some(Speed { ttft_ms: Some(100.0), decode_tps: Some(100.0) }); // 100+2000=2100
+        assert_eq!(ids(&near, &arrange(Strategy::Fast, &near, 0, 1)), vec!["first", "second"]);
+        // No measurements at all: the listed order stands.
+        assert_eq!(ids(&seats[..1], &arrange(Strategy::Fast, &seats[..1], 0, 1)), vec!["slow"]);
+    }
+
+    #[test]
+    fn usage_is_least_used_first_with_missing_measured_as_never_used() {
+        let mut seats = vec![seat("heavy", 1), seat("never", 1), seat("light", 1)];
+        seats[0].used_weight = Some(900.0);
+        seats[2].used_weight = Some(100.0);
+        // `never` has no weight: zero, which is the honest reading.
+        assert_eq!(
+            ids(&seats, &arrange(Strategy::Usage, &seats, 0, 1)),
+            vec!["never", "light", "heavy"]
+        );
+        // Equal weights keep the listed order.
+        let mut tied = vec![seat("a", 1), seat("b", 1)];
+        tied[0].used_weight = Some(5.0);
+        tied[1].used_weight = Some(5.0);
+        assert_eq!(ids(&tied, &arrange(Strategy::Usage, &tied, 0, 1)), vec!["a", "b"]);
     }
 
     #[test]

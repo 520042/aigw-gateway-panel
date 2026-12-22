@@ -454,7 +454,7 @@ async fn a_resting_member_goes_last_but_is_still_used_alone() {
     let state = context(dir.path());
     let resting = seed(&state, "resting", "m");
     let ready = seed(&state, "ready", "m");
-    let now = gateway_domain::now_ms();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
     state
         .store
         .set_connection_cooldown(&resting, "m", now + 60_000, "rate_limited", now)
@@ -502,7 +502,7 @@ async fn an_alias_skips_a_resting_target_and_keeps_it_as_the_last_resort() {
     .await;
     // The primary is resting after a 429, so the very next request must reach the
     // fallback instead of retrying the member that just refused it.
-    let now = gateway_domain::now_ms();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
     state
         .store
         .set_connection_cooldown(&first, "m", now + 60_000, "rate_limited", now)
@@ -537,6 +537,177 @@ async fn an_alias_skips_a_resting_target_and_keeps_it_as_the_last_resort() {
 
 /// A group may hold thousands of members, and the ordering runs on the request
 /// path. The bulk load must answer exactly like the per-member predicate.
+
+// --- cheap / fast / usage: the three strategies backed by stored prices and
+// this gateway's own recent traffic -------------------------------------------
+
+#[tokio::test]
+async fn cheap_orders_by_list_price_and_puts_unpriced_members_last() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = context(dir.path());
+    let hi = seed(&state, "hi", "m");
+    let none = seed(&state, "none", "m");
+    let lo = seed(&state, "lo", "m");
+    let mid = seed(&state, "mid", "m");
+    // Catalogue prices per connection: hi 10/50, lo 1/2, mid 5/20 (input/output).
+    // One snapshot: replace_model_prices deletes the table first, so the
+    // three rows must go in one call rather than three.
+    let prices: Vec<gateway_storage::prices::PriceRow> = [(hi.as_str(), 10.0, 50.0), (lo.as_str(), 1.0, 2.0), (mid.as_str(), 5.0, 20.0)]
+        .into_iter()
+        .map(|(id, input, output)| gateway_storage::prices::PriceRow {
+            // provider_id is `prov-<seed id>` (the connection's own provider id)
+            provider: format!("prov-{}", id.trim_start_matches("pc_")),
+            model: "m".into(),
+            cost: gateway_domain::ModelCost { input, output: Some(output), cache_read: None, cache_write: None },
+            over_200k: None,
+            currency: "USD".into(),
+            source: "test".into(),
+            fetched_at: 1,
+        })
+        .collect();
+    state.store.replace_model_prices(&prices).unwrap();
+    let (status, body) = send(
+        &state,
+        "PUT",
+        "/api/v1/groups",
+        json!({"name":"hand","strategy":"cheap","members":[
+            {"source_id":hi,"model":"m"},
+            {"source_id":none,"model":"m"},
+            {"source_id":lo,"model":"m"},
+            {"source_id":mid,"model":"m"}
+        ]}),
+    )
+    .await;
+    assert!(status.is_success(), "{status}: {body}");
+    // lo (3) < mid (25) < hi (60); the unpriced member is last, never first.
+    assert_eq!(plan_ids(&state, "hand").await, vec![lo, mid, hi, none]);
+}
+
+#[tokio::test]
+async fn usage_puts_the_least_used_member_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = context(dir.path());
+    let heavy = seed(&state, "heavy", "m");
+    let light = seed(&state, "light", "m");
+    let fresh = seed(&state, "fresh", "m");
+    let now = gateway_domain::now_ms();
+    for (source, tokens) in [(&heavy, 5_000u64), (&light, 100u64)] {
+        state
+            .store
+            .record(&gateway_domain::RequestRecord {
+                id: format!("req_{}", source.rsplit('_').next().unwrap()),
+                source_id: source.clone(),
+                model: "m".into(),
+                key_id: None,
+                status: "success".into(),
+                status_code: 200,
+                error_code: None,
+                stream: false,
+                ttfb_ms: None,
+                duration_ms: 100,
+                usage: gateway_domain::Usage {
+                    input_tokens: Some(tokens),
+                    output_tokens: Some(10),
+                    total_tokens: Some(tokens + 10),
+                    ..Default::default()
+                },
+                agent: None,
+                purpose: None,
+                cost_usd: None,
+                created_at: now,
+            })
+            .unwrap();
+    }
+    send(
+        &state,
+        "PUT",
+        "/api/v1/groups",
+        json!({"name":"hand","strategy":"usage","members":[
+            {"source_id":heavy,"model":"m"},
+            {"source_id":light,"model":"m"},
+            {"source_id":fresh,"model":"m"}
+        ]}),
+    )
+    .await;
+    // `fresh` has no weight (never used) and goes first; `light` before `heavy`.
+    assert_eq!(plan_ids(&state, "hand").await, vec![fresh, light, heavy]);
+}
+
+#[tokio::test]
+async fn fast_puts_a_faster_measured_member_before_a_slow_one_and_unmeasured_last() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = context(dir.path());
+    let slow = seed(&state, "slow", "m");
+    let unmeasured = seed(&state, "unmeasured", "m");
+    let quick = seed(&state, "quick", "m");
+    let now = gateway_domain::now_ms();
+    for (source, ttfb, duration) in [(&slow, 2_000u64, 12_000u64), (&quick, 100u64, 600u64)] {
+        state
+            .store
+            .record(&gateway_domain::RequestRecord {
+                id: format!("req_{}", source.rsplit('_').next().unwrap()),
+                source_id: source.clone(),
+                model: "m".into(),
+                key_id: None,
+                status: "success".into(),
+                status_code: 200,
+                error_code: None,
+                stream: true,
+                ttfb_ms: Some(ttfb),
+                duration_ms: duration,
+                usage: gateway_domain::Usage {
+                    input_tokens: Some(10),
+                    output_tokens: Some(100),
+                    total_tokens: Some(110),
+                    ..Default::default()
+                },
+                agent: None,
+                purpose: None,
+                cost_usd: None,
+                created_at: now,
+            })
+            .unwrap();
+    }
+    send(
+        &state,
+        "PUT",
+        "/api/v1/groups",
+        json!({"name":"hand","strategy":"fast","members":[
+            {"source_id":slow,"model":"m"},
+            {"source_id":unmeasured,"model":"m"},
+            {"source_id":quick,"model":"m"}
+        ]}),
+    )
+    .await;
+    assert_eq!(plan_ids(&state, "hand").await, vec![quick, slow, unmeasured]);
+}
+
+#[tokio::test]
+async fn the_three_new_strategies_are_accepted_on_save_and_listed() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = context(dir.path());
+    let one = seed(&state, "one", "m");
+    let (status, listed) = send(&state, "GET", "/api/v1/strategies", Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    let builtin: Vec<&str> = listed["builtin"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|value| value.as_str().unwrap())
+        .collect();
+    for name in ["cheap", "fast", "usage"] {
+        assert!(builtin.contains(&name), "{name} missing from {builtin:?}");
+        let (status, body) = send(
+            &state,
+            "PUT",
+            "/api/v1/groups",
+            json!({"name":format!("g_{name}"),"strategy":name,"members":[{"source_id":one,"model":"m"}]}),
+        )
+        .await;
+        assert!(status.is_success(), "{name}: {status}: {body}");
+    }
+}
+
 #[tokio::test]
 async fn a_large_group_is_ordered_without_a_query_per_member() {
     let dir = tempfile::tempdir().unwrap();

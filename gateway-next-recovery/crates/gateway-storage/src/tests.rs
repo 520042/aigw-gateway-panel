@@ -1224,3 +1224,61 @@ fn reasoning_tokens_round_trip_and_stay_null_when_the_upstream_stays_silent() ->
     assert_eq!(store.requests_all()?[1].usage.reasoning_tokens, Some(4));
     Ok(())
 }
+
+#[test]
+fn usage_weights_decay_with_age_and_skip_rows_without_counts() -> Result<()> {
+    let dir = tempdir()?;
+    let store = Store::open(&dir.path().join("data").join("gateway.db"))?;
+    let now: u64 = 10_000_000;
+    let mut recent = request_fixture("r_recent", now - 1_000);
+    recent.usage = Usage { input_tokens: Some(40), output_tokens: Some(10), total_tokens: Some(50), ..Default::default() };
+    let mut old = request_fixture("r_old", now - 60_000);
+    old.usage = Usage { input_tokens: Some(40), output_tokens: Some(10), total_tokens: Some(50), ..Default::default() };
+    let mut empty = request_fixture("r_empty", now - 1_000);
+    empty.usage = Usage::default();
+    store.record(&recent)?;
+    store.record(&old)?;
+    store.record(&empty)?;
+    let weights = store.usage_weights(now, 3_600_000, 60_000)?;
+    assert_eq!(weights.len(), 1, "one (source, model) pair: {weights:?}");
+    let weight = weights[0].weight;
+    // 50 tokens now-at-1s (~0.99) plus 50 an hour ago (0.5^60 ~ 0.5), only
+    // within a 1 minute half-life: the recent row dominates, and the row with
+    // no counts contributes nothing rather than a guessed zero weight entry.
+    let expected = 50.0 * 0.5_f64.powf(1.0 / 60.0) + 50.0 * 0.5;
+    assert!((weight - expected).abs() < 0.05, "weight {weight}, expected {expected}");
+    Ok(())
+}
+
+#[test]
+fn speed_samples_use_decode_time_and_ignore_failed_or_unmeasured_rows() -> Result<()> {
+    let dir = tempdir()?;
+    let store = Store::open(&dir.path().join("data").join("gateway.db"))?;
+    let now: u64 = 50_000_000;
+    let mut fast = request_fixture("r_fast", now - 1_000);
+    fast.status = "success".into();
+    fast.ttfb_ms = Some(100);
+    fast.duration_ms = 600;
+    fast.usage = Usage { output_tokens: Some(100), ..Default::default() };
+    let mut okay = request_fixture("r_okay", now - 1_000);
+    okay.status = "success".into();
+    okay.ttfb_ms = Some(300);
+    okay.duration_ms = 2_300;
+    okay.usage = Usage { output_tokens: Some(100), ..Default::default() };
+    let mut failed = request_fixture("r_failed", now - 1_000);
+    failed.status = "error".into();
+    let mut unmeasured = request_fixture("r_unmeasured", now - 1_000);
+    unmeasured.status = "success".into();
+    unmeasured.usage = Usage::default();
+    for row in [&fast, &okay, &failed, &unmeasured] { store.record(row)?; }
+    let samples = store.speed_samples(now, 3_600_000, 20 * 60_000)?;
+    assert_eq!(samples.len(), 1, "one model: {samples:?}");
+    let sample = &samples[0];
+    // Decode time = duration - ttfb: 500 ms for 100 tokens (200/s) and 2000 ms for 100 (50/s).
+    // The failed row is a failure, not a speed; the unmeasured row adds no tokens.
+    assert!(sample.samples == 3, "three successful streamed rows: {}", sample.samples);
+    // The unmeasured row has no ttfb: it contributes to neither average.
+    assert!(sample.decode_tps.unwrap() > 100.0 && sample.decode_tps.unwrap() < 140.0, "{sample:?}");
+    assert!(sample.ttft_ms.unwrap() > 100.0 && sample.ttft_ms.unwrap() < 300.0, "{sample:?}");
+    Ok(())
+}

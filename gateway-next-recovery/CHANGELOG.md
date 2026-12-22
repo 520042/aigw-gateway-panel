@@ -12,6 +12,21 @@
 
 ---
 
+## 2026-12-22（路由策略补 3 个：`cheap` / `fast` / `usage`；`pace`/`smart` 待数据模型与分类器）
+
+- 存储层（`gateway-storage/src/requests.rs`）：
+  - `usage_weights(now, window_ms, half_life_ms)` — 按 `(source_id, model)` 输出指数衰减 token 总量（`input+output+cache_read`，缺字段不计；半衰期 0 退化为普通累加）。
+  - `speed_samples(now, window_ms, half_life_ms)` — 仅流式成功请求（`stream=1 AND status='success'`）；`ttft_ms` 加权均值 + `decode_tps` 加权均值（解码时间 = `duration_ms - ttfb_ms`，缺 `ttfb` 用整段）；失败行与无计数行不产出数字但计入样本数。
+  - `groups.rs` 的 `STRATEGIES` 白名单加 `cheap`, `fast`, `usage`。
+- 路由层（`routing.rs`）：`Strategy` 加 `Cheap`/`Fast`/`Usage`；`Seat` 加 `price: Option<f64>`（input+output 每百万 US$）、`speed: Option<Speed>`、`used_weight: Option<f64>`；
+  - `Cheap`：有价按价升序、无价排后（不当作免费）、同价保原序；
+  - `Fast`：`ttft + 200/tps` 比较；某个半测缺失用全体实测席位的中位数补；最快 ±10% 内保持列出顺序（简单版，无每第 5 个未测探测）；
+  - `Usage`：`used_weight` 升序，未用过=0 排最前；等值保原序。
+- `routes.rs::plan_group`：只有命中对应策略时才各加载一次（`speed_samples` / `usage_weights` / `priced_for`），不按成员循环查库；`strategies.rs` 内置列表、前端 `BuiltinStrategy`、`STRATEGIES` 选择器与 zh/en 各 3 组文案同步。
+- 测试：`routing.rs` 单测 +3（cheap 未知价排最后且同价保序 / fast 中位数补缺+±10% 保序 / usage 未用过最前）；`gateway-storage` 单测 +2（衰减权重、速度样本只算流式成功且 decode 时间扣 ttft）；`tests/route_strategy.rs` 集成 +4（cheap 按价格、usage 按用量、fast 按速度、三策略可保存且列在 /strategies）；`gateway-storage --lib` 51、`gateway-control --lib` 196、`route_strategy` 17 全绿；`vitest` 40 文件 307 全绿（未受影响）。
+- 真机：18815 重启后 `GET /api/v1/strategies` 返回 `[..., "most_left", "cheap", "fast", "usage"]`；`/app/` 200。
+- 结论：差距文档「路由策略余量」6 项中 `cheap`/`fast`/`usage` 已补，`pace`（缺额度窗口时长/重置时刻）、`smart`（需分类器 + 文本进 plan）、亲和 `auto`（一行默认值但语义待拍板）留待下轮。
+
 ## 2026-12-22（OTLP 导出：P1 可观测深度最后一项，`GET /api/v1/otlp` + 后台 exporter）
 
 - 新模块 `crates/gateway-control/src/otlp.rs`：
