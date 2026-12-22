@@ -294,12 +294,23 @@ describe('connections and groups', () => {
     vi.mocked(api.groups).mockResolvedValue([{
       name: 'hand', description: null, strategy: 'order', members: [], enabled: true, position: 0,
     }]);
+    const save = vi.spyOn(api, 'saveGroup').mockResolvedValue({
+      name: 'hand', description: null, strategy: 'rotate', members: [],
+      enabled: true, position: 0, patterns: [],
+    });
     mount();
     const row = await screen.findByTestId('group-hand');
     fireEvent.click(within(row).getByTestId('group-head-hand'));
     expect((within(row).getByTestId('group-save') as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.change(within(row).getByTestId('group-description-input'), { target: { value: '备注' } });
+    // The description field is gone from the editor; the strategy is the
+    // cheapest real edit left, and it must still mark the draft dirty.
+    expect(within(row).queryByTestId('group-description-input')).toBeNull();
+    fireEvent.change(within(row).getByTestId('group-strategy-hand'), { target: { value: 'rotate' } });
     expect((within(row).getByTestId('group-save') as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(within(row).getByTestId('group-save'));
+    await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({
+      name: 'hand', strategy: 'rotate',
+    })));
   });
 
   it('folds a long member list behind a show-all control', async () => {

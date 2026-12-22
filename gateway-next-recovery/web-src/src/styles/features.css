@@ -521,30 +521,56 @@ button.group-head { width: 100%; border: 0; background: none; padding: 0; color:
 .group-row.found { background: var(--surface); }
 .group-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
 .group-toolbar .search-field { flex: 1 1 260px; min-width: 200px; }
-.group-patterns { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; padding: 8px 9px;
-  border: 1px dashed var(--border); border-radius: 8px; }
-.group-patterns-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; font-size: 11px; color: var(--muted); }
-.group-patterns-head > span:first-child { color: var(--text); font-weight: 600; }
+/* One block per concern: the members block is always open, the advanced block
+   folds. The block owns the only border, its sub-sections are a heading plus
+   content. Three different dashed/solid frames on the same panel were what made
+   the editor read as an undifferentiated form. */
+.group-block { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+.group-block-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.group-block-head h4 { margin: 0; font-size: 12px; font-weight: 650; white-space: nowrap; }
+.group-block-body { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.group-block-advanced > summary { cursor: pointer; list-style: none; }
+.group-block-advanced > summary::-webkit-details-marker { display: none; }
+.group-block-advanced > summary::before { content: '▸'; color: var(--muted); font-size: 10px;
+  transition: transform .12s; }
+.group-block-advanced[open] > summary::before { transform: rotate(90deg); }
+.group-block-advanced > .group-block-body { padding-top: 10px; border-top: 1px solid var(--border); }
+.group-sub { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+/* Sub-sections inside one block are told apart by a hairline, not by another
+   border: nesting frames inside the block's frame was the old clutter. */
+.group-block-body > * + .group-sub { border-top: 1px solid var(--border); padding-top: 12px; }
+.group-sub-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.group-sub-head h5 { margin: 0; font-size: 11px; font-weight: 600; color: var(--muted);
+  text-transform: uppercase; letter-spacing: .04em; white-space: nowrap; }
+/* A separator dot keeps the explanation from reading as part of the title
+   ("成员 3 排序方式决定…" ran together without it). */
+.group-block-head > .hint::before, .group-sub-head > .hint::before {
+  content: '·'; margin-right: 6px; color: var(--muted); }
+/* A label, a control and its explanation on one line: the strategy and the
+   session affinity are one decision each, not a form to fill in. */
+.group-field-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 11px; }
+.group-field-row .group-field-label { color: var(--muted); white-space: nowrap; }
+.group-field-row > select { flex: 0 1 240px; min-width: 0; font-size: 11px; }
+.group-field-row > .hint { flex: 1 1 200px; min-width: 0; }
 .group-pattern-list { display: flex; flex-direction: column; gap: 3px; margin: 0; padding: 0; list-style: none; }
 .group-pattern-list li { display: flex; align-items: center; gap: 6px; font-size: 11px; }
 .group-pattern-list code { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* Account scope and key binding are disclosures: 35 connection checkboxes open
-   would turn the editor into a page of its own. */
-.group-scope { border: 1px dashed var(--border); border-radius: 8px; padding: 7px 9px;
-  display: flex; flex-direction: column; gap: 5px; font-size: 11px; }
-.group-scope > summary { cursor: pointer; color: var(--text); font-weight: 600; }
+/* Account scope and key binding: 35 connection checkboxes open would turn the
+   editor into a page of its own, so the list scrolls inside a fixed height. */
+.group-scope { display: flex; flex-direction: column; gap: 5px; font-size: 11px; }
 .group-scope-filter { width: min(100%, 280px); font-size: 11px; }
-.group-scope-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
-  gap: 2px; max-height: 220px; overflow: auto; }
-.group-scope-item { display: flex; align-items: center; gap: 6px; padding: 2px 4px;
+.group-scope-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr));
+  gap: 1px 10px; max-height: 200px; overflow: auto; padding: 6px 8px;
+  border-radius: 8px; background: var(--surface-subtle); }
+.group-scope-item { display: flex; align-items: center; gap: 6px; padding: 3px 5px;
   border-radius: 6px; min-width: 0; }
+.group-scope-item:hover { background: var(--surface); }
 .group-scope-item input { flex: none; accent-color: var(--accent); }
 .group-scope-item span:first-of-type { flex: 1 1 auto; min-width: 0; overflow: hidden;
   text-overflow: ellipsis; white-space: nowrap; }
 /* One rule card: its conditions on one row where there is room, its targets
    below as chips (the same chips the palette uses). */
-.group-rules { display: flex; flex-direction: column; gap: 7px; margin-top: 4px; padding: 8px 9px;
-  border: 1px dashed var(--border); border-radius: 8px; }
 .group-rule { display: flex; flex-direction: column; gap: 6px; padding: 7px 9px;
   border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
 .group-rule-head { display: flex; align-items: center; gap: 7px; }
@@ -566,7 +592,7 @@ button.group-head { width: 100%; border: 0; background: none; padding: 0; color:
 .group-template .hint { margin: 0; }
 .group-template-members { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .group-template .button { align-self: flex-start; margin-top: auto; }
-.group-editor { display: flex; flex-direction: column; gap: 8px; padding-top: 8px; border-top: 1px dashed var(--border); }
+.group-editor { display: flex; flex-direction: column; gap: 10px; padding-top: 10px; border-top: 1px dashed var(--border); }
 .group-editor .field { margin: 0; }
 .group-add .model-picker { flex: 1 1 320px; min-width: 0; }
 .model-picker { position: relative; min-width: 0; }
@@ -616,6 +642,14 @@ button.group-head { width: 100%; border: 0; background: none; padding: 0; color:
 .group-members .member-grip { min-height: 0; height: auto; padding: 0 1px; cursor: grab; }
 .group-members .member-grip:active { cursor: grabbing; }
 .group-members .member-grip.off { cursor: default; opacity: .4; }
+/* A member row on a phone: the avatar is decoration, so it goes, and the source
+   label wraps under the model instead of squeezing it to five characters. */
+@media (max-width: 600px) {
+  .group-members li { flex-wrap: wrap; row-gap: 2px; }
+  .group-members li .group-avatar { display: none; }
+  .group-members li .hint { order: 9; flex: 1 1 100%; }
+  .group-members li .mono { min-width: 6ch; }
+}
 .group-members li input[type="checkbox"] { flex: none; accent-color: var(--accent); }
 /* The model name is the one thing that must stay readable; the source label
    collapses first, and the model truncates only when even that is not enough. */
@@ -627,6 +661,12 @@ button.group-head { width: 100%; border: 0; background: none; padding: 0; color:
    own position and left two wide gaps in the middle of every row. */
 .group-members li .icon-button { margin-left: 0; }
 .group-members li .icon-button:first-of-type { margin-left: auto; }
+/* The three row buttons are dimmed until the row is touched: at full contrast
+   the arrows and the bin competed with the model name, which is the one thing
+   the row exists to show. */
+.group-members li .icon-button { opacity: .38; transition: opacity .12s; }
+.group-members li:hover .icon-button, .group-members li:focus-within .icon-button { opacity: 1; }
+@media (hover: none) { .group-members li .icon-button { opacity: 1; } }
 /* The position is the routing order, so it is a labelled column rather than
    decoration. */
 .group-position { flex-shrink: 0; min-width: 18px; height: 18px; display: grid; place-items: center; border-radius: 5px; background: var(--accent-soft); color: var(--accent-text); font-size: 10px; font-weight: 650; }
@@ -640,7 +680,8 @@ button.group-head { width: 100%; border: 0; background: none; padding: 0; color:
 .group-create { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin-bottom: 10px; max-width: 860px; }
 .group-create input { flex: 1 1 200px; min-width: 0; font-size: 11px; }
 .group-create .button { flex-shrink: 0; }
-.group-actions { display: flex; justify-content: flex-end; padding-top: 4px; }
+.group-actions { display: flex; justify-content: flex-end; gap: 7px; padding-top: 10px;
+  border-top: 1px solid var(--border); }
 /* The assign target is a page-level choice: every row's button is disabled until
    it is made, so the label has to sit beside the selector, not above the list. */
 .section-heading .field-inline { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }

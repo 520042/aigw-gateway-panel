@@ -12,6 +12,39 @@
 
 ---
 
+## 2026-12-22（分组编辑面板分层：常用区 + 高级折叠，说明字段移除）
+
+- **需求**：用户贴截图「排版很难看，分层不够清晰，还有一般用不到的设置」。只读盘点后确认问题不在配色，而在**所有控件权重相同且平铺**。
+- **诊断**（代码级，非观感）：
+  - `.group-editor` 只是个 `flex-direction: column; gap: 8px` 的平铺容器，7 个设置项全部同级；
+  - 同一屏里混了 **3 种边框语言**：模型模式 `.group-patterns`（实线框）、账号/密钥 `.group-scope`（虚线框）、轮转规则 `.group-rules`（第三种框）；
+  - 字段对齐混用：说明是竖排 `.field`，「排序方式」「会话保持」是 `.field-inline` 同行；
+  - 模型模式、组中组、轮转规则**默认展开**，空的账号/密钥也各占一个框；
+  - 「说明」常驻第二个位置但多数组空着。
+- **用户拍板**：「会话保持」进高级、「说明」直接不要（`description` 字段保留，只是面板不再提供输入）。
+- **改了什么**（纯前端 + 脚本 + 文档）：
+  - `GroupRow.tsx`：编辑区分成 **「成员」块**（`<section class="group-block">`：排序方式 + 手动固定成员 + 成员列表 + 添加模型）和 **「高级设置」块**（`<details data-testid="group-advanced">`：会话保持、模型模式、组中组、账号范围、访问密钥、轮转规则）。用 `<details>` 而非条件渲染：所有控件仍在 DOM 里，历史测试与 `ui-crawl` 照旧能点到。
+  - 高级块 summary 显示**已配置清单**（`已配置：账号范围 ×3 · 轮转规则 ×1`），折叠不能把仍在生效的范围藏起来。
+  - 删除「说明」输入框（`group-description-input` 不再渲染）；`draft.description` 原样保留、照旧随保存提交。
+  - `StrategySelect`/`AffinitySelect`/`ManualPick` 从 `field.field-inline`（label+select+hint 混排）改为统一的 `.group-field-row`（muted 标签 + select + 说明）。
+  - `AccountScope`/`KeyScope` 从 `<details>` 披露改成块内 `<section class="group-sub">`：标题 + 计数 Badge + 一行状态（空选择时显示「当前：任意账号」，长说明挪进 `title`）；列表加底色容器、列宽 220→250px。
+  - `NestedGroups`/patterns/`RulesEditor` 统一 `.group-sub` 段头（`h5` + 计数），子块之间改用**一条细线**分隔而不是各自描边。
+  - `features.css`：新增 `.group-block*` / `.group-sub*` / `.group-field-row`；删除 `.group-patterns`、`.group-rules`、`.group-scope` 的虚线框；段头说明前加 `·` 分隔点（否则「成员 3 排序方式决定…」读成一串）；成员行三个按钮默认 `opacity:.38`，`hover`/`focus-within` 恢复（`@media (hover:none)` 保持全亮）；390px 下成员行换行、隐藏头像、来源标签落到第二行。
+  - 新增 `scripts/ui-group-editor-shot.mjs`：截折叠/展开/390 三态并测量编辑区高度与可见控件数，作为本条验收证据。
+  - i18n 新增 8 个 key（`groupBlockMembers`、`groupBlockMembersHint`、`groupBlockAdvanced`、`groupAdvancedConfigured`、`groupAdvancedNone`、`groupAccountsTitle`、`groupKeysTitle`、`groupRulesTitle`）。
+- **证据**（18815 预览实例，最新构建）：
+  - `tsc` 干净；`vitest run tests/modelsAndGroups.test.tsx` **29 项全绿**。原「说明字段制造 dirty」的测试改成切策略（并断言 `group-description-input` 已不存在）。
+  - `ui-group-editor-shot`（`steady`，3 成员）：编辑区高度 **1237px → 412px**（折叠态），可见控件 **61 → 5**，`descriptionInput: false`，组行 1375 → 550px；390 下 705px。
+  - `ui-audit --width 390` 与 `--width 1440`：`modelGroups` 均 `ok`，整体 `PASS no overflow, no covered controls, no sibling overlap`（1440 下该页 document 900px，改造前 3363px）。
+  - `ui-member-drag-check` 回归：found 组拖成员仍开草稿（顺序正确、5 个 grip）、`steady` 拖拽仍重排、箭头仍可用、`errors: []`。
+  - `ui-crawl PAGES=modelGroups BUDGET_MS=180000`：点击 **407** 次、`overlays: 0`、`errors: []`；走查前后 `groups-snapshot` diff `{orderChanged:false, changed:[]}`。
+- **剩余 / 边界**：
+  - 底部操作条**没做 sticky**：编辑区在 `Collapse` 内，`.collapse-inner` 带 `overflow: hidden`，`position: sticky` 在里面不会粘视口（计划里那条按技术事实撤回，改为靠折叠压缩高度解决）。
+  - 390 下成员行因来源换行，每行高约 +14px（换来模型名不再截断）。
+  - 走查会把「自动发现同名模型」开关关掉（`ui-crawl` 的既有副作用），跑完需 `POST /groups/found {on:true}` 恢复；本轮已恢复。
+
+---
+
 ## 2026-12-22（分组成员可直接拖拽；只读自动组拖一下就变成自己的草稿）
 
 - **怎么发现的**：用户对着 `auto-deepseek-v4.1-flash` 的截图问「这个为啥不能直接调节顺序」。前面几轮只把**组**做成了可拖（`group-grip`），**成员**仍然只能点 ↑↓ 一格一格挪；自动发现组（`/groups/found` 实时算出来的）则完全只读，连按钮都没有。
