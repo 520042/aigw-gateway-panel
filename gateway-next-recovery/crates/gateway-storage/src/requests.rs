@@ -533,6 +533,183 @@ impl Store {
     }
 }
 
+
+/// One member's exponentially-decayed recent usage, for the `usage` strategy.
+///
+/// `weight` is a decayed sum of tokens served: a request `age` ms old counts
+/// as `tokens * 0.5^(age / half_life)`, so an account used heavily an hour ago
+/// weighs less than one used lightly a moment ago. Not an allowance reading:
+/// the store has no vendor windows; this is what *this gateway* sent through
+/// the member lately.
+#[derive(Debug, Clone)]
+pub struct UsageWeight {
+    pub source_id: String,
+    pub model: String,
+    pub weight: f64,
+}
+
+/// One member's exponentially-decayed recent speed, for the `fast` strategy.
+///
+/// Both averages weight each streamed success by `strength` (the same decay
+/// as [`UsageWeight`], so a fresh answer outweighs an old one); `ttft_ms` is
+/// `None` when the rows carried no first-token time, `decode_tps` is `None`
+/// when no row had both an output count and a positive decode time
+/// (`duration_ms - ttfb_ms`). A row with neither number still contributes to
+/// the decay of the others by raising the total weight — it is a real call,
+/// just one that did not measure anything.
+#[derive(Debug, Clone)]
+pub struct SpeedSample {
+    pub source_id: String,
+    pub model: String,
+    /// Weighted mean of `ttfb_ms`, milliseconds.
+    pub ttft_ms: Option<f64>,
+    /// Weighted mean decode speed, output tokens per second.
+    pub decode_tps: Option<f64>,
+    pub samples: u64,
+}
+
+impl Store {
+    /// Decayed token totals per `(source_id, model)` over the last `window_ms`.
+    ///
+    /// Tokens counted are `input + output + cache_read` where each is present;
+    /// a row with none of them contributes nothing rather than a guessed 0.
+    /// `half_life_ms == 0` falls back to plain (un-decayed) sums.
+    pub fn usage_weights(
+        &self,
+        now: u64,
+        window_ms: u64,
+        half_life_ms: u64,
+    ) -> Result<Vec<UsageWeight>> {
+        let since = now.saturating_sub(window_ms);
+        let connection = self.connection()?;
+        let mut statement = connection
+            .prepare(
+                "SELECT source_id, model, created_at,
+                        COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0) + COALESCE(cache_read_tokens, 0)
+                 FROM requests
+                 WHERE created_at >= ?1 AND created_at <= ?2
+                   AND (input_tokens IS NOT NULL OR output_tokens IS NOT NULL)",
+            )
+            .map_err(|_| anyhow!("usage weight query failed"))?;
+        let rows = statement
+            .query_map(params![since as i64, now as i64], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, i64>(2)? as u64,
+                    row.get::<_, i64>(3)? as u64,
+                ))
+            })
+            .map_err(|_| anyhow!("usage weight query failed"))?;
+        let mut totals: std::collections::HashMap<(String, String), f64> = std::collections::HashMap::new();
+        for row in rows {
+            let (source_id, model, at, tokens) = row.map_err(|_| anyhow!("usage weight row invalid"))?;
+            if tokens == 0 {
+                continue;
+            }
+            let weight = tokens as f64 * decay(now.saturating_sub(at), half_life_ms);
+            *totals.entry((source_id, model)).or_insert(0.0) += weight;
+        }
+        Ok(totals
+            .into_iter()
+            .map(|((source_id, model), weight)| UsageWeight { source_id, model, weight })
+            .collect())
+    }
+
+    /// Decayed TTFT and decode-speed readings per `(source_id, model)`.
+    ///
+    /// Only rows that were streamed and measured: a non-streamed answer has no
+    /// first-token time, and a failed row is a failure, not a speed. A
+    /// non-streamed success is *not* evidence the member is slow — it is simply
+    /// not a speed sample.
+    pub fn speed_samples(
+        &self,
+        now: u64,
+        window_ms: u64,
+        half_life_ms: u64,
+    ) -> Result<Vec<SpeedSample>> {
+        let since = now.saturating_sub(window_ms);
+        let connection = self.connection()?;
+        let mut statement = connection
+            .prepare(
+                "SELECT source_id, model, created_at, ttfb_ms, duration_ms, output_tokens
+                 FROM requests
+                 WHERE created_at >= ?1 AND created_at <= ?2
+                   AND stream = 1 AND status = 'success'",
+            )
+            .map_err(|_| anyhow!("speed sample query failed"))?;
+        let rows = statement
+            .query_map(params![since as i64, now as i64], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, i64>(2)? as u64,
+                    row.get::<_, Option<i64>>(3)?,
+                    row.get::<_, i64>(4)? as u64,
+                    row.get::<_, Option<i64>>(5)?,
+                ))
+            })
+            .map_err(|_| anyhow!("speed sample query failed"))?;
+        struct Acc {
+            weight: f64,
+            ttft_sum: f64,
+            ttft_weight: f64,
+            tps_sum: f64,
+            tps_weight: f64,
+            samples: u64,
+        }
+        let mut acc: std::collections::HashMap<(String, String), Acc> = std::collections::HashMap::new();
+        for row in rows {
+            let (source_id, model, at, ttfb, duration_ms, output_tokens) =
+                row.map_err(|_| anyhow!("speed sample row invalid"))?;
+            let weight = decay(now.saturating_sub(at), half_life_ms).max(1e-12);
+            let entry = acc.entry((source_id, model)).or_insert(Acc {
+                weight: 0.0,
+                ttft_sum: 0.0,
+                ttft_weight: 0.0,
+                tps_sum: 0.0,
+                tps_weight: 0.0,
+                samples: 0,
+            });
+            entry.weight += weight;
+            entry.samples += 1;
+            if let Some(ttfb) = ttfb {
+                // ttfb_ms is the wait to first token; the whole duration is the cap.
+                entry.ttft_sum += ttfb as f64 * weight;
+                entry.ttft_weight += weight;
+            }
+            if let Some(tokens) = output_tokens.filter(|tokens| *tokens > 0) {
+                // Decode time excludes the first-token wait when it is known;
+                // without it the whole duration is the only honest denominator.
+                let decode_ms = duration_ms.saturating_sub(ttfb.map_or(0, |v| v.max(0) as u64));
+                if decode_ms > 0 {
+                    entry.tps_sum += (tokens as f64) / (decode_ms as f64 / 1000.0) * weight;
+                    entry.tps_weight += weight;
+                }
+            }
+        }
+        Ok(acc
+            .into_iter()
+            .map(|((source_id, model), entry)| SpeedSample {
+                source_id,
+                model,
+                ttft_ms: (entry.ttft_weight > 0.0).then(|| entry.ttft_sum / entry.ttft_weight),
+                decode_tps: (entry.tps_weight > 0.0).then(|| entry.tps_sum / entry.tps_weight),
+                samples: entry.samples,
+            })
+            .collect())
+    }
+}
+
+/// Exponential decay over `half_life_ms`; `0` means no decay.
+fn decay(age_ms: u64, half_life_ms: u64) -> f64 {
+    if half_life_ms == 0 {
+        return 1.0;
+    }
+    0.5_f64.powf(age_ms as f64 / half_life_ms as f64)
+}
+
+
 /// One UTC calendar day of traffic, as `request_days` groups it.
 #[derive(Debug, Clone)]
 pub struct RequestDay {

@@ -894,6 +894,37 @@ pub(crate) fn plan_group(
         .map_err(ApiError::storage)?;
     let mut seats = Vec::with_capacity(members.len());
     let mut connections = Vec::with_capacity(members.len());
+    // `fast` and `usage` read this gateway's own recent traffic: decayed speed
+    // samples and decayed token totals, both over the last hour with a 20 minute
+    // / one hour half-life. Loaded once per plan, never per member.
+    const SPEED_WINDOW_MS: u64 = 60 * 60 * 1000;
+    const SPEED_HALF_LIFE_MS: u64 = 20 * 60 * 1000;
+    const USAGE_WINDOW_MS: u64 = 60 * 60 * 1000;
+    const USAGE_HALF_LIFE_MS: u64 = 60 * 60 * 1000;
+    let speed_map: std::collections::HashMap<(String, String), gateway_storage::requests::SpeedSample> =
+        if builtin == Some(crate::routing::Strategy::Fast) {
+            state
+                .store
+                .speed_samples(now, SPEED_WINDOW_MS, SPEED_HALF_LIFE_MS)
+                .map_err(ApiError::storage)?
+                .into_iter()
+                .map(|sample| ((sample.source_id.clone(), sample.model.clone()), sample))
+                .collect()
+        } else {
+            std::collections::HashMap::new()
+        };
+    let usage_map: std::collections::HashMap<(String, String), f64> =
+        if builtin == Some(crate::routing::Strategy::Usage) {
+            state
+                .store
+                .usage_weights(now, USAGE_WINDOW_MS, USAGE_HALF_LIFE_MS)
+                .map_err(ApiError::storage)?
+                .into_iter()
+                .map(|weight| ((weight.source_id, weight.model), weight.weight))
+                .collect()
+        } else {
+            std::collections::HashMap::new()
+        };
     for (source_id, model, weight) in members {
         if paused.contains(&(source_id.clone(), model.clone())) {
             continue;
@@ -945,6 +976,23 @@ pub(crate) fn plan_group(
             cooling_until: cooldowns
                 .get(&(source_id.clone(), model.clone()))
                 .map(|(until, _)| *until),
+            // Priced only for `cheap`: `input + output` per million tokens, US$.
+            // An output price missing means the comparison is on input alone
+            // and the console's cost view already calls that a floor.
+            price: if builtin == Some(crate::routing::Strategy::Cheap) {
+                crate::prices::priced_for(state, source_id, model).map(|(price, _)| {
+                    price.base.input + price.base.output.unwrap_or(0.0)
+                })
+            } else {
+                None
+            },
+            speed: speed_map
+                .get(&(source_id.clone(), model.clone()))
+                .map(|sample| crate::routing::Speed {
+                    ttft_ms: sample.ttft_ms,
+                    decode_tps: sample.decode_tps,
+                }),
+            used_weight: usage_map.get(&(source_id.clone(), model.clone())).copied(),
         });
         connections.push((connection, model.clone()));
     }

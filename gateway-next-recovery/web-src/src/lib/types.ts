@@ -684,7 +684,7 @@ export interface RouteGroupMember {
 }
 
 /** How a group orders its members. `order` is the listed order. */
-export type BuiltinStrategy = 'order' | 'rotate' | 'weighted' | 'expiring' | 'most_left' | 'manual';
+export type BuiltinStrategy = 'order' | 'rotate' | 'weighted' | 'expiring' | 'most_left' | 'cheap' | 'fast' | 'usage' | 'manual';
 /** A built-in, or `<package short name>/<strategy>` from a gateway module. */
 export type RouteStrategy = BuiltinStrategy | `${string}/${string}`;
 
