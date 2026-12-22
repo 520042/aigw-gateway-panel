@@ -86,6 +86,8 @@ impl Harness {
             providers: Arc::new(gateway_plugin_registry::providers::ProviderCatalog::default()),
             allowances: Arc::default(),
             routing_cursors: Arc::default(),
+            progress: Arc::default(),
+            otlp: None,
         };
         state
             .store

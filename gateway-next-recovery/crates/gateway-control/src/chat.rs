@@ -264,6 +264,10 @@ impl Journal {
         }
         // A gateway module's `onUsage` sees every finished row, fire-and-forget.
         crate::strategies::report_usage(&self.state, &self.record);
+        // OTLP export is the operator's opt-in observer: one queued span, no await.
+        if let Some(exporter) = &self.state.otlp {
+            exporter.enqueue(&self.record);
+        }
         // Request hooks: a completion notification, then the sign-in verdict.
         if !self.hook_failed {
             let reply = json!({

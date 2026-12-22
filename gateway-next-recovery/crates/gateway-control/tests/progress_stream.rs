@@ -36,6 +36,7 @@ fn context(dir: &std::path::Path) -> gateway_control::GatewayContext {
         allowances: Arc::default(),
         routing_cursors: Arc::default(),
         progress: Arc::default(),
+        otlp: None,
     }
 }
 

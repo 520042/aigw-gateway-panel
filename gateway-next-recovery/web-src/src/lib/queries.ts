@@ -2,7 +2,7 @@ import { QueryClient, useQuery } from '@tanstack/react-query';
 import { usePageVisible } from '../components/PageVisibility';
 import { api, ApiError } from './api';
 import type { InsightsWindowKey } from './types';
-export const queryKeys = { health: ['health'], groups: ['groups'], insights: ['insights'], keys: ['keys'], requests: ['requests'], subscriptions: ['subscriptions'], routes: ['routes'], providers: ['providers'], providerGroups: ['providerGroups'], providerConnections: ['providerConnections'] } as const;
+export const queryKeys = { health: ['health'], groups: ['groups'], insights: ['insights'], keys: ['keys'], requests: ['requests'], subscriptions: ['subscriptions'], routes: ['routes'], otlp: ['otlp'], providers: ['providers'], providerGroups: ['providerGroups'], providerConnections: ['providerConnections'] } as const;
 export const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
@@ -64,6 +64,7 @@ export const useAllowanceOutlook = () => useQuery({
 });
 
 export const useRequests = () => useQuery({ queryKey: queryKeys.requests, queryFn: ({ signal }) => api.requests(signal) });
+export const useOtlp = () => useQuery({ queryKey: queryKeys.otlp, queryFn: ({ signal }) => api.otlp(signal), refetchInterval: 5000 });
 /** Aggregated traffic for the overview. Keyed by window so switching windows is
  *  a cache hit after the first visit, and stale windows are dropped by gc. */
 /**

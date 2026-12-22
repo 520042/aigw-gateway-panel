@@ -92,6 +92,11 @@ tbody tr:last-child td { border-bottom: 0; }
 .activity-table td[data-column="actions"] .button { padding-inline: 8px; }
 /* Live progress panel above the request table. Driven by the SSE stream: a
    pulse for what is running, a muted line per recent completion. */
+/* OTLP exporter status: a panel that only appears when an endpoint is set. */
+.otlp-stats { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 8px 0; font-size: 12px; }
+.otlp-stats > div { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.otlp-endpoint { overflow-wrap: anywhere; }
+.otlp-panel .group-actions { display: flex; align-items: center; gap: 10px; padding-top: 0; }
 .live-requests { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border: 1px solid var(--border);
   border-radius: 12px; background: var(--surface); }
 .live-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }

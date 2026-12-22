@@ -78,6 +78,19 @@ export type SubscriptionRefreshOutcome = 'renewed' | 'already_fresh' | 'not_refr
 /** Built-in connectors or the provider id of a platform/package login. */
 export type SubscriptionPlatform = 'oauth2' | 'static_token' | 'claude_code' | (string & {});
 /** Explicit model route: a stable alias pinned to one (source, model) pair. */
+/** `GET /api/v1/otlp`: whether the OTLP exporter runs and how it is doing. */
+export interface OtlpStatus {
+  enabled: boolean;
+  endpoint: string | null;
+  header_names: string[];
+  sample_rate: number;
+  queued: number;
+  dropped: number;
+  delivered: number;
+  failed: number;
+  last_error: string | null;
+}
+
 export interface InsightsWindow { seconds: number; since: number; until: number }
 
 export interface InsightsCoverage {

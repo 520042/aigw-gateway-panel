@@ -44,6 +44,8 @@ fn context(dir: &std::path::Path) -> GatewayContext {
         ),
         allowances: Arc::default(),
         routing_cursors: Arc::default(),
+        progress: Arc::default(),
+        otlp: None,
     }
 }
 

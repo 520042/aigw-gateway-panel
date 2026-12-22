@@ -94,6 +94,8 @@ fn context(dir: &std::path::Path, providers: &std::path::Path) -> GatewayContext
         providers: Arc::new(load_provider_dir(providers).unwrap()),
         allowances: Arc::default(),
         routing_cursors: Arc::default(),
+        progress: Arc::default(),
+        otlp: None,
     }
 }
 

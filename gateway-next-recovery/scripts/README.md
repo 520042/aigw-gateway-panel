@@ -164,6 +164,21 @@ download (`rm` on a Windows temp path is blocked by the safe-delete guard), so a
 reused directory makes it read the *previous* run's file and report a plausible
 but stale row count. That happened once; the numbers looked fine.
 
+## Real OTLP check (manual, no committed script yet)
+
+Start a local collector on 4318 (any HTTP server that answers `{}` to POST and
+logs `authorization` + body), then boot the preview with the three env vars:
+
+    GATEWAY_OTLP_ENDPOINT=http://127.0.0.1:4318/v1/traces \
+    GATEWAY_OTLP_HEADERS="authorization=Bearer collector-token" \
+    GATEWAY_OTLP_SAMPLE=1
+
+`GET /api/v1/otlp` must show `enabled:true`; `POST /api/v1/otlp/test` returns
+`{"ok":true,"delivered":true,...}` and the collector logs the probe span with
+`authorization`. A real `/v1/chat/completions` adds its span and bumps `queued`
+/ `delivered`. The Activity page then shows the OTLP panel. Restart the preview
+without the env vars to return to the default (panel hidden).
+
 ## ui-live-panel-shot.mjs
 
 `ADMIN_TOKEN=<token> BASE=http://127.0.0.1:18815 SHOTS=<dir> [WIDTH=390 HEIGHT=844] node scripts/ui-live-panel-shot.mjs`

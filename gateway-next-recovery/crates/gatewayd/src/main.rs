@@ -203,6 +203,23 @@ async fn main() -> anyhow::Result<()> {
         args.host.to_string(),
     ];
     allowed_hosts.extend(args.allow_host);
+    // OTLP export is opt-in through GATEWAY_OTLP_ENDPOINT. A misconfigured
+    // endpoint is reported and the gateway still starts: an observability
+    // feature must never be the reason the product does not boot.
+    let otlp = match gateway_control::otlp::OtlpConfig::from_env() {
+        Ok(Some(config)) => {
+            eprintln!(
+                "otlp_export enabled endpoint={} sample={}",
+                config.endpoint, config.sample
+            );
+            Some(gateway_control::otlp::OtlpExporter::spawn(config))
+        }
+        Ok(None) => None,
+        Err(error) => {
+            eprintln!("otlp_export_disabled reason={error}");
+            None
+        }
+    };
     let state = GatewayContext {
         store,
         // Packages are materialised here when enabled: a package with runtime
@@ -225,6 +242,7 @@ async fn main() -> anyhow::Result<()> {
         allowances: Arc::default(),
         routing_cursors: Arc::default(),
         progress: Arc::default(),
+        otlp,
     };
     // G6: prune the auto-collected `free` group to connection members once at
     // startup. Legacy `src_...` members are retained as rows only until this
