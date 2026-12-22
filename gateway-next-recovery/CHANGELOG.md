@@ -12,6 +12,25 @@
 
 ---
 
+## 2026-12-22（上下文占用：单次最大 prompt ÷ 模型 context_window）
+
+- **为什么做**：P1 #8「可观测深度」里「上下文占用」与 tok/s 同一行标 ❌，上轮补了 tok/s，这轮补它。另外把上轮欠的 390 截图补了：占用面板 7 格在 390 折成 4+3 两行，无溢出。
+- **口径**：占用 = 该模型窗口内**单次最大 prompt** ÷ **该模型在任一连接上广告的最宽 context_window**。按 model 聚合（跨连接），同一模型在多个连接上窗口不同 → 取最宽，所以比例是**下限**；目录里没有窗口（或为 0）→ null，显示 `—`（不是 0%）。
+- **改了什么**：
+  - `gateway-storage/src/requests.rs`：insights SQL 增 `largest_prompt = MAX(CASE WHEN prompt_includes_cache = 1 THEN input ELSE input+cache_read+cache_write END)`（与 `prompt_tokens` 同一口径）；`ModelInsight` 加字段。
+  - `gateway-storage/src/provider_connections.rs`：新增 `model_context_windows()`（`model → MAX(context_window)`，忽略 NULL/0）。
+  - `gateway-control/src/insights.rs`：`ModelLoad` 加 `largest_prompt`、`context_window`、`context_used_pct`（`context_used_pct()` 一位小数；live-only 模型有 window、pct 为 null 因为无记录）。
+  - 前端：`types.ts` 三字段；occupancy 模型卡加「上下文占用」stat（显示 `25.0%`，`title` 给「单次最大 prompt 250 / 上下文窗口 1,000」）；i18n 2 个 key。
+  - 测试：Rust 集成 `context_usage_is_the_largest_prompt_over_the_widest_advertised_window`（同模型两连接 1000/4000 → 取 4000；最大 prompt 300 → 7.5%；无窗口模型 null）；前端 `overview.test.tsx` 新增 `shows how full the context window got…`（25.0% + tooltip）；3 处 fixture 补字段。
+- **证据**（18815 预览实例，最新构建）：
+  - `cargo test -p gateway-control --test insights` **13 passed**（+1）；`--lib` **181**；`-p gateway-storage` **48**；`vitest run` 38 文件 **296 项全绿**（+1）。
+  - 真机 `/api/v1/insights?window=7d`：`demo-chat | largest_prompt 0 | window null | pct null` —— 目录里 demo-chat 本身没有 `context_window`，显示 `—` 是正确行为；有值情况由集成测试（7.5%）与前端单测（25.0%）覆盖。
+  - 逐段截图：1440 一行 7 格 `正在运行 0 │ 峰值并发 0 │ 平均耗时 1,326 ms │ 最慢 2,040 ms │ 输出速度 — │ 上下文占用 — │ 成功率 43%`；390 折两行（4 + 3）无溢出；`errors: []`。
+  - `ui-audit --width 390` 与 `--width 1440` 全页面 PASS。
+- **剩余**：P1 #8 还剩「请求流/进度 SSE、OTLP 导出、reasoning token 列」；上下文占用目前只在总览的模型卡显示「窗口内最大单次」，请求详情里逐条显示需 Activity 页拉 model-catalogue，未做。
+
+---
+
 ## 2026-12-22（输出速度 tok/s：每请求一列 + 详情 + insights 每模型/整体汇总）
 
 - **为什么做**：差距文档 P1 #8「可观测深度」里的「输出速度 tok/s」是 ❌（`Output speed tok/s / context occupancy` 原来只有 `ttfb_ms` 字段，无汇总无页面）。

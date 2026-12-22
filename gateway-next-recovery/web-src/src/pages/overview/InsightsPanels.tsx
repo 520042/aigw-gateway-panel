@@ -121,6 +121,13 @@ function ModelRow({ model, busiest }: { model: ModelLoad; busiest: number }) {
       <div><dt>{t('occupancySlowest')}</dt><dd>{model.calls ? milliseconds(model.slowest_ms, t('unknown')) : '—'}</dd></div>
       <div><dt>{t('occupancyOutputSpeed')}</dt>
         <dd data-testid={`occupancy-speed-${model.model}`}>{speedText(model.output_tps, '—')}</dd></div>
+      <div><dt>{t('occupancyContext')}</dt>
+        <dd data-testid={`occupancy-context-${model.model}`}
+          title={model.context_window == null ? undefined : t('occupancyContextDetail', {
+            used: model.largest_prompt.toLocaleString(), window: model.context_window.toLocaleString(),
+          })}>
+          {model.context_used_pct == null ? '—' : `${model.context_used_pct.toFixed(1)}%`}
+        </dd></div>
       <div><dt>{t('occupancySuccess')}</dt><dd>{successRate == null ? '—' : `${successRate}%`}</dd></div>
       {/* Only when at least one call had a price: a dash would read as "$0.00". */}
       {model.priced_calls > 0 && <div><dt>{t('occupancyCost')}</dt>

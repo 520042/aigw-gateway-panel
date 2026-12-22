@@ -287,6 +287,11 @@ impl Store {
                         SUM(CASE WHEN COALESCE(output_tokens, 0) > 0
                                       AND duration_ms > COALESCE(ttfb_ms, 0)
                                  THEN duration_ms - COALESCE(ttfb_ms, 0) ELSE 0 END) AS timed_ms,
+                        MAX(CASE WHEN prompt_includes_cache = 1
+                                 THEN COALESCE(input_tokens, 0)
+                                 ELSE COALESCE(input_tokens, 0)
+                                      + COALESCE(cache_read_tokens, 0)
+                                      + COALESCE(cache_write_tokens, 0) END) AS largest_prompt,
                         SUM(COALESCE(cost_usd, 0)) AS cost_usd,
                         COUNT(cost_usd) AS priced_calls
                  FROM requests
@@ -315,8 +320,9 @@ impl Store {
                     cache_reported: row.get(14)?,
                     timed_tokens: row.get::<_, i64>(15)? as u64,
                     timed_ms: row.get::<_, i64>(16)? as u64,
-                    cost_usd: row.get(17)?,
-                    priced_calls: row.get(18)?,
+                    largest_prompt: row.get::<_, i64>(17)? as u64,
+                    cost_usd: row.get(18)?,
+                    priced_calls: row.get(19)?,
                 })
             })
             .map_err(|_| anyhow!("request insight query failed"))?
@@ -575,6 +581,10 @@ pub struct ModelInsight {
     /// missing cannot inflate the rate with time it never measured.
     pub timed_tokens: u64,
     pub timed_ms: u64,
+    /// The largest single prompt in the group, with the same per-row
+    /// convention reconciliation as `prompt_tokens`: this is what tells the
+    /// operator how close a call came to the model's context window.
+    pub largest_prompt: u64,
     /// Money summed over the rows that had a price, in US$.
     pub cost_usd: f64,
     /// How many rows had a price at all. Below `calls`, the sum is a floor.

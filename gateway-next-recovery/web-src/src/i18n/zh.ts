@@ -526,6 +526,8 @@ export const zh: Dictionary = {
   outputSpeedHint: '输出 token ÷（耗时 − 首 token 时间）；缺计数或首 token 时间时显示 —',
   occupancyOutputSpeed: '输出速度',
   outputSpeedSummary: '整体输出速度 {tps}（按实际解码时间加权）',
+  occupancyContext: '上下文占用',
+  occupancyContextDetail: '单次最大 prompt {used} / 上下文窗口 {window}',
   activityRetention: '最多显示网关返回的最近 200 条记录，不代表完整计费账单。',
   requestDetails: '请求详情',   sourceId: '上游 ID', clientKey: '客户端密钥 ID', showDetails: '详情',
   resultSection: '最终结果', attemptsSection: '实际尝试', skippedSection: '未发送的候选', attemptsLoadFailed: '尝试记录读取失败；结果仍以最终记录为准。', skipsLoadFailed: '候选记录读取失败；未发送的候选可能不完整。',

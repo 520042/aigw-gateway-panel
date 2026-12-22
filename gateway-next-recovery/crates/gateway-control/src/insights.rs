@@ -152,6 +152,17 @@ pub struct ModelLoad {
     /// `duration_ms - ttfb_ms`. `None` when nothing carried a positive decode
     /// time — a rate over zero milliseconds is not "0 tok/s".
     pub output_tps: Option<f64>,
+    /// The largest single prompt in the window, reconciled across reporting
+    /// conventions (see `Usage`).
+    pub largest_prompt: u64,
+    /// The widest context window any connection advertises for this model, or
+    /// `None` when no connection reports one. The same model on several
+    /// connections may differ; the widest is used, so the ratio below is a
+    /// lower bound on how full a call was.
+    pub context_window: Option<u64>,
+    /// `largest_prompt / context_window` as a percentage, one decimal. `None`
+    /// when the window is unknown — a 0% would claim the prompt was empty.
+    pub context_used_pct: Option<f64>,
 }
 
 /// One caller label's traffic in the window.
@@ -229,6 +240,14 @@ fn tokens_per_second(tokens: u64, ms: u64) -> Option<f64> {
     (ms > 0).then(|| ((tokens as f64) * 1000.0 / ms as f64 * 10.0).round() / 10.0)
 }
 
+/// How full the context window got, as a percentage with one decimal. `None`
+/// when the window is unknown or zero — "0%" would claim an empty prompt.
+fn context_used_pct(tokens: u64, window: Option<u64>) -> Option<f64> {
+    window
+        .filter(|value| *value > 0)
+        .map(|value| ((tokens as f64) * 1000.0 / value as f64).round() / 10.0)
+}
+
 pub async fn insights(
     State(state): State<GatewayContext>,
     Query(query): Query<InsightsQuery>,
@@ -282,6 +301,10 @@ pub async fn insights(
     // Live load comes from the process, not the table: a running request has not
     // been written yet, and that is exactly the one the operator wants to see.
     let live = state.metrics.model_loads();
+    let context_windows = state
+        .store
+        .model_context_windows()
+        .map_err(ApiError::storage)?;
     let timed_tokens: u64 = rows.iter().map(|row| row.timed_tokens).sum();
     let timed_ms: u64 = rows.iter().map(|row| row.timed_ms).sum();
     let mut models: Vec<ModelLoad> = rows
@@ -292,6 +315,7 @@ pub async fn insights(
                 .find(|(model, _, _)| model == &row.model)
                 .map(|(_, in_flight, peak)| (*in_flight, *peak))
                 .unwrap_or((0, 0));
+            let context_window = context_windows.get(&row.model).copied();
             ModelLoad {
                 model: row.model,
                 calls: row.calls,
@@ -315,6 +339,9 @@ pub async fn insights(
                 cost_usd: round_money(row.cost_usd),
                 priced_calls: row.priced_calls,
                 output_tps: tokens_per_second(row.timed_tokens, row.timed_ms),
+                largest_prompt: row.largest_prompt,
+                context_window,
+                context_used_pct: context_used_pct(row.largest_prompt, context_window),
             }
         })
         .collect();
@@ -344,6 +371,9 @@ pub async fn insights(
             cost_usd: 0.0,
             priced_calls: 0,
             output_tps: None,
+            largest_prompt: 0,
+            context_window: context_windows.get(model).copied(),
+            context_used_pct: None,
         });
     }
     // Running models first, then by traffic. The page is about the present.
