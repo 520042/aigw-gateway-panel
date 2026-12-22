@@ -607,3 +607,49 @@ async fn syncing_free_prunes_legacy_members_and_collects_connections() {
     );
     mock.abort();
 }
+
+/// Dragging members of the automatic `free` group is a real edit, not a
+/// transient one: `sync_free_group` may append newly eligible models and prune
+/// vanished ones, but it must not re-sort what the operator put in order. The
+/// doc comment promised this; nothing enforced it.
+#[tokio::test]
+async fn syncing_free_keeps_an_operator_reordered_member_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let (base, _, mock) = mock_upstream().await;
+    let state = context(dir.path());
+    // Catalogue order is a, b. The operator dragged b in front of a.
+    seed_connection(
+        &state,
+        "pc_free",
+        &base,
+        &[("free-a", true), ("free-b", true), ("paid", false)],
+        true,
+    );
+    state
+        .store
+        .save_route_group(
+            "free",
+            None,
+            None,
+            &[
+                ("pc_free".into(), "free-b".into(), 1),
+                ("pc_free".into(), "free-a".into(), 1),
+            ],
+            1,
+        )
+        .unwrap();
+    // A connection added later contributes free-c: it joins at the end.
+    seed_connection(&state, "pc_more", &base, &[("free-c", true)], true);
+    gateway_control::groups::sync_free_group(&state).unwrap();
+    let members = state.store.route_group_members("free").unwrap();
+    assert_eq!(
+        members,
+        vec![
+            ("pc_free".to_owned(), "free-b".to_owned(), 1),
+            ("pc_free".to_owned(), "free-a".to_owned(), 1),
+            ("pc_more".to_owned(), "free-c".to_owned(), 1),
+        ],
+        "sync must keep the reordered prefix and only append: {members:?}"
+    );
+    mock.abort();
+}

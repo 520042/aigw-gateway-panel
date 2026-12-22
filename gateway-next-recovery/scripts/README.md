@@ -108,6 +108,20 @@ collapsed to their disabled state. `SQLite backup API` copies live preview data 
 `provider_connections.enabled`, `access_keys.enabled`, `route_groups.enabled` and one active
 version per `installed_packages.package` before starting the instance.
 
+**What a `modelGroups` pass actually touches (2026-12-22 run, `remainingUnseen: 0`):** it clicks
+member remove + Save, so a group's member list really shrinks (65 → 2 on `free`); it flips the
+group switch (`steady` off → on); it turns the found-groups master switch off; and it clicks the
+refresh button, which re-fetches the catalogue (model ids drifted to the `:free` suffix). Undo it
+through the API, not by hand:
+
+1. `node groups-snapshot.mjs save before.json` **before** the run, `diff` after.
+2. `POST /api/v1/groups/<name>/switch {"on":false}` for any group switched on.
+3. `POST /api/v1/groups/found {"on":true}` — the master switch is down after every pass.
+4. `PUT /api/v1/groups` with the old member list: `excluded = previous - requested` is cleared.
+5. Restart `gatewayd`: startup calls `sync_free_group` and re-collects `free` from the catalogue
+   (a PUT alone only keeps the members that still exist, e.g. 7 of 65).
+6. The catalogue drift itself cannot be undone — that is the refresh result, not a bug.
+
 ## ui-member-drag-check.mjs
 
 `ADMIN_TOKEN=<token> BASE=http://127.0.0.1:18815 FOUND=auto-deepseek-v4.1-flash \
@@ -135,6 +149,21 @@ Three traps are pinned in this script:
   payload; `payload: ['text/plain']` is the proof the `dragstart` handler ran.
 - **jsdom has no `DataTransfer`** — the unit tests stub it, this script uses the
   real one Chrome provides.
+
+## ui-switch-pages.mjs
+
+`ADMIN_TOKEN=<token> BASE=http://127.0.0.1:18815 SHOTS=<dir> WIDTH=1440 \
+  node scripts/ui-switch-pages.mjs` covers the other two of the four call sites
+of `.entity-switch`: the Providers page and the Plugins page. For each it finds
+the first **visible** switch (`offsetParent !== null`), screenshots the card it
+lives in and a close-up of the switch, and records its measured box and checked
+state (`34x20`, `providers` on / `plugins` off). `ui-group-editor-sections.mjs`
+covers the remaining two (group row, found row).
+
+Two traps it exists to avoid: `querySelector('.entity-switch')` can match one in
+a collapsed section whose rect is 0×0 (empty shot), and the Plugins page's first
+switch is below the fold, so its elements only become measurable after
+`scrollIntoView`.
 
 ## ui-group-editor-sections.mjs
 
