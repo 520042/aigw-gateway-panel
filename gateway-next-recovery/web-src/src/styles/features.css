@@ -474,13 +474,12 @@ tbody tr:last-child td { border-bottom: 0; }
 /* Only the editable row stacks (title row + member line); the found rows and
    the alias chips keep the single-line .group-head they were written for. */
 .group-head.stacked { flex-direction: column; align-items: stretch; gap: 4px; }
-/* A column flex item keeps its max-content width unless it is told to fit:/n   without this the badge row (and the member line) pushed the whole card
+/* A column flex item keeps its max-content width unless it is told to fit;
+   without this the badge row (and the member line) pushed the whole card
    past a 390px window even though it wraps internally. */
 .group-head.stacked > * { min-width: 0; max-width: 100%; }
 .group-head-row { display: flex; align-items: center; gap: 6px; }
 .group-head-row > .group-head { flex: 1 1 auto; min-width: 0; }
-.group-order { display: inline-flex; flex-direction: column; gap: 0; flex: none; }
-.group-order .icon-button { padding: 0; height: 14px; }
 .group-row.off { opacity: .72; }
 /* Dragging a group: the row follows the pointer ghost, the target shows where it
    would land. Both are only visual, the order is saved on drop. */

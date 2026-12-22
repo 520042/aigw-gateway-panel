@@ -522,15 +522,6 @@ export function ConnectionModelsAndGroups() {
                 });
               }}
               onShare={() => shareGroup.mutate(group.name)}
-              onMove={direction => {
-                const order = mine.map(item => item.name);
-                const at = order.indexOf(group.name);
-                const target = at + direction;
-                if (at < 0 || target < 0 || target >= order.length) return;
-                const [moved] = order.splice(at, 1);
-                order.splice(target, 0, moved);
-                reorder.mutate(order);
-              }}
               onDelete={() => {
                 void ask(t('groupDeleteConfirm', { name: group.name })).then(ok => {
                   if (ok) remove.mutate(group.name);

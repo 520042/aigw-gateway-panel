@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowDown, ArrowUp, GripVertical, Plus, Trash2 } from 'lucide-react';
+import { GripVertical, Plus, Trash2 } from 'lucide-react';
 import { useGroupPlan, useKeys, useStrategies } from '../../lib/queries';
 import { usePreferences } from '../../components/Preferences';
 import { Badge, ErrorNotice, Loading } from '../../components/UI';
@@ -994,7 +994,7 @@ function InlineStrategy({ group, saving, onChange }: {
   </select>;
 }
 
-export function GroupRow({ group, connections, catalogue, groups, saving, deletable, auto, onSave, onDelete, onSwitch, onMove, onCopy, onShare, onDragStart, onDragEnd, onDragOver, onDrop, dragging, dragOver, picked, onPick }: {
+export function GroupRow({ group, connections, catalogue, groups, saving, deletable, auto, onSave, onDelete, onSwitch, onCopy, onShare, onDragStart, onDragEnd, onDragOver, onDrop, dragging, dragOver, picked, onPick }: {
   group: RouteGroup;
   connections: ProviderConnection[];
   catalogue: CatalogueConnection[] | undefined;
@@ -1006,7 +1006,6 @@ export function GroupRow({ group, connections, catalogue, groups, saving, deleta
   onSave: (draft: GroupDraft) => void;
   onDelete: () => void;
   onSwitch?: (on: boolean) => void;
-  onMove?: (direction: -1 | 1) => void;
   onCopy?: () => void;
   onShare?: () => void;
   /** Drag-to-reorder: the container owns the order, the row reports the events. */
@@ -1055,12 +1054,8 @@ export function GroupRow({ group, connections, catalogue, groups, saving, deleta
         onDragEnd={() => onDragEnd?.()}>
         <GripVertical size={14} />
       </span>}
-      {onMove && <span className="group-order">
-        <button type="button" className="icon-button" aria-label={t('groupMoveUp')}
-          data-testid={`group-up-${group.name}`} onClick={() => onMove(-1)}><ArrowUp size={13} /></button>
-        <button type="button" className="icon-button" aria-label={t('groupMoveDown')}
-          data-testid={`group-down-${group.name}`} onClick={() => onMove(1)}><ArrowDown size={13} /></button>
-      </span>}
+      {/* No up/down pair: the grip reorders the list, and two arrows here meant
+          the head row lost that width to buttons nobody used. */}
       <button type="button" className="group-head stacked" aria-expanded={open}
         data-testid={`group-head-${group.name}`} onClick={() => setOpen(value => !value)}>
         <span className="group-head-title">
