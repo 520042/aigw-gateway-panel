@@ -12,6 +12,20 @@
 
 ---
 
+## 2026-12-23（路由策略补 `pace` / `smart`；magpie 差距巡检收口）
+
+- **为什么做**：magpie 差距巡检（对比 `_refs_magpie/gateway-routing.md` + `client.js` 的 MODES）——上轮已完成 `cheap/fast/usage`，剩 `pace`（按剩余额度/小时到重置）与 `smart`（Quota first：最早到期优先、90%+ 降档）可落地；`Allowance.windows` 已有 `resets_at/runs_out_at/used_percent/aside/credits`，不需要新数据模型。
+- **改了什么**：
+  - `crates/gateway-control/src/routing.rs`：`Strategy` 加 `Pace`/`Smart`（parse/as_str/uses_allowance）；`Seat` 加 `pace: Option<f64>`、`tier()`（used≥98→2、≥90→1）；`Pace`：band（0 有额度 / 1 tier>0 / 2 spent）→ pace 降序 → 原序；`Smart`：rank（0 有额度未到 90% / 1 未知 / 2 90%+ 或 spent）→ expiry 升序 → 原序。单测 +4（pace 排序与 90% 降档、smart 排序与 tier、parse/uses_allowance）。
+  - `allowance.rs`：`Allowance::pace_per_hour(now)` = 最早到期（`runs_out_at.or(resets_at)`）且仍有余额、非 credits 窗口的 left ÷ 距到期小时；`None` 语义（无 deadline / 已过期 / 无 share）；单测 +3。
+  - `routes.rs::plan_group`：`Pace` 时每成员计算 `pace`（从 `state.allowances`，无额外查询）；`Smart` 走既有 `allowance` 填充（`uses_allowance()` 已含）。
+  - `gateway-storage/src/groups.rs::STRATEGIES` 加 `"pace","smart"`；`strategies.rs /api/v1/strategies` 内置列表加两项；前端 `types.ts`（BuiltinStrategy）、`GroupRow.tsx`（STRATEGIES 选择器）、`zh.ts/en.ts`（2 组文案）。
+  - 集成测试 `tests/route_strategy.rs` +2（pace 按 >0/h 排、90% 排后、未测在中间；smart 按最早重置 + unknown 在中 + 90% 后）；旧测试 `an_unknown_strategy_is_refused...` 的未知样例由 `smart` 改 `"nope"`；`strategyPicker.test.tsx` +1（下拉含 到期前用完/额度优先 并可选中）。
+- **证据**：`cargo test -p gateway-control --lib` **202**、`--test route_strategy` **19**、`--test group_controls/route_groups/busy_routing/gateway_strategy/route_chain/failover/magpie_accounts/allowance_outlook` 全绿（`agent_config` 8 项失败因本机 Node 无 permission model，非本次）；`gateway-storage --lib` **51**；`tsc --noEmit` 干净；`vitest run` **40 文件 307→308**（strategyPicker 4 项）；`vite build` 通过；`build.ps1 -Task build` 产 `D:\gw-target\...\gatewayd.exe`（02:38）。
+  - 真机 18815（数据 `%TEMP%/gw-ui-audit/data`，重启后）：`GET /api/v1/strategies` → `[...,"usage","pace","smart"]`；`PUT /api/v1/groups` 存 `strategy:"pace"` 返回 201，DELETE 204；`ui-audit --width 390` 与 `1440` PASS。
+- **剩余（待确认，未动手）**：`turn` 亲和档位（需「轮次」定义，当前无入口）；`fast` 每第 5 个未测成员探测；默认策略仍是 `order`（magpie 默认 Quota first —— 改默认属行为决策）。
+
+
 ## 2026-12-22（路由策略补 3 个：`cheap` / `fast` / `usage`；`pace`/`smart` 待数据模型与分类器）
 
 - 存储层（`gateway-storage/src/requests.rs`）：

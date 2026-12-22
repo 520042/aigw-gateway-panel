@@ -22,6 +22,8 @@ const STRATEGIES: { value: RouteStrategy; label: MessageKey; hint: MessageKey }[
   { value: 'cheap', label: 'strategyCheap', hint: 'strategyCheapHint' },
   { value: 'fast', label: 'strategyFast', hint: 'strategyFastHint' },
   { value: 'usage', label: 'strategyUsage', hint: 'strategyUsageHint' },
+  { value: 'pace', label: 'strategyPace', hint: 'strategyPaceHint' },
+  { value: 'smart', label: 'strategySmart', hint: 'strategySmartHint' },
   { value: 'manual', label: 'strategyManual', hint: 'strategyManualHint' },
 ];
 

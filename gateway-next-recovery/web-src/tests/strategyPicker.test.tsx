@@ -84,6 +84,17 @@ describe('plugin strategies in the group picker', () => {
     expect(within(select).getByRole('option', { name: 'gone/strategy' })).toBeTruthy();
   });
 
+  it('offers the allowance-driven pace and smart strategies', async () => {
+    mount();
+    const row = await screen.findByTestId('group-hand');
+    fireEvent.click(within(row).getByRole('button', { expanded: false }));
+    const select = await within(row).findByTestId('group-strategy-hand') as HTMLSelectElement;
+    await waitFor(() => expect(within(select).getByRole('option', { name: '到期前用完' })).toBeTruthy());
+    expect(within(select).getByRole('option', { name: '额度优先' })).toBeTruthy();
+    fireEvent.change(select, { target: { value: 'pace' } });
+    expect(select.value).toBe('pace');
+  });
+
   it('says on the plan when the plugin strategy fell back to the listed order', async () => {
     vi.mocked(api.groups).mockResolvedValue([group('reserve/ceiling' as RouteGroup['strategy'])]);
     vi.spyOn(api, 'groupPlan').mockResolvedValue({

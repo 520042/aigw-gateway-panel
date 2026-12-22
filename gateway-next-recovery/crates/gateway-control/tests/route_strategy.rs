@@ -320,7 +320,7 @@ async fn an_unknown_strategy_is_refused_rather_than_defaulted() {
         &state,
         "PUT",
         "/api/v1/groups",
-        json!({"name":"hand","strategy":"smart","members":[{"source_id":a,"model":"m"}]}),
+        json!({"name":"hand","strategy":"nope","members":[{"source_id":a,"model":"m"}]}),
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
@@ -454,7 +454,10 @@ async fn a_resting_member_goes_last_but_is_still_used_alone() {
     let state = context(dir.path());
     let resting = seed(&state, "resting", "m");
     let ready = seed(&state, "ready", "m");
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
     state
         .store
         .set_connection_cooldown(&resting, "m", now + 60_000, "rate_limited", now)
@@ -502,7 +505,10 @@ async fn an_alias_skips_a_resting_target_and_keeps_it_as_the_last_resort() {
     .await;
     // The primary is resting after a 429, so the very next request must reach the
     // fallback instead of retrying the member that just refused it.
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
     state
         .store
         .set_connection_cooldown(&first, "m", now + 60_000, "rate_limited", now)
@@ -552,19 +558,28 @@ async fn cheap_orders_by_list_price_and_puts_unpriced_members_last() {
     // Catalogue prices per connection: hi 10/50, lo 1/2, mid 5/20 (input/output).
     // One snapshot: replace_model_prices deletes the table first, so the
     // three rows must go in one call rather than three.
-    let prices: Vec<gateway_storage::prices::PriceRow> = [(hi.as_str(), 10.0, 50.0), (lo.as_str(), 1.0, 2.0), (mid.as_str(), 5.0, 20.0)]
-        .into_iter()
-        .map(|(id, input, output)| gateway_storage::prices::PriceRow {
-            // provider_id is `prov-<seed id>` (the connection's own provider id)
-            provider: format!("prov-{}", id.trim_start_matches("pc_")),
-            model: "m".into(),
-            cost: gateway_domain::ModelCost { input, output: Some(output), cache_read: None, cache_write: None },
-            over_200k: None,
-            currency: "USD".into(),
-            source: "test".into(),
-            fetched_at: 1,
-        })
-        .collect();
+    let prices: Vec<gateway_storage::prices::PriceRow> = [
+        (hi.as_str(), 10.0, 50.0),
+        (lo.as_str(), 1.0, 2.0),
+        (mid.as_str(), 5.0, 20.0),
+    ]
+    .into_iter()
+    .map(|(id, input, output)| gateway_storage::prices::PriceRow {
+        // provider_id is `prov-<seed id>` (the connection's own provider id)
+        provider: format!("prov-{}", id.trim_start_matches("pc_")),
+        model: "m".into(),
+        cost: gateway_domain::ModelCost {
+            input,
+            output: Some(output),
+            cache_read: None,
+            cache_write: None,
+        },
+        over_200k: None,
+        currency: "USD".into(),
+        source: "test".into(),
+        fetched_at: 1,
+    })
+    .collect();
     state.store.replace_model_prices(&prices).unwrap();
     let (status, body) = send(
         &state,
@@ -679,7 +694,10 @@ async fn fast_puts_a_faster_measured_member_before_a_slow_one_and_unmeasured_las
         ]}),
     )
     .await;
-    assert_eq!(plan_ids(&state, "hand").await, vec![quick, slow, unmeasured]);
+    assert_eq!(
+        plan_ids(&state, "hand").await,
+        vec![quick, slow, unmeasured]
+    );
 }
 
 #[tokio::test]
@@ -846,4 +864,95 @@ async fn the_plan_lists_only_members_that_can_serve() {
     let (status, body) = send(&state, "GET", "/api/v1/groups/hand/plan", Value::Null).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["members"].as_array().unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn pace_spends_the_most_allowance_per_hour_first_and_holds_near_full_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = context(dir.path());
+    // `rich`: 80% left of a 1-hour window -> 0.8/h. `poor`: 20% left of a
+    // 1-hour window -> 0.2/h. `near`: 95% used, highest pace, held back.
+    let rich = seed(&state, "rich", "m");
+    let poor = seed(&state, "poor", "m");
+    let near = seed(&state, "near", "m");
+    let unknown = seed(&state, "unknown", "m");
+    let now = gateway_domain::now_ms();
+    state.allowances.put(
+        &rich,
+        reading(json!([{ "name": "w", "used": 20, "resetsAt": now + 3_600_000u64 }])),
+    );
+    state.allowances.put(
+        &poor,
+        reading(json!([{ "name": "w", "used": 80, "resetsAt": now + 3_600_000u64 }])),
+    );
+    state.allowances.put(
+        &near,
+        reading(json!([{ "name": "w", "used": 95, "resetsAt": now + 3_600_000u64 }])),
+    );
+    let (status, saved) = send(
+        &state,
+        "PUT",
+        "/api/v1/groups",
+        json!({"name":"hand","strategy":"pace","members":[
+            {"source_id":poor,"model":"m"},
+            {"source_id":near,"model":"m"},
+            {"source_id":unknown,"model":"m"},
+            {"source_id":rich,"model":"m"}
+        ]}),
+    )
+    .await;
+    assert!(status.is_success(), "{saved}");
+    assert_eq!(
+        plan_ids(&state, "hand").await,
+        vec![rich, poor, unknown, near]
+    );
+    let (_, list) = send(&state, "GET", "/api/v1/strategies", Value::Null).await;
+    let names: Vec<&str> = list["builtin"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert!(names.contains(&"pace"), "{list}");
+    assert!(names.contains(&"smart"), "{list}");
+}
+
+#[tokio::test]
+async fn smart_puts_the_soonest_renewal_first_and_tiers_near_full_and_unknown() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = context(dir.path());
+    let soon = seed(&state, "soon", "m");
+    let later = seed(&state, "later", "m");
+    let near = seed(&state, "near", "m");
+    let unknown = seed(&state, "unknown", "m");
+    let now = gateway_domain::now_ms();
+    state.allowances.put(
+        &soon,
+        reading(json!([{ "name": "w", "used": 10, "resetsAt": now + 3 * 3_600_000u64 }])),
+    );
+    state.allowances.put(
+        &later,
+        reading(json!([{ "name": "w", "used": 10, "resetsAt": now + 30 * 86_400_000u64 }])),
+    );
+    state.allowances.put(
+        &near,
+        reading(json!([{ "name": "w", "used": 95, "resetsAt": now + 3_600_000u64 }])),
+    );
+    let (status, saved) = send(
+        &state,
+        "PUT",
+        "/api/v1/groups",
+        json!({"name":"hand","strategy":"smart","members":[
+            {"source_id":near,"model":"m"},
+            {"source_id":unknown,"model":"m"},
+            {"source_id":later,"model":"m"},
+            {"source_id":soon,"model":"m"}
+        ]}),
+    )
+    .await;
+    assert!(status.is_success(), "{saved}");
+    assert_eq!(
+        plan_ids(&state, "hand").await,
+        vec![soon, later, unknown, near]
+    );
 }
