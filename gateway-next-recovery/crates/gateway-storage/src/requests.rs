@@ -101,6 +101,30 @@ impl Store {
         result
     }
 
+    /// Every retained row, newest first — what the CSV export writes.
+    ///
+    /// `requests()` is the console's 200-row page; the table itself keeps
+    /// `RETAINED_REQUESTS` rows. An export that silently stopped at the page
+    /// size would be wrong for its one purpose: auditing the whole window.
+    pub fn requests_all(&self) -> Result<Vec<RequestRecord>> {
+        let connection = self.connection()?;
+        let mut statement = connection
+            .prepare(
+                "SELECT id, source_id, model, key_id, status, status_code, error_code, stream,
+                 ttfb_ms, duration_ms, input_tokens, output_tokens, total_tokens, created_at,
+                 purpose, agent, cache_read_tokens, cache_write_tokens, prompt_includes_cache,
+                 cost_usd
+                 FROM requests ORDER BY created_at DESC, rowid DESC LIMIT ?1",
+            )
+            .map_err(|_| anyhow!("request history query failed"))?;
+        let result = statement
+            .query_map([RETAINED_REQUESTS as i64], read_request)
+            .map_err(|_| anyhow!("request history query failed"))?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|_| anyhow!("request record invalid"));
+        result
+    }
+
     /// Persist one outbound attempt. Called while the request is in flight.
     pub fn record_attempt(&self, attempt: &RequestAttempt) -> Result<()> {
         self.connection()?

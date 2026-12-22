@@ -521,6 +521,7 @@ export const zh: Dictionary = {
   keySecurity: '此提示打开期间，令牌仅保留在内存中。请将其用作 /v1 的 Bearer 凭证，不要用作管理员令牌。',
   filterActivity: '搜索请求 ID、模型或上游',   allStatuses: '全部状态', noMatches: '没有匹配的请求',
   clearFilter: '清除筛选',   streamMode: 'SSE', jsonMode: 'JSON', httpStatus: 'HTTP',
+  activityExportCsv: '导出 CSV', activityExportCsvHint: '下载完整请求记录（CSV，全部保留记录，不限于页面显示的前 200 条）',
   activityRetention: '最多显示网关返回的最近 200 条记录，不代表完整计费账单。',
   requestDetails: '请求详情',   sourceId: '上游 ID', clientKey: '客户端密钥 ID', showDetails: '详情',
   resultSection: '最终结果', attemptsSection: '实际尝试', skippedSection: '未发送的候选', attemptsLoadFailed: '尝试记录读取失败；结果仍以最终记录为准。', skipsLoadFailed: '候选记录读取失败；未发送的候选可能不完整。',

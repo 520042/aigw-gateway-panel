@@ -150,6 +150,20 @@ Three traps are pinned in this script:
 - **jsdom has no `DataTransfer`** — the unit tests stub it, this script uses the
   real one Chrome provides.
 
+## activity-export-check.mjs
+
+`ADMIN_TOKEN=<token> BASE=http://127.0.0.1:18815 SHOTS=<dir> \
+  node scripts/activity-export-check.mjs` clicks the Activity page's 「导出 CSV」
+in a real Chrome with `Browser.setDownloadBehavior` pointed at `SHOTS/downloads`,
+then reads the file back: button text/size/disabled state, downloaded byte count,
+row count and the header line. Only this proves the three halves agree — the
+button, the Blob hand-off to an anchor, and the browser actually writing a file.
+
+**Always run it with a fresh `SHOTS` directory.** The script cannot clear the old
+download (`rm` on a Windows temp path is blocked by the safe-delete guard), so a
+reused directory makes it read the *previous* run's file and report a plausible
+but stale row count. That happened once; the numbers looked fine.
+
 ## ui-switch-pages.mjs
 
 `ADMIN_TOKEN=<token> BASE=http://127.0.0.1:18815 SHOTS=<dir> WIDTH=1440 \

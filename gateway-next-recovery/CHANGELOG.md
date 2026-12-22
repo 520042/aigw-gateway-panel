@@ -12,6 +12,30 @@
 
 ---
 
+## 2026-12-22（请求记录 CSV 导出：`GET /api/v1/requests/export.csv` + 页头按钮）
+
+- **为什么做**：差距文档 P1「可观测深度」里 CSV 导出是明确的 ❌（magpie 有，主项目没有）。
+- **改了什么**：
+  - `crates/gateway-storage/src/requests.rs`：新增 `requests_all()`。原来只有 `requests()`，SQL 写死 `LIMIT 200`（控制台页大小），而表按 `RETAINED_REQUESTS = 2000` 保留。导出如果复用 `requests()` 就会**悄悄截断**，而导出唯一用途就是审计完整窗口。
+  - `crates/gateway-control/src/request_csv.rs`（新）：19 列固定表头 + `render()` / `row()` / `cell()`。三个约定：
+    - **未知值输出空单元格，不输出 0**：`Option<u64>` 的「上游没说」和「说了 0」是两件事，CSV 也要保住这个区别。
+    - **公式注入防护**：以 `= + - @` 开头的单元格加 `'` 前缀。这不是防攻击——目录里的模型 id 本来就有 `@preset/...`，Excel/WPS 会当公式算。
+    - 行尾用 `\n` 而不是 RFC 4180 的 `\r\n`：电子表格都吃，而按行读的工具会把 `\r` 留在最后一个单元格里。
+  - `crates/gateway-control/src/lib.rs`：`pub mod request_csv;`、路由 `GET /api/v1/requests/export.csv`、handler 返回 `text/csv; charset=utf-8` + `Content-Disposition: attachment; filename="requests.csv"`（走浏览器下载，不在 JS 里拼字符串）。
+  - 前端：`api.ts` 加 `requestsCsv()`（返回 Blob）；Activity 页头加「导出 CSV」按钮（与「刷新」同为 `.button`、图标 15px，空日志禁用，失败走 `ErrorNotice`）；i18n 两个 key。
+  - 测试：`request_csv` 3 个单测（表头/转义/空值）、`tests/requests_export.rs` 3 个集成测试（下载头 + 转义 + `@` 防护、空日志仍有表头、**205 条记录导出 206 行而 JSON 页仍 200**）、`tests/activityExport.test.tsx` 2 个（Blob→anchor→download→revoke、无记录时禁用）。
+  - `scripts/activity-export-check.mjs`（新）：真 Chrome 点按钮，`Browser.setDownloadBehavior` 接住下载，回读文件字节与行数。
+- **证据**（18815 预览实例，最新构建）：
+  - `cargo test -p gateway-control --lib` **181 passed**；`--test requests_export` **3 passed**。
+  - `vitest run` **37 文件 292 项全绿**。
+  - 接口：`content-type: text/csv; charset=utf-8`、`content-disposition: attachment; filename="requests.csv"`、**323 行 / 55021 字节**（表里真实保留数，证明 `requests_all` 生效）。
+  - 端到端：按钮 `97×34`（与刷新同高）、enabled，点击后浏览器落盘 `requests.csv` **55021 字节 / 323 行**，表头一致，`errors: []`。
+  - `ui-audit --width 390` 与 `--width 1440`：全页面 PASS。
+- **踩到的坑**：第一次跑端到端脚本时想 `rm` 掉旧下载文件，被 safe-delete 拦下（`embedded drive prefix is not allowed`），于是脚本读到了**上一次的旧文件**（200 行）却看不出来。验证下载类功能必须换输出目录，或先确认文件 mtime；不能靠「删掉再跑」。
+- **边界**：导出是「表里保留的全部」（上限 `RETAINED_REQUESTS = 2000`），不是历史全量——请求表本身只留这么多，页脚 `activityRetention` 说的就是这个。
+
+---
+
 ## 2026-12-22（收尾三件事：补齐 plugins 开关截图、group crawl 点完、free 顺序契约定死）
 
 - **背景**：上一轮留了三个尾巴 —— plugins 页首个开关没截到（只按共用 CSS 推断）、`ui-crawl` 两次都没点完（`remainingUnseen` 172 / 181）、`free` 自动组拖动顺序会不会被自动收集重写「未验证」。

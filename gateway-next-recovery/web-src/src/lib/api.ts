@@ -147,6 +147,12 @@ export const api = {
   subscriptions: (signal?: AbortSignal) => json<SubscriptionAccount[]>('/subscriptions', { signal }),
   refreshSubscription: (id: string) => json<{ outcome: 'renewed' | 'already_fresh' | 'not_refreshable'; account: SubscriptionAccount }>(`${idPath('subscriptions', id)}/refresh`, { method: 'POST', body: body({}) }),
   requests: (signal?: AbortSignal) => json<RequestRecord[]>('/requests', { signal }),
+  /** The same rows as a CSV download. A Blob, not text: the browser's download
+   *  path decides the encoding, and a 20k-row file is not parsed in JS. */
+  requestsCsv: async (signal?: AbortSignal): Promise<Blob> => {
+    const response = await apiRequest('/requests/export.csv', { signal });
+    return response.blob();
+  },
   requestAttempts: (id: string) => json<RequestAttempt[]>(`/requests/${encodeURIComponent(id)}/attempts`),
   requestSkips: (id: string) => json<RequestSkip[]>(`/requests/${encodeURIComponent(id)}/skips`),
   startPkceAuthorization: (input: PkceStartInput) => json<PkceStart>('/subscriptions/oauth/pkce', { method: 'POST', body: body(input) }),

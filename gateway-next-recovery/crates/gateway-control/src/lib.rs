@@ -47,6 +47,7 @@ pub mod provider_timer;
 // module stays private, the one fact they need is re-exported.
 pub use provider_host::host_available;
 pub mod reqlog;
+pub mod request_csv;
 mod response_fields;
 mod responses;
 mod retirement;
@@ -59,7 +60,9 @@ pub mod verification;
 
 use axum::{
     extract::State,
+    http::header,
     middleware as axum_middleware,
+    response::{IntoResponse, Response},
     routing::{get, post},
     Json, Router,
 };
@@ -452,6 +455,7 @@ pub fn router(state: GatewayContext) -> Router {
         )
         .route("/api/v1/keys/:id/rotate", post(keys::rotate))
         .route("/api/v1/requests", get(requests))
+        .route("/api/v1/requests/export.csv", get(requests_export_csv))
         .route("/api/v1/requests/:id/attempts", get(request_attempts))
         .route("/api/v1/requests/:id/skips", get(request_skips))
         .route("/api/v1/insights", get(insights::insights))
@@ -600,6 +604,29 @@ async fn requests(
     State(state): State<GatewayContext>,
 ) -> Result<Json<Vec<gateway_domain::RequestRecord>>, ApiError> {
     Ok(Json(state.store.requests().map_err(ApiError::storage)?))
+}
+
+/// The same rows the Activity page reads, as a downloadable spreadsheet.
+///
+/// A `Content-Disposition: attachment` response rather than a JSON envelope:
+/// the browser's own download UI is what keeps a 20k-row export out of memory
+/// in a React state and what shows the file size while it streams.
+async fn requests_export_csv(
+    State(state): State<GatewayContext>,
+) -> Result<Response, ApiError> {
+    let records = state.store.requests_all().map_err(ApiError::storage)?;
+    let body = request_csv::render(&records);
+    Ok((
+        [
+            (header::CONTENT_TYPE, "text/csv; charset=utf-8"),
+            (
+                header::CONTENT_DISPOSITION,
+                "attachment; filename=\"requests.csv\"",
+            ),
+        ],
+        body,
+    )
+        .into_response())
 }
 
 /// Candidates skipped before an outbound attempt (for example, a cooling
