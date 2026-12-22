@@ -35,6 +35,11 @@ pub(crate) struct PlanContext {
     /// `none` / `low` / `medium` / `high` / `xhigh` / `max`, as the caller
     /// stated it; `None` when the request does not say.
     pub effort: Option<String>,
+    /// True while the conversation is inside one turn — the agent is sending a
+    /// tool result back after an assistant call — and false when the last
+    /// message is the user's own words. Used by the `turn` affinity mode: a
+    /// conversation stays put within a turn, and a new turn routes afresh.
+    pub within_turn: bool,
 }
 
 /// The conversation headers a client may name its conversation with, in the
@@ -130,6 +135,32 @@ pub(crate) fn build(
         estimated_tokens,
         has_image,
         effort: effort_of(raw),
+        within_turn: within_turn(request),
+    }
+}
+
+/// Whether this request is still inside the turn whose user message opened it:
+/// the agent is sending tool results back, or continuing from its own call.
+///
+/// A new turn is the user speaking again: the trailing message is a `user`
+/// message that carries their words, not a tool result. An earlier tool call
+/// somewhere in the history does not make the request part of that turn — the
+/// user's next message closes the previous tool loop.
+///
+/// * last message is `tool` (a tool result) → still in the turn;
+/// * last message is `assistant` with tool calls (the model continuing) →
+///   still in the turn;
+/// * last message is `user` (the user's own words) → a new turn;
+/// * last message `assistant` with text only (a regenerate after a reply) →
+///   not a tool loop; treat as a fresh turn so routing can move on.
+fn within_turn(request: &CanonicalRequest) -> bool {
+    let Some(last) = request.messages.last() else {
+        return false;
+    };
+    match last.role.as_str() {
+        "tool" => true,
+        "assistant" => last.tool_calls.as_ref().is_some_and(|calls| !calls.is_empty()),
+        _ => false,
     }
 }
 
@@ -198,5 +229,84 @@ pub(crate) fn effort_rank(level: &str) -> Option<u8> {
         "xhigh" => Some(4),
         "max" => Some(5),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn msg(role: &str, content: &str) -> gateway_domain::ChatMessage {
+        serde_json::from_value(serde_json::json!({"role": role, "content": content})).unwrap()
+    }
+
+    fn msg_with_tool_call(role: &str, content: &str) -> gateway_domain::ChatMessage {
+        serde_json::from_value(serde_json::json!({
+            "role": role, "content": content,
+            "tool_calls": [{"id": "call_1", "type": "function",
+                "function": {"name": "lookup", "arguments": "{}"}}]
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn within_turn_is_true_only_for_tool_rounds_and_assistant_continuations() {
+        assert!(!within_turn(&CanonicalRequest {
+            model: "m".into(),
+            messages: vec![msg("user", "hi")],
+            ..Default::default()
+        }));
+        assert!(within_turn(&CanonicalRequest {
+            model: "m".into(),
+            messages: vec![
+                msg("user", "hi"),
+                msg_with_tool_call("assistant", ""),
+                msg("tool", "result"),
+            ],
+            ..Default::default()
+        }));
+        assert!(within_turn(&CanonicalRequest {
+            model: "m".into(),
+            messages: vec![msg("user", "hi"), msg_with_tool_call("assistant", "")],
+            ..Default::default()
+        }));
+        assert!(!within_turn(&CanonicalRequest {
+            model: "m".into(),
+            messages: vec![
+                msg("user", "hi"),
+                msg_with_tool_call("assistant", ""),
+                msg("tool", "result"),
+                msg("assistant", "done"),
+                msg("user", "next"),
+            ],
+            ..Default::default()
+        }));
+        assert!(!within_turn(&CanonicalRequest {
+            model: "m".into(),
+            messages: vec![msg("user", "hi"), msg("assistant", "hi there")],
+            ..Default::default()
+        }));
+    }
+
+    #[test]
+    fn build_sets_within_turn_and_keeps_it_false_for_plain_user_turns() {
+        let request = CanonicalRequest {
+            model: "m".into(),
+            messages: vec![
+                msg("user", "hi"),
+                msg_with_tool_call("assistant", ""),
+                msg("tool", "result"),
+            ],
+            ..Default::default()
+        };
+        let plan = build(None, HeaderHints::default(), &request, None);
+        assert!(plan.within_turn);
+        let plain = CanonicalRequest {
+            model: "m".into(),
+            messages: vec![msg("user", "hi")],
+            ..Default::default()
+        };
+        let plan = build(None, HeaderHints::default(), &plain, None);
+        assert!(!plan.within_turn);
     }
 }

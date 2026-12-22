@@ -354,19 +354,25 @@ impl Store {
     /// strategy. One query over the retained request rows; a connection that has
     /// never served is simply absent, which `rotate` reads as "least recently
     /// used" and tries first.
+    ///
+    /// Ties on `created_at` are broken by `rowid` so two requests written in the
+    /// same millisecond still order by insertion. The returned value packs the
+    /// millisecond timestamp and rowid into one `u64`; callers only compare it.
     pub fn last_used_by_connection(&self) -> Result<std::collections::HashMap<String, u64>> {
         let connection = self.connection()?;
         let mut statement = connection
             .prepare(
-                "SELECT source_id, MAX(created_at) FROM requests
+                "SELECT source_id, MAX(created_at), MAX(rowid) FROM requests
                  WHERE status = 'success' GROUP BY source_id",
             )
             .map_err(|_| anyhow!("last used query failed"))?;
         let rows = statement
             .query_map([], |row| {
+                let used: i64 = row.get(1)?;
+                let rowid: i64 = row.get(2)?;
                 Ok((
                     row.get::<_, String>(0)?,
-                    row.get::<_, i64>(1)?.max(0) as u64,
+                    ((used.max(0) as u64) << 20) | (rowid.max(0) as u64 & 0xF_FFFF),
                 ))
             })
             .map_err(|_| anyhow!("last used query failed"))?

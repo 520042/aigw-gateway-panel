@@ -28,8 +28,8 @@ pub struct RouteGroup {
     pub nested: Vec<(String, u32)>,
     /// The one member a manual group sends every request to.
     pub picked: Option<(String, String)>,
-    /// `off`, `session` or `strict`: whether a conversation stays on the member
-    /// that answered it.
+    /// `off`, `session`, `turn` or `strict`: whether a conversation stays on
+    /// the member that answered it (`turn` only within one turn).
     pub affinity: String,
     /// Connection ids this group may use. Empty means every connection.
     pub accounts: Vec<String>,

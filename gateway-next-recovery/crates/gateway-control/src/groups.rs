@@ -1154,7 +1154,7 @@ pub async fn save(
         None | Some(Value::Null) => None,
         Some(value) => {
             let value = value.as_str().ok_or_else(invalid)?;
-            if !matches!(value, "off" | "session" | "strict") {
+            if !matches!(value, "off" | "session" | "turn" | "strict") {
                 return Err(ApiError::new(400, "INVALID_GROUP_AFFINITY"));
             }
             Some(value.to_owned())
@@ -1529,6 +1529,10 @@ pub struct PlanQuery {
     pub effort: Option<String>,
     pub agent: Option<String>,
     pub session: Option<String>,
+    /// True when the request being previewed is a tool result (inside a turn).
+    /// The preview cannot derive it from a body it was not given, so a caller
+    /// may state it; omitted means a user turn.
+    pub within_turn: Option<bool>,
 }
 
 pub async fn plan(
@@ -1565,6 +1569,7 @@ pub async fn plan(
         estimated_tokens: query.tokens.unwrap_or(0),
         has_image: query.images.unwrap_or(false),
         effort,
+        within_turn: query.within_turn.unwrap_or(false),
     };
     let Some(resolved) = crate::routes::resolve_stored_group(&state, &name, &ctx)? else {
         return Err(ApiError::new(404, "GROUP_NOT_FOUND"));
@@ -1582,6 +1587,7 @@ pub async fn plan(
         &members,
         ctx.session.as_deref(),
         now_ms(),
+        ctx.within_turn,
     )?;
     let strict_hold = if shape.affinity == "strict" {
         hold.clone()
@@ -2265,7 +2271,7 @@ pub async fn import(
             let value = value
                 .as_str()
                 .ok_or_else(|| ApiError::new(400, "INVALID_ROUTE_GROUP_IMPORT"))?;
-            if !matches!(value, "off" | "session" | "strict") {
+            if !matches!(value, "off" | "session" | "turn" | "strict") {
                 return Err(ApiError::new(400, "INVALID_GROUP_AFFINITY"));
             }
             Some(value.to_owned())

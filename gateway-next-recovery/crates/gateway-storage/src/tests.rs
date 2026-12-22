@@ -1282,3 +1282,41 @@ fn speed_samples_use_decode_time_and_ignore_failed_or_unmeasured_rows() -> Resul
     assert!(sample.ttft_ms.unwrap() > 100.0 && sample.ttft_ms.unwrap() < 300.0, "{sample:?}");
     Ok(())
 }
+
+#[test]
+fn last_used_order_breaks_millisecond_ties_by_insertion() -> anyhow::Result<()> {
+    let dir = tempdir()?;
+    let store = Store::open(&dir.path().join("last-used.db"))?;
+    let record = |id: &str, source: &str, created_at: u64| gateway_domain::RequestRecord {
+        id: id.into(),
+        source_id: source.into(),
+        model: "m".into(),
+        key_id: None,
+        status: "success".into(),
+        status_code: 200,
+        error_code: None,
+        stream: false,
+        ttfb_ms: None,
+        duration_ms: 1,
+        usage: gateway_domain::Usage::default(),
+        purpose: None,
+        agent: None,
+        cost_usd: None,
+        created_at,
+    };
+    // Two different connections succeed inside the same millisecond: the later
+    // insert must rank newer, or `rotate` falls back to the listed order.
+    store.record(&record("req_a", "pc_a", 10))?;
+    store.record(&record("req_b", "pc_b", 10))?;
+    let last = store.last_used_by_connection()?;
+    assert!(
+        last["pc_b"] > last["pc_a"],
+        "later insert must rank newer: {:?}",
+        last
+    );
+    // A newer timestamp still outranks an older one with a bigger rowid.
+    store.record(&record("req_a2", "pc_a", 20))?;
+    let last = store.last_used_by_connection()?;
+    assert!(last["pc_a"] > last["pc_b"], "{:?}", last);
+    Ok(())
+}

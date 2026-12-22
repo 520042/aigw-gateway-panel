@@ -280,6 +280,8 @@ export const en = {
   affinityOffHint: 'Every request is routed afresh.',
   affinitySession: 'Whole conversation',
   affinitySessionHint: 'A conversation stays on the member that answered it until that member cannot serve; switching accounts loses the prompt cache, and this avoids switching every turn.',
+  affinityTurn: 'Within a turn',
+  affinityTurnHint: 'A conversation stays put while the agent sends tool results back within one turn; when you speak again, routing decides afresh.',
   affinityStrict: 'Strict',
   affinityStrictHint: 'Never switch, even when that member is rate-limited or out of allowance; the error goes back to the caller.',
   groupBlockMembers: 'Members', groupBlockMembersHint: 'The strategy decides who serves a call; drag the handle to set the order.',

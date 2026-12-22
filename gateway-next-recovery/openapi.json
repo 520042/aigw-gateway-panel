@@ -2818,6 +2818,7 @@
                     "enum": [
                       "off",
                       "session",
+                      "turn",
                       "strict"
                     ],
                     "description": "Omitted keeps the stored mode. `strict` refuses a call instead of moving a conversation when its member cannot serve (GROUP_AFFINITY_STRICT)."
@@ -3681,6 +3682,132 @@
             "type": "string"
           },
           "description": "Read the hold a conversation is kept on; a bare value is treated as its X-Gateway-Session header. Reading never writes a hold."
+        },
+        {
+          "name": "tokens",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "description": "Preview the rules against a turn of this estimated length."
+        },
+        {
+          "name": "images",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "boolean"
+          },
+          "description": "Preview with an image in the turn."
+        },
+        {
+          "name": "effort",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "enum": [
+              "off",
+              "none",
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ]
+          },
+          "description": "Preview the reasoning level the caller states."
+        },
+        {
+          "name": "agent",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          },
+          "description": "Preview the caller agent label a rule matches."
+        },
+        {
+          "name": "session",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          },
+          "description": "Read the hold a conversation is kept on; a bare value is treated as its X-Gateway-Session header. Reading never writes a hold."
+        },
+        {
+          "name": "within_turn",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "boolean"
+          },
+          "description": "Preview a request inside one turn (a tool result following an assistant call); omitted means a user turn. Only the `turn` affinity mode reads it."
+        },
+        {
+          "name": "tokens",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "description": "Preview the rules against a turn of this estimated length."
+        },
+        {
+          "name": "images",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "boolean"
+          },
+          "description": "Preview with an image in the turn."
+        },
+        {
+          "name": "effort",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "enum": [
+              "off",
+              "none",
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ]
+          },
+          "description": "Preview the reasoning level the caller states."
+        },
+        {
+          "name": "agent",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          },
+          "description": "Preview the caller agent label a rule matches."
+        },
+        {
+          "name": "session",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          },
+          "description": "Read the hold a conversation is kept on; a bare value is treated as its X-Gateway-Session header. Reading never writes a hold."
+        },
+        {
+          "name": "within_turn",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "boolean"
+          },
+          "description": "Preview a request inside one turn (a tool result following an assistant call); omitted means a user turn. Only the `turn` affinity mode reads it."
         }
       ],
       "get": {
@@ -8795,6 +8922,136 @@
           }
         }
       ]
+    },
+    "/api/v1/otlp": {
+      "get": {
+        "operationId": "otlpStatus",
+        "responses": {
+          "200": {
+            "description": "Successful operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Gateway error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ]
+      }
+    },
+    "/api/v1/otlp/test": {
+      "post": {
+        "operationId": "otlpTest",
+        "responses": {
+          "200": {
+            "description": "Successful operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Gateway error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ]
+      }
+    },
+    "/api/v1/requests/export.csv": {
+      "get": {
+        "operationId": "exportRequestsCsv",
+        "responses": {
+          "200": {
+            "description": "Successful operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Gateway error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ]
+      }
+    },
+    "/api/v1/requests/stream": {
+      "get": {
+        "operationId": "streamRequests",
+        "responses": {
+          "200": {
+            "description": "Successful operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Gateway error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -10541,6 +10798,7 @@
             "enum": [
               "off",
               "session",
+              "turn",
               "strict"
             ],
             "description": "Whether a conversation stays on the member that answered it."
@@ -10699,6 +10957,7 @@
             "enum": [
               "off",
               "session",
+              "turn",
               "strict"
             ]
           },
@@ -12358,6 +12617,7 @@
             "enum": [
               "off",
               "session",
+              "turn",
               "strict"
             ]
           },

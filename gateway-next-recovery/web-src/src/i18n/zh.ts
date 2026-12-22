@@ -281,6 +281,8 @@ export const zh: Dictionary = {
   affinityOffHint: '每个请求都重新选路。',
   affinitySession: '整个会话',
   affinitySessionHint: '同一会话留在答过它的成员上，直到它不可用；换账号会让提示缓存失效，这个选项避免每轮都换。',
+  affinityTurn: '单轮内',
+  affinityTurnHint: '同一轮里 Agent 回传工具结果时留在原成员；你再次开口时重新选路。',
   affinityStrict: '严格',
   affinityStrictHint: '永不换成员，哪怕它被限流或额度用完；错误直接交给调用方。',
   groupBlockMembers: '成员', groupBlockMembersHint: '排序方式决定调用时选谁；拖动左侧手柄调整顺序。',

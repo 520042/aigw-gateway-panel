@@ -639,3 +639,127 @@ async fn affinity_holds_a_conversation_and_strict_refuses_to_move() {
     assert_eq!(status, StatusCode::CONFLICT, "{error}");
     assert_eq!(error["error"]["code"], "GROUP_AFFINITY_STRICT", "{error}");
 }
+
+/// `turn` affinity keeps a conversation on the member that answered its
+/// first request while the agent is still inside the same turn (tool results
+/// coming back). A request whose last message is the user's own words is a new
+/// turn and is routed afresh (rotate moves it to the other member).
+#[tokio::test]
+async fn turn_affinity_holds_within_a_turn_and_routes_afresh_on_the_next() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = context(dir.path());
+    let (base_a, a) = mock_upstream().await;
+    let (base_b, b) = mock_upstream().await;
+    seed_at(&state, "a", &base_a);
+    seed_at(&state, "b", &base_b);
+    let (status, saved) = save_group(
+        &state,
+        json!({"name":"mine","members":[
+            {"source_id":"pc_a","model":"m"},
+            {"source_id":"pc_b","model":"m"}
+        ],"strategy":"rotate","affinity":"turn"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{saved}");
+    assert_eq!(saved["affinity"], "turn");
+
+    // First request of the turn: the first user message.
+    let user_turn = json!({
+        "model": "mine",
+        "messages": [{"role": "user", "content": "hello"}]
+    });
+    let (status, answer) = send_with(
+        &state,
+        "POST",
+        "/api/v1/chat/completions",
+        user_turn,
+        &[("x-gateway-session", "conv-turn")],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let first_a = a.load(Ordering::SeqCst);
+    let first_b = b.load(Ordering::SeqCst);
+    assert_eq!(first_a + first_b, 1, "one member answered the first request");
+    let first_on_a = first_a == 1;
+    // `rotate` orders by a millisecond timestamp; a second call can land in the
+    // same millisecond as the first and tie-break back to the listed order, so
+    // wait one tick before checking that a new turn rotates.
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+
+    // Tool round: the agent sends the tool result back. `rotate` would move to
+    // the other member; `turn` keeps it on the one that answered the user turn.
+    let tool_round = json!({
+        "model": "mine",
+        "messages": [
+            {"role": "user", "content": "hello"},
+            {"role": "assistant", "content": "", "tool_calls": [{
+                "id": "call_1", "type": "function",
+                "function": {"name": "lookup", "arguments": "{}"}
+            }]},
+            {"role": "tool", "tool_call_id": "call_1", "content": "result"}
+        ]
+    });
+    let (status, answer) = send_with(
+        &state,
+        "POST",
+        "/api/v1/chat/completions",
+        tool_round.clone(),
+        &[("x-gateway-session", "conv-turn")],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    if first_on_a {
+        assert_eq!(
+            a.load(Ordering::SeqCst),
+            2,
+            "the tool round stayed on the member that answered the turn"
+        );
+        assert_eq!(b.load(Ordering::SeqCst), 0);
+    } else {
+        assert_eq!(a.load(Ordering::SeqCst), 0);
+        assert_eq!(
+            b.load(Ordering::SeqCst),
+            2,
+            "the tool round stayed on the member that answered the turn"
+        );
+    }
+
+    // Next user message: a new turn. `rotate` routes afresh, so the other
+    // member takes it.
+    let next_user_turn = json!({
+        "model": "mine",
+        "messages": [
+            {"role": "user", "content": "hello"},
+            {"role": "assistant", "content": "", "tool_calls": [{
+                "id": "call_1", "type": "function",
+                "function": {"name": "lookup", "arguments": "{}"}
+            }]},
+            {"role": "tool", "tool_call_id": "call_1", "content": "result"},
+            {"role": "assistant", "content": "done"},
+            {"role": "user", "content": "what else?"}
+        ]
+    });
+    let (status, answer) = send_with(
+        &state,
+        "POST",
+        "/api/v1/chat/completions",
+        next_user_turn,
+        &[("x-gateway-session", "conv-turn")],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    if first_on_a {
+        assert_eq!(
+            b.load(Ordering::SeqCst),
+            1,
+            "the next user turn rotated to the other member"
+        );
+    } else {
+        assert_eq!(
+            a.load(Ordering::SeqCst),
+            1,
+            "the next user turn rotated to the other member"
+        );
+    }
+}
