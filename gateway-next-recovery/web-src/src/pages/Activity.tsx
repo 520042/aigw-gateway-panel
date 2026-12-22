@@ -8,6 +8,8 @@ import { statusLabel } from '../i18n';
 import { sanitize } from '../lib/format';
 import { EmptyState, ErrorNotice, Loading, PageHeading, RefreshButton } from '../components/UI';
 import { ActivityTable } from './activity/ActivityTable';
+import { LiveRequests } from './activity/LiveRequests';
+import { useRequestStream } from '../lib/progressStream';
 import { PluginPanels } from './plugins/PluginPanel';
 import { useMediaQuery, useNarrowLayout } from '../lib/useMediaQuery';
 
@@ -37,6 +39,11 @@ export function ActivityPage() {
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
   const [showAll, setShowAll] = useState(false);
+  // Live progress is opt-in: the stream holds a connection open, and most
+  // visits are looking at history. Turning it on shows what is running and what
+  // just finished above the table.
+  const [live, setLive] = useState(false);
+  const stream = useRequestStream(live);
   // The table shows the first 200 rows at most; the CSV is the whole log, which
   // is the point of exporting. The browser's download path handles the file —
   // it is a Blob, never a React state string.
@@ -68,6 +75,11 @@ export function ActivityPage() {
   // filter's "show all", so any change to the query resets it.
   const hidden = records.length - shown.length;
   return <div className="page stack"><PageHeading title={t('activity')} description={t('activityDesc')}>
+    <button type="button" className="button" aria-pressed={live} data-testid="activity-live-toggle"
+      title={t('liveHint')} onClick={() => setLive(value => !value)}>
+      <span className={`live-toggle-dot live-toggle-${stream.state}`} aria-hidden="true" />
+      {live ? t('liveOn') : t('liveOff')}
+    </button>
     <button type="button" className="button" data-testid="activity-export-csv"
       disabled={exportCsv.isPending || !query.data?.length}
       title={t('activityExportCsvHint')} onClick={() => exportCsv.mutate()}>
@@ -77,6 +89,7 @@ export function ActivityPage() {
   </PageHeading>
     {query.error && <ErrorNotice error={query.error} retry={() => { void query.refetch(); }} />}
     {exportCsv.error && <ErrorNotice error={exportCsv.error} />}
+    {live && <LiveRequests snapshot={stream.snapshot} sources={sources.data ?? []} />}
     <section className="panel"><div className="filter-bar"><label className="search-field"><Search size={16} /><input aria-label={t('filterActivity')} placeholder={t('filterActivity')} value={search} onChange={event => { setSearch(event.target.value); setShowAll(false); }} /></label>
       <select aria-label={t('status')} value={status} onChange={event => { setStatus(event.target.value); setShowAll(false); }}><option value="">{t('allStatuses')}</option>{statuses.map(value => <option key={value} value={value}>{sanitize(statusLabel(value, t))}</option>)}</select></div>
       {query.isPending ? <Loading /> : records.length ? <>

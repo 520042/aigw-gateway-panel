@@ -32,6 +32,7 @@ fn context(dir: &std::path::Path) -> GatewayContext {
         providers: Arc::new(gateway_plugin_registry::providers::ProviderCatalog::default()),
         allowances: Arc::default(),
         routing_cursors: Arc::default(),
+        progress: Arc::default(),
     }
 }
 
@@ -129,7 +130,7 @@ async fn the_reasoning_split_reaches_the_csv_column() {
     let state = context(dir.path());
     // One row with a reported split, one without: the column must show 9 and an
     // empty cell, never 0.
-    let mut thinking = gateway_domain::Usage {
+    let thinking = gateway_domain::Usage {
         input_tokens: Some(10),
         output_tokens: Some(40),
         total_tokens: Some(50),
@@ -156,7 +157,6 @@ async fn the_reasoning_split_reaches_the_csv_column() {
             created_at: 1_700_000_000_000,
         })
         .unwrap();
-    thinking.reasoning_tokens = None;
     record(&state, "req_plain", "plain", None);
 
     let request = Request::builder()

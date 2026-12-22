@@ -164,6 +164,15 @@ download (`rm` on a Windows temp path is blocked by the safe-delete guard), so a
 reused directory makes it read the *previous* run's file and report a plausible
 but stale row count. That happened once; the numbers looked fine.
 
+## ui-live-panel-shot.mjs
+
+`ADMIN_TOKEN=<token> BASE=http://127.0.0.1:18815 SHOTS=<dir> [WIDTH=390 HEIGHT=844] node scripts/ui-live-panel-shot.mjs`
+opens the Activity page, clicks the 「实时」 toggle, waits for the SSE dot to turn
+green (`live-toggle-live`), then crops the page heading and the `live-requests`
+panel. Two shots per run (`heading-before` / `heading-live`, `live-panel`); the
+panel is only rendered while the toggle is on. Verified 1440 (panel 82px, one
+recent row) and 390 (panel 108px, the row wraps under the model).
+
 ## ui-switch-pages.mjs
 
 `ADMIN_TOKEN=<token> BASE=http://127.0.0.1:18815 SHOTS=<dir> WIDTH=1440 \

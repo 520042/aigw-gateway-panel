@@ -45,6 +45,7 @@ fn context(dir: &std::path::Path) -> GatewayContext {
         providers: Arc::new(gateway_plugin_registry::providers::ProviderCatalog::default()),
         allowances: Arc::default(),
         routing_cursors: Arc::default(),
+        progress: Arc::default(),
     }
 }
 
@@ -389,6 +390,7 @@ async fn cache_hit_rate_reconciles_the_two_reporting_conventions() {
             cache_read_tokens: Some(40),
             cache_write_tokens: None,
             prompt_includes_cache: true,
+            reasoning_tokens: None,
         },
     );
     // Anthropic family: input_tokens is only the uncached part; cache counters
@@ -407,6 +409,7 @@ async fn cache_hit_rate_reconciles_the_two_reporting_conventions() {
             cache_read_tokens: Some(30),
             cache_write_tokens: Some(10),
             prompt_includes_cache: false,
+            reasoning_tokens: None,
         },
     );
     // Nothing reported: this must read as "unknown", not as a 0% hit rate.

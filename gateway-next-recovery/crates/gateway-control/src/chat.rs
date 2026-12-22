@@ -224,6 +224,16 @@ impl Journal {
         self.record.error_code = error.map(String::from);
         self.record.duration_ms = self.start.elapsed().as_millis() as u64;
         self.state.metrics.record_request(status);
+        self.state.progress.finished(
+            &self.record.id,
+            &self.record.model,
+            Some(&self.record.source_id),
+            status,
+            http_status,
+            error,
+            self.record.duration_ms,
+            self.record.stream,
+        );
         // One structured line per completed call, carrying the same request id
         // the client saw. Only allowlisted fields are emitted.
         crate::reqlog::emit(&crate::reqlog::RequestLog {
@@ -570,7 +580,7 @@ impl Journal {
         scope: &RequestScope,
     ) -> Journal {
         let occupancy = state.metrics.enter(&prepared.model);
-        Journal {
+        let journal = Journal {
             state: state.clone(),
             start: Instant::now(),
             finished: false,
@@ -596,7 +606,13 @@ impl Journal {
                 created_at: now_ms(),
             },
             _occupancy: Some(occupancy),
-        }
+        };
+        journal.state.progress.started(
+            &journal.record.id,
+            &journal.record.model,
+            Some(&journal.record.source_id),
+        );
+        journal
     }
 
     /// Point the request record at the next candidate.
@@ -609,6 +625,11 @@ impl Journal {
         self.record.source_id = prepared.source.id.clone();
         self.record.model = prepared.model.clone();
         self._occupancy = Some(state.metrics.enter(&prepared.model));
+        self.state.progress.repoint(
+            &self.record.id,
+            &self.record.model,
+            Some(&self.record.source_id),
+        );
     }
 }
 

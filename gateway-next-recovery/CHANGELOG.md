@@ -12,6 +12,17 @@
 
 ---
 
+## 2026-12-22（请求流 SSE：`GET /api/v1/requests/stream` + 活动页实时进度面板）
+
+- 新增 `gateway-control/src/progress.rs`：`ProgressHub`（运行中 ≤100 / 刚结束 ≤50，broadcast 16 帧，快照非增量——重连或慢消费者一帧对齐；无订阅者时 publish 只读一个原子）。
+- `Journal::start`/`retarget`/`finish` 三个点上报 `started` / `repoint` / `finished`（与 in-flight gauge、请求记录同一时刻）。
+- `GET /api/v1/requests/stream`：首帧即完整快照，之后每次变化一帧 `event: update`；15s 心跳注释；`BroadcastStream` 的 Lagged 重读当前状态而非断开。**必须注册在 `/api/v1/requests/:id/*` 之前**（axum matchit 静态优先）。SSE 由 `/api/` 既有中间件鉴权（`X-Gateway-Admin`），无令牌 401。
+- `tokio-stream` 工作区依赖开启 `sync` 特性（`BroadcastStream`）。
+- 前端 `lib/progressStream.ts`：`fetch` + ReadableStream 读 SSE（EventSource 带不了头），断线 1s→10s 退避重连；`pages/activity/LiveRequests.tsx` 面板（运行中列表 + 刚结束 + 累计失败，空态）；活动页页头「实时」开关（`aria-pressed`，默认关）。
+- 测试：progress 单测 4、`tests/progress_stream.rs` 2（首帧快照 / 连接后推送下一帧）、前端 `liveProgress.test.tsx` 3（头带令牌、面板渲染、后续快照替换、空态）。gateway-control lib 185、insights 13、requests_export 4、vitest 39 文件 300 全绿。
+- 真机：18815 新实例无令牌 401 / 带令牌 200 + `text/event-stream`；发一次 chat（demo 上游 502）→ SSE 收到三帧 `live 0→1→0`、`recent req_…:error:2038ms`，下一连接首帧 `requests_total:1 failed:1`；`scripts/ui-live-panel-shot.mjs` 1440/390 截图（开关绿色「实时中」、面板 82px/108px 无溢出）。
+- 已知：broadcast 帧里 `requests_total/failed/cancelled` 为 0（计数在 Metrics 上，连接首帧为真值）；前端仅在首帧/重连时读。
+
 ## 2026-12-22（reasoning token 列：上游拆出的思考 token 落库、进 CSV、进详情）
 
 - **为什么做**：P1 #8 剩余项之一。`Usage` 里从来没有 reasoning 字段，OpenAI 系（o 系列、DeepSeek-R1、GPT-5 系）在 `usage.completion_tokens_details.reasoning_tokens` 里报了也丢掉。
