@@ -198,7 +198,7 @@ findings.steps.push({
 const draftClosed = await evaluate(`!document.querySelector('[data-testid="group-draft"]')`);
 findings.steps[findings.steps.length - 1].draftClosed = draftClosed;
 
-// ---- 2. the operator's own group: drag reorders the draft, arrows still work
+// ---- 2. the operator's own group: dragging a member reorders the draft
 if (!await waitFor(`[data-testid="group-head-${groupName}"]`)) throw new Error('group not listed: ' + groupName);
 await click(`[data-testid="group-head-${groupName}"]`);
 if (!await waitFor(`[data-testid="group-member-grip-1"]`)) throw new Error('no member grips on ' + groupName);
@@ -208,11 +208,19 @@ const ownDrag = await dragOnto('[data-testid="group-member-grip-0"]',
 await sleep(300);
 const ownAfter = await readRows(`[data-testid="group-body-${groupName}"]`);
 await shot('own-after-drop.png');
-// The arrows must still move a member, otherwise the drag replaced the only
-// precise path (a folded list cannot be dragged past its twelfth row).
-await click(`[data-testid="group-body-${groupName}"] [data-testid="group-member-down-0"]`);
-await sleep(250);
-const afterArrow = await readRows(`[data-testid="group-body-${groupName}"]`);
+const saveAfterFirstDrag = await evaluate(`!document.querySelector('[data-testid="group-save"]')?.disabled`);
+// A second drag has to move the right row: the drop handler reads the dragged
+// index from state, and a stale index would silently move the wrong member.
+const secondDrag = await dragOnto('[data-testid="group-member-grip-2"]',
+  `[data-testid="group-body-${groupName}"] .group-members > li:nth-child(1)`);
+await sleep(300);
+const afterSecond = await readRows(`[data-testid="group-body-${groupName}"]`);
+// No per-row up/down buttons: the grip is the only reorder control, so a row of
+// three members must expose exactly one button (remove).
+const rowButtons = await evaluate(`[...document.querySelectorAll(
+  '[data-testid="group-body-${groupName}"] .group-members > li:first-child button')].length`);
+const arrowButtons = await evaluate(`document.querySelectorAll(
+  '[data-testid^="group-member-up-"], [data-testid^="group-member-down-"]').length`);
 const saveEnabled = await evaluate(`!document.querySelector('[data-testid="group-save"]')?.disabled`);
 findings.steps.push({
   step: 'own-group-drag',
@@ -221,10 +229,15 @@ findings.steps.push({
   after: ownAfter,
   reordered: JSON.stringify(ownBefore.map(row => row.model)) !== JSON.stringify(ownAfter.map(row => row.model)),
   positions: ownAfter?.map(row => row.position),
-  arrowAfterDrag: afterArrow,
-  arrowStillWorks: JSON.stringify(afterArrow.map(row => row.label))
+  secondDrag,
+  secondReordered: JSON.stringify(afterSecond.map(row => row.label))
     !== JSON.stringify(ownAfter.map(row => row.label)),
-  saveEnabled,
+  rowButtons,
+  arrowButtons,
+  saveAfterFirstDrag,
+  // The second drag returns the list to its stored order on purpose, so Save is
+  // expected to be disabled again here — that is the dirty check working.
+  saveEnabledAfterSecondDrag: saveEnabled,
   // Cancelled on purpose: this instance is the operator's preview, and the
   // stored order must survive the check.
   cancelled: await click(`[data-testid="group-body-${groupName}"] [data-testid="group-cancel"]`),
