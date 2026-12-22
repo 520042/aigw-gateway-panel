@@ -532,6 +532,8 @@ export const zh: Dictionary = {
   liveTitle: '实时进度', liveRunning: '{count} 个请求运行中', liveTotals: '累计 {total} · 失败 {failed}',
   liveRouting: '路由中…', liveMoreRunning: '另有 {hidden} 个运行中未显示', liveEmpty: '暂无运行中或刚结束的请求',
   liveAgo: '{seconds} 秒前',
+  liveReconnecting: '连接断开，重连中…',
+  liveConnecting: '连接中…',
   activityRetention: '最多显示网关返回的最近 200 条记录，不代表完整计费账单。',
   requestDetails: '请求详情',   sourceId: '上游 ID', clientKey: '客户端密钥 ID', showDetails: '详情',
   resultSection: '最终结果', attemptsSection: '实际尝试', skippedSection: '未发送的候选', attemptsLoadFailed: '尝试记录读取失败；结果仍以最终记录为准。', skipsLoadFailed: '候选记录读取失败；未发送的候选可能不完整。',

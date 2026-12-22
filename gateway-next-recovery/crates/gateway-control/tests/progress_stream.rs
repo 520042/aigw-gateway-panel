@@ -96,12 +96,18 @@ async fn a_change_after_connecting_is_pushed_as_the_next_frame() {
     let first_json = frame_json(&text);
     assert_eq!(first_json["live_count"], 0, "{first_json}");
 
-    // Now a request starts. The subscriber must see it without polling.
+    // A request finishes (moving the process counters), then another starts.
+    // Every pushed frame carries the counters as of that frame — the hub's
+    // broadcast snapshots hold zero there, so a missing stamp shows up as
+    // totals falling back to 0 on the second frame.
+    state.metrics.record_request("error");
     state.progress.started("req_after", "model-x", None);
     let second = read_until_frame(&mut body, 5).await;
     let second_json = frame_json(&second);
     assert_eq!(second_json["live_count"], 1, "{second_json}");
     assert_eq!(second_json["live"][0]["id"], "req_after", "{second_json}");
+    assert_eq!(second_json["requests_total"], 1, "{second_json}");
+    assert_eq!(second_json["requests_failed"], 1, "{second_json}");
 }
 
 async fn read_until_frame(body: &mut Body, seconds: u64) -> String {

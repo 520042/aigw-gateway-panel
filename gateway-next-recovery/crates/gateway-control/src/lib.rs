@@ -648,12 +648,33 @@ async fn request_stream(
     State(state): State<GatewayContext>,
 ) -> Result<Response, ApiError> {
     use futures_util::StreamExt;
-    let counters = (
-        state.metrics.requests_total.load(std::sync::atomic::Ordering::Relaxed),
-        state.metrics.requests_failed.load(std::sync::atomic::Ordering::Relaxed),
-        state.metrics.requests_cancelled.load(std::sync::atomic::Ordering::Relaxed),
-    );
-    let (first, updates) = state.progress.subscribe(counters);
+    // Process counters live on `Metrics`, not on the hub, so every frame is
+    // stamped with the readings as of that frame. Broadcast frames from the
+    // hub carry zero here; stamping them at the edge keeps one number in one
+    // place and stops the console's "total / failed" line from resetting the
+    // moment a request starts.
+    fn stamp(
+        state: &GatewayContext,
+        mut snapshot: progress::ProgressSnapshot,
+    ) -> progress::ProgressSnapshot {
+        snapshot.requests_total = state
+            .metrics
+            .requests_total
+            .load(std::sync::atomic::Ordering::Relaxed);
+        snapshot.requests_failed = state
+            .metrics
+            .requests_failed
+            .load(std::sync::atomic::Ordering::Relaxed);
+        snapshot.requests_cancelled = state
+            .metrics
+            .requests_cancelled
+            .load(std::sync::atomic::Ordering::Relaxed);
+        snapshot
+    }
+    let (first, updates) = state
+        .progress
+        .subscribe((0, 0, 0));
+    let first = stamp(&state, first);
     let first_event = format!(
         "event: update\ndata: {}\n\n",
         serde_json::to_string(&first).unwrap_or_else(|_| "{}".into())
@@ -668,23 +689,10 @@ async fn request_stream(
             let snapshot = match item {
                 Ok(snapshot) => snapshot,
                 Err(tokio_stream::wrappers::errors::BroadcastStreamRecvError::Lagged(_)) => {
-                    let counters = (
-                        updates_state
-                            .metrics
-                            .requests_total
-                            .load(std::sync::atomic::Ordering::Relaxed),
-                        updates_state
-                            .metrics
-                            .requests_failed
-                            .load(std::sync::atomic::Ordering::Relaxed),
-                        updates_state
-                            .metrics
-                            .requests_cancelled
-                            .load(std::sync::atomic::Ordering::Relaxed),
-                    );
-                    updates_state.progress.snapshot(counters)
+                    updates_state.progress.snapshot((0, 0, 0))
                 }
             };
+            let snapshot = stamp(&updates_state, snapshot);
             Ok::<_, std::convert::Infallible>(axum::body::Bytes::from(format!(
                 "event: update\ndata: {}\n\n",
                 serde_json::to_string(&snapshot).unwrap_or_else(|_| "{}".into())

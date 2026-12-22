@@ -1,8 +1,8 @@
-import { useState } from 'react';
-import { useMutation } from '@tanstack/react-query';
+import { useEffect, useState } from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Download, Search } from 'lucide-react';
 import { api } from '../lib/api';
-import { useProviderConnections, useRequests } from '../lib/queries';
+import { queryKeys, useProviderConnections, useRequests } from '../lib/queries';
 import { usePreferences } from '../components/Preferences';
 import { statusLabel } from '../i18n';
 import { sanitize } from '../lib/format';
@@ -44,6 +44,15 @@ export function ActivityPage() {
   // just finished above the table.
   const [live, setLive] = useState(false);
   const stream = useRequestStream(live);
+  const queryClient = useQueryClient();
+  // The stream says a request finished; the table below still shows the list
+  // fetched before it did. Refetch on each new completion while the panel is
+  // watching, so the two halves of the page never disagree about what exists.
+  const latestFinished = stream.snapshot?.recent[0]?.id ?? '';
+  useEffect(() => {
+    if (!live || !latestFinished) return;
+    void queryClient.invalidateQueries({ queryKey: queryKeys.requests });
+  }, [live, latestFinished, queryClient]);
   // The table shows the first 200 rows at most; the CSV is the whole log, which
   // is the point of exporting. The browser's download path handles the file —
   // it is a Blob, never a React state string.
@@ -76,7 +85,8 @@ export function ActivityPage() {
   const hidden = records.length - shown.length;
   return <div className="page stack"><PageHeading title={t('activity')} description={t('activityDesc')}>
     <button type="button" className="button" aria-pressed={live} data-testid="activity-live-toggle"
-      title={t('liveHint')} onClick={() => setLive(value => !value)}>
+      title={stream.state === 'reconnecting' ? t('liveReconnecting') : t('liveHint')}
+      onClick={() => setLive(value => !value)}>
       <span className={`live-toggle-dot live-toggle-${stream.state}`} aria-hidden="true" />
       {live ? t('liveOn') : t('liveOff')}
     </button>
@@ -89,7 +99,8 @@ export function ActivityPage() {
   </PageHeading>
     {query.error && <ErrorNotice error={query.error} retry={() => { void query.refetch(); }} />}
     {exportCsv.error && <ErrorNotice error={exportCsv.error} />}
-    {live && <LiveRequests snapshot={stream.snapshot} sources={sources.data ?? []} />}
+    {live && <LiveRequests snapshot={stream.snapshot} sources={sources.data ?? []}
+      state={stream.state} receivedAt={stream.receivedAt} />}
     <section className="panel"><div className="filter-bar"><label className="search-field"><Search size={16} /><input aria-label={t('filterActivity')} placeholder={t('filterActivity')} value={search} onChange={event => { setSearch(event.target.value); setShowAll(false); }} /></label>
       <select aria-label={t('status')} value={status} onChange={event => { setStatus(event.target.value); setShowAll(false); }}><option value="">{t('allStatuses')}</option>{statuses.map(value => <option key={value} value={value}>{sanitize(statusLabel(value, t))}</option>)}</select></div>
       {query.isPending ? <Loading /> : records.length ? <>

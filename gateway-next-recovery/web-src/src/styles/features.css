@@ -101,6 +101,7 @@ tbody tr:last-child td { border-bottom: 0; }
 .live-list li { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 12px; }
 .live-list li .mono { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .live-elapsed, .live-ago { margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.live-conn { margin-left: auto; color: var(--warning, #d98a00); white-space: nowrap; }
 .live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex: none;
   animation: live-pulse 1.4s ease-in-out infinite; }
 @keyframes live-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
