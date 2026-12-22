@@ -529,10 +529,22 @@ button.group-head { width: 100%; border: 0; background: none; padding: 0; color:
 .group-block-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .group-block-head h4 { margin: 0; font-size: 12px; font-weight: 650; white-space: nowrap; }
 .group-block-body { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-.group-block-advanced > summary { cursor: pointer; list-style: none; }
+/* A button inside a column block stretches to the full width and reads as a
+   submit bar ("+ 加一条规则" spanned 1086px). Only inputs and lists are meant to
+   fill the block. */
+.group-block-body > .button, .group-sub > .button { align-self: flex-start; }
+/* The whole line is the click target, so it is drawn as one: a filled strip that
+   lights up on hover. As bare text it read as a heading, not as a control. */
+.group-block-advanced > summary { cursor: pointer; list-style: none;
+  padding: 6px 8px; margin: -6px -8px; border-radius: 8px; }
 .group-block-advanced > summary::-webkit-details-marker { display: none; }
-.group-block-advanced > summary::before { content: '▸'; color: var(--muted); font-size: 10px;
+/* A CSS triangle rather than the "▸" glyph: at 10-11px the character rendered
+   as a faint dot in both web fonts and read as decoration, not as a control. */
+.group-block-advanced > summary::before { content: ''; flex: none; width: 0; height: 0;
+  border-left: 5px solid currentColor; border-top: 4px solid transparent;
+  border-bottom: 4px solid transparent; color: var(--text-secondary);
   transition: transform .12s; }
+.group-block-advanced > summary:hover { color: var(--text); background: var(--surface-subtle); }
 .group-block-advanced[open] > summary::before { transform: rotate(90deg); }
 .group-block-advanced > .group-block-body { padding-top: 10px; border-top: 1px solid var(--border); }
 .group-sub { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
@@ -559,15 +571,19 @@ button.group-head { width: 100%; border: 0; background: none; padding: 0; color:
    editor into a page of its own, so the list scrolls inside a fixed height. */
 .group-scope { display: flex; flex-direction: column; gap: 5px; font-size: 11px; }
 .group-scope-filter { width: min(100%, 280px); font-size: 11px; }
-.group-scope-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr));
+.group-scope-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
   gap: 1px 10px; max-height: 200px; overflow: auto; padding: 6px 8px;
-  border-radius: 8px; background: var(--surface-subtle); }
+  border-radius: 8px; background: var(--surface-subtle); box-shadow: inset 0 0 0 1px var(--border); }
+/* One line per entry: a long provider id used to wrap and left the grid with
+   rows of three different heights. */
 .group-scope-item { display: flex; align-items: center; gap: 6px; padding: 3px 5px;
-  border-radius: 6px; min-width: 0; }
+  border-radius: 6px; min-width: 0; white-space: nowrap; overflow: hidden; }
 .group-scope-item:hover { background: var(--surface); }
 .group-scope-item input { flex: none; accent-color: var(--accent); }
 .group-scope-item span:first-of-type { flex: 1 1 auto; min-width: 0; overflow: hidden;
   text-overflow: ellipsis; white-space: nowrap; }
+.group-scope-item span:last-child { flex: 0 1 42%; min-width: 0; overflow: hidden;
+  text-overflow: ellipsis; text-align: right; }
 /* One rule card: its conditions on one row where there is room, its targets
    below as chips (the same chips the palette uses). */
 .group-rule { display: flex; flex-direction: column; gap: 6px; padding: 7px 9px;
@@ -652,7 +668,10 @@ button.group-head { width: 100%; border: 0; background: none; padding: 0; color:
 .group-members li input[type="checkbox"] { flex: none; accent-color: var(--accent); }
 /* The model name is the one thing that must stay readable; the source label
    collapses first, and the model truncates only when even that is not enough. */
-.group-members li .mono { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The model name and its source stay next to each other: with `flex: 1 1 auto`
+   on the name, the source was pushed to the far edge and the row read as two
+   columns with a hole between them. The remove button takes the slack instead. */
+.group-members li .mono { flex: 0 1 auto; min-width: 6ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .group-members li .hint { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .group-members li .icon-button { flex: 0 0 auto; }
 /* Only the first control absorbs the slack, so the three buttons sit together at
