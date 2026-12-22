@@ -12,6 +12,37 @@
 
 ---
 
+## 2026-12-22（分组成员可直接拖拽；只读自动组拖一下就变成自己的草稿）
+
+- **怎么发现的**：用户对着 `auto-deepseek-v4.1-flash` 的截图问「这个为啥不能直接调节顺序」。前面几轮只把**组**做成了可拖（`group-grip`），**成员**仍然只能点 ↑↓ 一格一格挪；自动发现组（`/groups/found` 实时算出来的）则完全只读，连按钮都没有。
+- **两条方案，用户「按方案 1 和 2 实施」**：
+  1. 成员行加拖拽手柄（↑↓ 保留）；
+  2. 只读自动组里拖动成员 = 自动转成「我的组」草稿，保存后才生效。
+- **改了什么**（纯前端 + 脚本 + 文档；Rust 零改动）：
+  - `web-src/src/pages/models/GroupRow.tsx`
+    - `MemberList`：新增 `dragAt/overAt`，每个 `<li>` 挂 `onDragOver`/`onDrop`，行首加 `.group-grip.member-grip`（`data-testid=group-member-grip-<i>`，`saving` 时 `draggable=false`）。drop 复用原有 `move(from, to)`，所以权重/停用状态跟着成员一起走。
+    - **两个 `stopPropagation` 是必须的**：组行根节点本身挂着组的 `onDragOver`/`onDrop`，不拦住的话拖成员会顺带把**组**重排（`orderGroups` 被调用）。单测里专门断言了 `orderGroups` 没被调用。
+    - ↑↓ 补了 `data-testid=group-member-up/down-<i>`：原来只有 `aria-label`，走查脚本按文案点，索引一变就点错行。
+    - `FoundGroupRow`：新增 `onReorder(members)`，成员行同样可拖（`found-member-grip-<group>-<i>`，仅 `members.length > 1` 时渲染），drop 后把**重排好的数组**交出去；行尾补序号，展开区文案换成 `foundGroupDragOn`。
+  - `web-src/src/pages/models/ConnectionModelsAndGroups.tsx`：把原来内联在 `onAdopt` 里的草稿构造抽成 `adoptFound(group, members = group.members)`，`onAdopt` 与 `onReorder` 共用；拖出来的草稿额外 `setNotice(foundReorderNotice)`，因为草稿生成在页面下方 80 个自动组之后，不给提示就像「什么都没发生」（这个坑之前模板/转为我的组已经踩过，靠 `scrollIntoView` 兜底）。
+  - `web-src/src/i18n/{zh,en}.ts`：`groupMemberDragHint`、`foundGroupDragHint`、`foundGroupDragOn`、`foundReorderNotice` 四组。
+  - `web-src/src/styles/features.css`：`.group-members li.dragging`（.45 透明）、`.group-members li.drag-over`（accent 内阴影线，与组行同一套语言）、`.member-grip`（`min-height:0` 覆盖组行手柄的 `height:100%`，否则成员行被撑高；`.off` 时 `cursor:default`）。
+- **证据**：
+  - `npx tsc --noEmit` 干净；`vitest run` **290 项全绿**（原 288 + 新增 2）：
+    - `reorders the members of a group by dragging one onto another`：拖 0→1 后 Save 收到 `[pc_b, pc_a]`，且 `orderGroups` 未被调用；
+    - `turns a found group into a draft in the order its members were dropped`：拖 found 组第 2 个到第 1 位 → 草稿首行是 `Other`，notice 含「草稿」。
+  - 真浏览器（18815 预览实例，最新构建，`scripts/ui-member-drag-check.mjs`）：
+    - found `auto-deepseek-v4.1-flash`：拖 1→0 → `draftOpened: true`，草稿顺序 `[#bxd32s, workbuddy, #coan5n, #zbfflg, workbuddy-ai]`（原文 `[workbuddy, #bxd32s, …]`），`draftGrips: 5`，notice「已按你拖的顺序在下方生成草稿」，取消后 `draftClosed: true`；
+    - 自有组 `steady`：拖 0→第 3 位 → `[zen-free-all, cline, opencode-zen-free]`，`saveEnabled: true`，再点 ↓ 箭头 `arrowStillWorks: true`，最后取消（未写库）；
+    - `errors: []`。
+  - `ui-audit --width 390`：`modelGroups` 无溢出，整体 `PASS no overflow, no covered controls, no sibling overlap`（成员行加手柄后窄屏没被撑破）。
+  - `ui-crawl PAGES=modelGroups BUDGET_MS=240000`：`clicked: 547`、`overlays: 0`、`errors: []`；`remainingUnseen: 172` 是因为展开组之后成员控件越点越多，240s 预算内没点完（不是失败）。走查前后 `groups-snapshot` diff 为 `{orderChanged:false, changed:[]}` —— 保存/删除都被确认框取消，预览数据零变化。
+- **剩余 / 边界**：
+  - 折叠态（>12 成员，如 `free` 的 65 个）只能拖**前 12 行**，拖不过折叠线；这是刻意的，全量移动仍走 ↑↓。`free` 本身是网关自动收集的组，拖动顺序能否保留取决于下一轮收集是否重写，未验证。
+  - 拖拽只用 HTML5 DnD，没有触屏支持（移动端 390 只能点 ↑↓）。
+
+---
+
 ## 2026-12-21（`usage:day` 对齐社区契约：空日期=今天、`from=all`、逐日 `days`）
 
 - **怎么发现的**：页面失败隔离做完后，用 `plugin-page-inner-walk` 点 Day card，帧里显示 **`Couldn't read usage: PAGE_READ_PARAMS_INVALID`** ——说明上一轮那个「上一轮已支持 `usage:day`」的结论只对了一半：名字对了，形状不对。

@@ -7,7 +7,7 @@ import { Collapse } from '../../components/Collapse';
 import { sanitize } from '../../lib/format';
 import type { MessageKey } from '../../i18n';
 import type {
-  CatalogueConnection, FoundGroup, GroupAffinity, GroupRule, NestedRouteGroup, ProviderConnection,
+  CatalogueConnection, FoundGroup, FoundGroupMember, GroupAffinity, GroupRule, NestedRouteGroup, ProviderConnection,
   RouteGroup, RouteGroupMember, RouteStrategy,
 } from '../../lib/types';
 import { ModelPicker } from './ModelPicker';
@@ -664,6 +664,10 @@ function MemberList({ draft, onChange, connections, saving }: {
   // made opening `free` (65 members) paint hundreds of nodes at once. Show the
   // first twelve and let the operator expand the rest on demand.
   const [showAll, setShowAll] = useState(false);
+  // Dragging a row onto another moves it there. The arrows stay: they are the
+  // keyboard path, and a folded list cannot be dragged past its twelfth row.
+  const [dragAt, setDragAt] = useState<number | null>(null);
+  const [overAt, setOverAt] = useState<number | null>(null);
   const collapsible = draft.members.length > 12;
   const visibleMembers = showAll || !collapsible ? draft.members : draft.members.slice(0, 12);
   const nameOf = (id: string) => connections.find(connection => connection.id === id)?.display_name ?? id;
@@ -674,10 +678,46 @@ function MemberList({ draft, onChange, connections, saving }: {
     members.splice(to, 0, moved);
     onChange({ ...draft, members });
   };
+  const endDrag = () => { setDragAt(null); setOverAt(null); };
   return <>
     <ol className="group-members">{visibleMembers.map((member, index) => {
     const paused = member.enabled === false;
-    return <li key={`${member.source_id}-${member.model}`} className={paused ? 'paused' : undefined}>
+    const classes = [
+      paused ? 'paused' : '',
+      dragAt === index ? 'dragging' : '',
+      overAt === index && dragAt !== index ? 'drag-over' : '',
+    ].filter(Boolean).join(' ');
+    return <li key={`${member.source_id}-${member.model}`} className={classes || undefined}
+      onDragOver={event => {
+        // Without both guards the row's own drop handler (group order) would
+        // also see this drag and reorder the groups underneath the member.
+        if (dragAt == null) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (overAt !== index) setOverAt(index);
+      }}
+      onDrop={event => {
+        if (dragAt == null) return;
+        event.preventDefault();
+        event.stopPropagation();
+        move(dragAt, index);
+        endDrag();
+      }}>
+      <span className={saving ? 'group-grip member-grip off' : 'group-grip member-grip'}
+        draggable={!saving}
+        role="button" tabIndex={-1}
+        title={t('groupMemberDragHint')}
+        aria-label={`${t('groupMemberDragHint')} ${sanitize(member.model)}`}
+        data-testid={`group-member-grip-${index}`}
+        onDragStart={event => {
+          event.stopPropagation();
+          event.dataTransfer.setData('text/plain', `${member.source_id}:${member.model}`);
+          event.dataTransfer.effectAllowed = 'move';
+          setDragAt(index);
+        }}
+        onDragEnd={endDrag}>
+        <GripVertical size={12} />
+      </span>
       <span className="group-position">{index + 1}</span>
       <input type="checkbox" checked={!paused} disabled={saving}
         aria-label={`${t('groupMemberEnabled')} ${sanitize(member.model)}`}
@@ -705,8 +745,10 @@ function MemberList({ draft, onChange, connections, saving }: {
           }} />
       </label>}
       <button type="button" className="icon-button" aria-label={t('groupMoveUp')}
+        data-testid={`group-member-up-${index}`}
         disabled={saving || index === 0} onClick={() => move(index, index - 1)}><ArrowUp size={13} /></button>
       <button type="button" className="icon-button" aria-label={t('groupMoveDown')}
+        data-testid={`group-member-down-${index}`}
         disabled={saving || index === draft.members.length - 1} onClick={() => move(index, index + 1)}><ArrowDown size={13} /></button>
       <button type="button" className="icon-button button-danger" aria-label={t('groupRemoveMember')} disabled={saving}
         onClick={() => onChange({ ...draft, members: draft.members.filter((_, at) => at !== index) })}>
@@ -1057,14 +1099,32 @@ export function NewGroupRow({ initial, connections, catalogue, groups, saving, o
 }
 
 /** A computed group: read-only, because editing it would make it a group of the
- *  operator's and the gateway would stop maintaining it. */
-export function FoundGroupRow({ group, onAdopt, onSwitch }: {
+ *  operator's and the gateway would stop maintaining it. Dragging a member is
+ *  the one edit offered in place: it hands the new order to the caller, which
+ *  turns the group into a draft of the operator's own. */
+export function FoundGroupRow({ group, onAdopt, onReorder, onSwitch }: {
   group: FoundGroup;
   onAdopt?: () => void;
+  /** Called with the reordered members; the caller opens a draft. */
+  onReorder?: (members: FoundGroupMember[]) => void;
   onSwitch?: (on: boolean) => void;
 }) {
   const { t } = usePreferences();
   const [open, setOpen] = useState(false);
+  const [dragAt, setDragAt] = useState<number | null>(null);
+  const [overAt, setOverAt] = useState<number | null>(null);
+  // One member cannot be reordered, and a group without a draft target would
+  // offer a drag that goes nowhere.
+  const canDrag = !!onReorder && group.members.length > 1;
+  const endDrag = () => { setDragAt(null); setOverAt(null); };
+  const dropOn = (target: number) => {
+    if (dragAt == null || dragAt === target) { endDrag(); return; }
+    const members = [...group.members];
+    const [moved] = members.splice(dragAt, 1);
+    members.splice(target, 0, moved);
+    endDrag();
+    onReorder?.(members);
+  };
   return <div className="group-row found" data-testid={`found-group-${group.name}`}>
     <div className="group-head-row">
       <button type="button" className="group-head" aria-expanded={open}
@@ -1092,14 +1152,46 @@ export function FoundGroupRow({ group, onAdopt, onSwitch }: {
       </label>}
     </div>
     <Collapse open={open} testId={`found-body-${group.name}`}>
-      <ol className="group-members">{group.members.map(member =>
-        <li key={`${member.source_id}-${member.model}`}>
+      <ol className="group-members">{group.members.map((member, index) =>
+        <li key={`${member.source_id}-${member.model}`}
+          className={[
+            dragAt === index ? 'dragging' : '',
+            overAt === index && dragAt !== index ? 'drag-over' : '',
+          ].filter(Boolean).join(' ') || undefined}
+          onDragOver={event => {
+            if (dragAt == null) return;
+            event.preventDefault();
+            event.stopPropagation();
+            if (overAt !== index) setOverAt(index);
+          }}
+          onDrop={event => {
+            if (dragAt == null) return;
+            event.preventDefault();
+            event.stopPropagation();
+            dropOn(index);
+          }}>
+          {canDrag && <span className="group-grip member-grip"
+            draggable
+            role="button" tabIndex={-1}
+            title={t('foundGroupDragHint')}
+            aria-label={`${t('foundGroupDragHint')} ${sanitize(member.display_name)}`}
+            data-testid={`found-member-grip-${group.name}-${index}`}
+            onDragStart={event => {
+              event.stopPropagation();
+              event.dataTransfer.setData('text/plain', `${member.source_id}:${member.model}`);
+              event.dataTransfer.effectAllowed = 'move';
+              setDragAt(index);
+            }}
+            onDragEnd={endDrag}>
+            <GripVertical size={12} />
+          </span>}
           <MemberAvatar name={member.display_name} />
           <span className="mono">{sanitize(member.model)}</span>
           <span className="hint">· {sanitize(member.display_name)}</span>
+          {canDrag && <span className="group-position">{index + 1}</span>}
         </li>)}
       </ol>
-      <p className="hint">{t('foundGroupHint')}</p>
+      <p className="hint">{canDrag ? t('foundGroupDragOn') : t('foundGroupHint')}</p>
       {onAdopt && <div className="group-actions">
         <button type="button" className="button button-small" data-testid={`found-adopt-${group.name}`}
           onClick={onAdopt}>{t('foundAdopt')}</button>
