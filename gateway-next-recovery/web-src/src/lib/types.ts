@@ -200,6 +200,8 @@ export interface Usage {
   cache_write_tokens?: number | null;
   /** True when `input_tokens` already counts the cached tokens (OpenAI families). */
   prompt_includes_cache?: boolean;
+  /** Thinking tokens the upstream split out of `output_tokens`; null = not reported. */
+  reasoning_tokens?: number | null;
 }
 export interface RequestRecord {
   id: string; source_id: string; model: string; key_id: string | null; status: string; status_code: number;

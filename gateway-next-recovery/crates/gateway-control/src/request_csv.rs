@@ -9,7 +9,7 @@ use gateway_domain::RequestRecord;
 
 /// Column order, also the header row. One table so a column cannot be added to
 /// the header without a cell behind it — see `row`.
-pub const COLUMNS: [&str; 19] = [
+pub const COLUMNS: [&str; 20] = [
     "id",
     "created_at",
     "source_id",
@@ -29,6 +29,7 @@ pub const COLUMNS: [&str; 19] = [
     "agent",
     "purpose",
     "cost_usd",
+    "reasoning_tokens",
 ];
 
 /// The whole file: header row plus one row per record, `\n` line endings.
@@ -75,6 +76,11 @@ pub fn row(record: &RequestRecord) -> String {
         record
             .cost_usd
             .map(|cost| format!("{cost:.6}"))
+            .unwrap_or_default(),
+        record
+            .usage
+            .reasoning_tokens
+            .map(|tokens| tokens.to_string())
             .unwrap_or_default(),
     ];
     cells.join(",")
@@ -163,6 +169,7 @@ mod tests {
         assert_eq!(cells[9], "", "ttfb_ms must be empty");
         assert_eq!(cells[12], "", "output_tokens must be empty");
         assert_eq!(cells[18], "", "cost_usd must be empty");
+        assert_eq!(cells[19], "", "reasoning_tokens must be empty");
         // Known values stay as written.
         assert_eq!(cells[11], "10");
         assert_eq!(cells[17], "");

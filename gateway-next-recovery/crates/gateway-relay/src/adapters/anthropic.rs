@@ -559,6 +559,9 @@ fn read_usage(usage: &Value) -> Option<gateway_domain::Usage> {
             .get("cache_creation_input_tokens")
             .and_then(Value::as_u64),
         prompt_includes_cache: false,
+        // Anthropic folds thinking into `output_tokens` and reports no separate
+        // figure, so there is nothing honest to record here.
+        reasoning_tokens: None,
     })
 }
 

@@ -95,6 +95,13 @@ pub struct Usage {
     /// oranges.
     #[serde(default)]
     pub prompt_includes_cache: bool,
+    /// Reasoning/thinking tokens the upstream reports apart from the visible
+    /// answer (OpenAI's `completion_tokens_details.reasoning_tokens`). They are
+    /// already inside `output_tokens`; this says how much of it was thinking.
+    /// `None` is "did not say" — Anthropic families fold thinking into
+    /// `output_tokens` without a separate figure.
+    #[serde(default)]
+    pub reasoning_tokens: Option<u64>,
 }
 
 /// US$ per million tokens, as the price source states it.

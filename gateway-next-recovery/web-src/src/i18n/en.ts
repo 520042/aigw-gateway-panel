@@ -18,7 +18,7 @@ export const en = {
   demo: 'Demo',   live: 'Custom source', demoNotice: 'Demo sources return simulated responses. They do not verify a real upstream.',
   status: 'Status',   actions: 'Actions', name: 'Name', model: 'Model', models: 'Models',
   source: 'Source',   updated: 'Updated', created: 'Created', requestId: 'Request ID',
-  duration: 'Duration',   ttfb: 'TTFB', usage: 'Tokens', inputTokens: 'Input', outputTokens: 'Output', totalTokens: 'Total',
+  duration: 'Duration',   ttfb: 'TTFB', usage: 'Tokens', inputTokens: 'Input', outputTokens: 'Output', reasoningTokens: 'Reasoning', totalTokens: 'Total',
   cacheReadTokens: 'Cache read',   cacheWriteTokens: 'Cache write', cacheHitRate: 'Cache hit', cacheHitSummary: 'Cache hit {rate}% ({read} of {prompt} prompt tokens)',
   modelPrice: '{input}/{output} per 1M',   priceSourceCatalogue: 'Declared by the model catalogue', priceSourceSnapshot: 'From the models.dev price list', priceDetail: 'Input ${input} · output ${output} · cache read ${read} · cache write ${write} per 1M tokens', priceOver200k: 'Past 200k tokens: input ${input} · output ${output}',
   agentCost: '≈ {amount}',

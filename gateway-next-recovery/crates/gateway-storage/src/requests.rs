@@ -22,9 +22,9 @@ impl Store {
                  (id, source_id, model, key_id, status, status_code, error_code, stream,
                   ttfb_ms, duration_ms, input_tokens, output_tokens, total_tokens, created_at,
                   purpose, agent, cache_read_tokens, cache_write_tokens, prompt_includes_cache,
-                  cost_usd)
+                  cost_usd, reasoning_tokens)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
-                         ?16, ?17, ?18, ?19, ?20)",
+                         ?16, ?17, ?18, ?19, ?20, ?21)",
                 params![
                     record.id,
                     record.source_id,
@@ -50,6 +50,7 @@ impl Store {
                         || record.usage.cache_write_tokens.is_some())
                     .then_some(record.usage.prompt_includes_cache),
                     record.cost_usd,
+                    record.usage.reasoning_tokens,
                 ],
             )
             .map_err(|_| anyhow!("request record save failed"))?;
@@ -89,7 +90,7 @@ impl Store {
                 "SELECT id, source_id, model, key_id, status, status_code, error_code, stream,
                  ttfb_ms, duration_ms, input_tokens, output_tokens, total_tokens, created_at,
                  purpose, agent, cache_read_tokens, cache_write_tokens, prompt_includes_cache,
-                 cost_usd
+                 cost_usd, reasoning_tokens
                  FROM requests ORDER BY created_at DESC, rowid DESC LIMIT 200",
             )
             .map_err(|_| anyhow!("request history query failed"))?;
@@ -113,7 +114,7 @@ impl Store {
                 "SELECT id, source_id, model, key_id, status, status_code, error_code, stream,
                  ttfb_ms, duration_ms, input_tokens, output_tokens, total_tokens, created_at,
                  purpose, agent, cache_read_tokens, cache_write_tokens, prompt_includes_cache,
-                 cost_usd
+                 cost_usd, reasoning_tokens
                  FROM requests ORDER BY created_at DESC, rowid DESC LIMIT ?1",
             )
             .map_err(|_| anyhow!("request history query failed"))?;
@@ -515,7 +516,7 @@ impl Store {
                 "SELECT id, source_id, model, key_id, status, status_code, error_code, stream,
                  ttfb_ms, duration_ms, input_tokens, output_tokens, total_tokens, created_at,
                  purpose, agent, cache_read_tokens, cache_write_tokens, prompt_includes_cache,
-                 cost_usd
+                 cost_usd, reasoning_tokens
                  FROM requests WHERE created_at >= ?1 AND created_at < ?2
                  ORDER BY created_at DESC, rowid DESC LIMIT ?3",
             )
@@ -642,6 +643,9 @@ fn read_request(row: &Row<'_>) -> rusqlite::Result<RequestRecord> {
             // NULL (nothing reported) and 0 (reported, exclusive) are different
             // conventions; only a real report sets the flag.
             prompt_includes_cache: row.get::<_, Option<bool>>(18)?.unwrap_or(false),
+            // Column 20, appended by migration 046 after `cost_usd` so every
+            // existing index stays put. NULL means the upstream never split it.
+            reasoning_tokens: row.get(20)?,
         },
         created_at: row.get(13)?,
         purpose: row.get(14)?,
