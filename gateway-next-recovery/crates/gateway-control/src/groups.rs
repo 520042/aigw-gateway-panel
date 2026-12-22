@@ -1154,7 +1154,7 @@ pub async fn save(
         None | Some(Value::Null) => None,
         Some(value) => {
             let value = value.as_str().ok_or_else(invalid)?;
-            if !matches!(value, "off" | "session" | "turn" | "strict") {
+            if !matches!(value, "off" | "session" | "turn" | "auto" | "strict") {
                 return Err(ApiError::new(400, "INVALID_GROUP_AFFINITY"));
             }
             Some(value.to_owned())
@@ -2271,7 +2271,7 @@ pub async fn import(
             let value = value
                 .as_str()
                 .ok_or_else(|| ApiError::new(400, "INVALID_ROUTE_GROUP_IMPORT"))?;
-            if !matches!(value, "off" | "session" | "turn" | "strict") {
+            if !matches!(value, "off" | "session" | "turn" | "auto" | "strict") {
                 return Err(ApiError::new(400, "INVALID_GROUP_AFFINITY"));
             }
             Some(value.to_owned())

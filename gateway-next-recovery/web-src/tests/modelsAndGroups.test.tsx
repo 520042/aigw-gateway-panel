@@ -674,7 +674,7 @@ describe('connections and groups', () => {
     fireEvent.click(within(row).getByTestId('group-head-hand'));
     const select = within(row).getByTestId('group-affinity') as HTMLSelectElement;
     const values = [...select.options].map(option => option.value);
-    expect(values).toEqual(['off', 'session', 'turn', 'strict']);
+    expect(values).toEqual(['off', 'session', 'turn', 'auto', 'strict']);
     fireEvent.change(select, { target: { value: 'turn' } });
     fireEvent.click(within(row).getByTestId('group-save'));
     await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({

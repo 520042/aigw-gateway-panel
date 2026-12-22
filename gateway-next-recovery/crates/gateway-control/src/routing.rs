@@ -326,7 +326,7 @@ fn order_by(strategy: Strategy, seats: &[Seat], cursor: u64) -> Vec<usize> {
             });
             order
         }
-        Strategy::Fast => fast_order(seats),
+        Strategy::Fast => fast_order(seats, cursor),
         Strategy::Pace => {
             // More allowance left per hour until it renews goes first; a 90%+
             // member is held back (band 1) and a spent one goes last (band 2);
@@ -413,7 +413,13 @@ fn price_key(seat: &Seat) -> (u8, f64) {
 /// fastest in this pool keeps the listed order among the near-fast ones, so
 /// tiny timing noise cannot shuffle a group every request. Speed first, no
 /// state: the readings themselves are already decayed by the storage window.
-fn fast_order(seats: &[Seat]) -> Vec<usize> {
+///
+/// `cursor` is this group's request counter, advanced once per plan (the same
+/// one `weighted` uses). Magpie's `fast` gives every fifth request of a pool
+/// that has both measured and unmeasured seats to an unmeasured one, rounding
+/// the unmeasured so none is starved; the probe rides on the counter so a
+/// restart simply starts the count again.
+fn fast_order(seats: &[Seat], cursor: u64) -> Vec<usize> {
     // Medians for the half a seat did not measure (ttft or tps), over seats
     // that have at least one number.
     let mut ttfts: Vec<f64> = seats
@@ -481,7 +487,39 @@ fn fast_order(seats: &[Seat]) -> Vec<usize> {
             })
             .then_with(|| left.cmp(right))
     });
-    health
+    fast_probe(health, &keys, cursor)
+}
+
+/// Magpie's `fast` probe: of a pool's requests with seats both measured and
+/// unmeasured, every fifth one goes to an unmeasured seat, rounding the
+/// unmeasured so one is never starved. The probe is a rotation over the
+/// unmeasured seats in listed order; measured seats keep their speed order.
+/// A pool with no unmeasured seat, or one where nothing was measured, is
+/// returned unchanged.
+fn fast_probe(order: Vec<usize>, keys: &[Option<f64>], cursor: u64) -> Vec<usize> {
+    if cursor % 5 != 4 {
+        return order;
+    }
+    let unmeasured: Vec<usize> = keys
+        .iter()
+        .enumerate()
+        .filter(|(_, key)| key.is_none())
+        .map(|(index, _)| index)
+        .collect();
+    if unmeasured.is_empty() || unmeasured.len() == order.len() {
+        return order;
+    }
+    // Every fifth request, take the next unmeasured seat in round-robin and
+    // move it to the front; the rest keep the speed order.
+    let probe = unmeasured[(cursor / 5) as usize % unmeasured.len()];
+    let mut probed: Vec<usize> = Vec::with_capacity(order.len());
+    probed.push(probe);
+    for index in order {
+        if index != probe {
+            probed.push(index);
+        }
+    }
+    probed
 }
 
 /// `(band, expiry)` where a missing expiry sorts after a known one but before

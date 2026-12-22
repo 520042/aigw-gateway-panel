@@ -277,7 +277,7 @@ const sharedRule={type:'object',additionalProperties:false,required:['targets'],
   agents:{type:'array',items:{type:'string'},description:'Agent labels the caller must match, case-insensitive.'},
   targets:{type:'array',minItems:1,maxItems:8,items:{type:'object',additionalProperties:false,required:['provider','model'],properties:{provider:{type:'string'},model:{type:'string'}}}},
 }};
-const sharedGroup={type:'object',additionalProperties:false,required:['format','version','name','strategy','members'],properties:{format:{const:'gateway-next/route-group'},version:{type:'integer'},name:{type:'string'},description:{type:['string','null']},strategy:{type:'string'},members:{type:'array',items:sharedMember},patterns:{type:'array',items:sharedPattern},nested:{type:'array',items:sharedNested},picked:{type:['object','null'],additionalProperties:false,required:['provider','model'],properties:{provider:{type:'string'},model:{type:'string'}},description:'A manual group’s fixed member, by provider/model.'},affinity:{enum:['off','session','turn','strict']},rules:{type:'array',items:sharedRule},}};
+const sharedGroup={type:'object',additionalProperties:false,required:['format','version','name','strategy','members'],properties:{format:{const:'gateway-next/route-group'},version:{type:'integer'},name:{type:'string'},description:{type:['string','null']},strategy:{type:'string'},members:{type:'array',items:sharedMember},patterns:{type:'array',items:sharedPattern},nested:{type:'array',items:sharedNested},picked:{type:['object','null'],additionalProperties:false,required:['provider','model'],properties:{provider:{type:'string'},model:{type:'string'}},description:'A manual group’s fixed member, by provider/model.'},affinity:{enum:['off','session','turn','auto','strict']},rules:{type:'array',items:sharedRule},}};
 schemas.SharedRouteGroup=sharedGroup;
 paths['/api/v1/groups/{name}/share']={get:op('shareGroup',ref('SharedRouteGroup'))};
 paths['/api/v1/groups/{name}/copy']={
@@ -382,7 +382,7 @@ if (existing.components?.schemas?.RouteGroup) {
   group.patterns = {type:'array',maxItems:16,items:{$ref:'#/components/schemas/RouteGroupPattern'},description:'Members matched at request time, so a model published later joins without an edit.'};
   group.nested = {type:'array',maxItems:8,items:{$ref:'#/components/schemas/RouteGroupNested'},description:'Other groups held as members, expanded at plan time. Depth is capped at eight levels.'};
   group.picked = {anyOf:[{$ref:'#/components/schemas/RouteGroupPicked'},{type:'null'}],description:'The member a manual group sends every request to; null for any other strategy.'};
-  group.affinity = {enum:['off','session','turn','strict'],description:'Whether a conversation stays on the member that answered it.'};
+  group.affinity = {enum:['off','session','turn','auto','strict'],description:'Whether a conversation stays on the member that answered it.'};
   group.accounts = {type:'array',maxItems:64,items:{type:'string'},description:'Connection ids this group may use; empty means every account.'};
   group.keys = {type:'array',maxItems:64,items:{type:'string'},description:'Gateway key ids allowed to call this group; empty means any key.'};
   group.rules = {type:'array',maxItems:8,items:{$ref:'#/components/schemas/RouteGroupRule'},description:'Turn rules, checked in order; a matching rule puts its targets first.'};
@@ -402,7 +402,7 @@ if (existing.paths?.['/api/v1/groups']?.put?.requestBody?.content?.['application
     anyOf:[{$ref:'#/components/schemas/RouteGroupPicked'},{type:'null'}],
     description:'Omitted keeps the stored pick; null clears it. A manual group must name a member of its own list (GROUP_PICKED_REQUIRED / GROUP_PICKED_MISSING).',
   };
-  properties.affinity = {enum:['off','session','turn','strict'],description:'Omitted keeps the stored mode. `strict` refuses a call instead of moving a conversation when its member cannot serve (GROUP_AFFINITY_STRICT).'};
+  properties.affinity = {enum:['off','session','turn','auto','strict'],description:'Omitted keeps the stored mode. `strict` refuses a call instead of moving a conversation when its member cannot serve (GROUP_AFFINITY_STRICT).'};
   properties.accounts = {type:'array',maxItems:64,items:{type:'string'},description:'Omitted keeps the stored scope; an empty array allows every account. An unknown connection is refused (INVALID_GROUP_ACCOUNT).'};
   properties.keys = {type:'array',maxItems:64,items:{type:'string'},description:'Omitted keeps the stored binding; an empty array allows any key. An unknown key is refused (INVALID_GROUP_KEY).'};
   properties.rules = {type:'array',maxItems:8,items:{$ref:'#/components/schemas/RouteGroupRule'},description:'Omitted keeps the stored rules; an empty array clears them. A rule needs a condition and at least one target that is a member (GROUP_RULE_NO_CONDITION / INVALID_GROUP_RULE).'};
@@ -413,7 +413,7 @@ if (existing.components?.schemas?.GroupPlan) {
     ...existing.components.schemas.GroupPlan.properties,
     nested: {type:'array',items:{$ref:'#/components/schemas/RouteGroupNested'},description:'The nested references whose members were expanded into `members`.'},
     picked: {anyOf:[{$ref:'#/components/schemas/RouteGroupPicked'},{type:'null'}]},
-    affinity: {enum:['off','session','turn','strict']},
+    affinity: {enum:['off','session','turn','auto','strict']},
     accounts: {type:'array',items:{type:'string'}},
     keys: {type:'array',items:{type:'string'}},
     rules: {type:'array',items:{$ref:'#/components/schemas/RouteGroupRule'}},
@@ -428,7 +428,7 @@ if (existing.paths?.['/api/v1/groups/{name}/plan']) {
     {name:'effort',in:'query',required:false,schema:{enum:['off','none','low','medium','high','xhigh','max']},description:'Preview the reasoning level the caller states.'},
     {name:'agent',in:'query',required:false,schema:{type:'string'},description:'Preview the caller agent label a rule matches.'},
     {name:'session',in:'query',required:false,schema:{type:'string'},description:'Read the hold a conversation is kept on; a bare value is treated as its X-Gateway-Session header. Reading never writes a hold.'},
-    {name:'within_turn',in:'query',required:false,schema:{type:'boolean'},description:'Preview a request inside one turn (a tool result following an assistant call); omitted means a user turn. Only the `turn` affinity mode reads it.'},
+    {name:'within_turn',in:'query',required:false,schema:{type:'boolean'},description:'Preview a request inside one turn (a tool result following an assistant call); omitted means a user turn. The `turn` and `auto` affinity modes read it; `auto` also holds a fresh (warm) hold across turns.'},
   ];
 }
 const mergedPaths={...(existing.paths??{}),...paths};

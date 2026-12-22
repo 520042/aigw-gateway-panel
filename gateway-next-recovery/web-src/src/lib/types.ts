@@ -703,7 +703,7 @@ export interface NestedRouteGroup {
 }
 
 /** How a conversation is held to the member that answered it. */
-export type GroupAffinity = 'off' | 'session' | 'turn' | 'strict';
+export type GroupAffinity = 'off' | 'session' | 'turn' | 'auto' | 'strict';
 
 /** One turn rule: conditions are ANDed; matching targets go first. */
 export interface GroupRule {

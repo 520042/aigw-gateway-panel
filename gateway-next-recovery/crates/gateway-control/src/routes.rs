@@ -452,6 +452,14 @@ pub(crate) fn available_connection(
 /// keeping forever.
 pub(crate) const AFFINITY_TTL_MS: u64 = 12 * 60 * 60 * 1000;
 
+/// The warm window the `auto` affinity mode keeps a conversation on its
+/// member: while the hold is this fresh, the vendor's prompt cache is still
+/// worth keeping, so the conversation stays put. A hold older than this is
+/// free to route afresh. Always held within one turn (`within_turn`), matching
+/// magpie's `auto` semantics: "keep the conversation while the cached content
+/// is still worth keeping; a turn always keeps it".
+pub(crate) const AFFINITY_AUTO_WARM_MS: u64 = 30 * 60 * 1000;
+
 /// A stored group after the request-shaped filters: the keys allowed to call it,
 /// the accounts it may use, a manual pick, and the members matching rules put
 /// first. `shape` keeps the rest of the controls for the plan response.
@@ -619,12 +627,13 @@ pub(crate) fn resolve_stored_group(
 
 /// The member a conversation is currently held to, when the hold is fresh and
 /// that member can still serve. `strict` refuses to move even when it cannot;
-/// `session` lets the request route afresh.
-///
-/// `turn` only keeps a conversation within one turn (the agent sending tool
-/// results back after an assistant call). A request that is the user's own
-/// words again begins a new turn and routes afresh, so `within_turn == false`
-/// returns `None`; the hold is still stored so the tool loop can read it.
+/// `session` lets the request route afresh; `auto` keeps the conversation while
+/// the vendor's cached content is still worth keeping (a warm window) and
+/// always keeps it within one turn; `turn` only keeps a conversation within
+/// one turn (the agent sending tool results back after an assistant call). A
+/// request that is the user's own words again begins a new turn: `turn` and
+/// `auto` past its warm window route afresh, so the hold is released; the hold
+/// is still stored so the tool loop can read it.
 pub(crate) fn affinity_hold(
     state: &GatewayContext,
     name: &str,
@@ -637,9 +646,6 @@ pub(crate) fn affinity_hold(
     if affinity == "off" {
         return Ok(None);
     }
-    if affinity == "turn" && !within_turn {
-        return Ok(None);
-    }
     let Some(session) = session else {
         return Ok(None);
     };
@@ -650,6 +656,14 @@ pub(crate) fn affinity_hold(
     else {
         return Ok(None);
     };
+    if affinity == "turn" && !within_turn {
+        return Ok(None);
+    }
+    // `auto` keeps a conversation while its hold is warm enough that the
+    // vendor's prompt cache is still worth keeping; a turn always holds it.
+    if affinity == "auto" && !within_turn && now.saturating_sub(at) > AFFINITY_AUTO_WARM_MS {
+        return Ok(None);
+    }
     if now.saturating_sub(at) > AFFINITY_TTL_MS {
         return Ok(None);
     }
@@ -1018,7 +1032,12 @@ pub(crate) fn plan_group(
         });
         connections.push((connection, model.clone()));
     }
-    let cursor = if builtin == Some(crate::routing::Strategy::Weighted) {
+    // `weighted` continues its round and `fast` counts its probes from the
+    // same per-group counter; every other strategy orders from a fixed point.
+    let cursor = if matches!(
+        builtin,
+        Some(crate::routing::Strategy::Weighted) | Some(crate::routing::Strategy::Fast)
+    ) {
         state.routing_cursor(name)
     } else {
         0
