@@ -763,3 +763,107 @@ async fn turn_affinity_holds_within_a_turn_and_routes_afresh_on_the_next() {
         );
     }
 }
+
+/// `auto` affinity keeps a conversation on the member that answered it while
+/// the vendor's prompt cache is still worth keeping (a warm hold), and always
+/// within one turn. A user turn arriving while the hold is still warm stays
+/// put even though `rotate` would move it; once the hold has cooled past the
+/// warm window (but is still inside the affinity TTL), routing is free to
+/// move it again.
+#[tokio::test]
+async fn auto_affinity_keeps_a_warm_hold_and_releases_a_cooled_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = context(dir.path());
+    let (base_a, a) = mock_upstream().await;
+    let (base_b, b) = mock_upstream().await;
+    seed_at(&state, "a", &base_a);
+    seed_at(&state, "b", &base_b);
+    let (status, saved) = save_group(
+        &state,
+        json!({"name":"mine","members":[
+            {"source_id":"pc_a","model":"m"},
+            {"source_id":"pc_b","model":"m"}
+        ],"strategy":"rotate","affinity":"auto"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{saved}");
+    assert_eq!(saved["affinity"], "auto");
+
+    // First user turn: `rotate` sends it to the first member.
+    let first = json!({
+        "model": "mine",
+        "messages": [{"role": "user", "content": "hello"}]
+    });
+    let (status, answer) = send_with(
+        &state,
+        "POST",
+        "/api/v1/chat/completions",
+        first,
+        &[("x-gateway-session", "conv-auto")],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let first_a = a.load(Ordering::SeqCst);
+    let first_b = b.load(Ordering::SeqCst);
+    assert_eq!(first_a + first_b, 1, "one member answered the first request");
+    let first_on_a = first_a == 1;
+    let answered = if first_on_a { "pc_a" } else { "pc_b" };
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+
+    // A second user turn is a new turn: `rotate` would move it, but `auto`
+    // keeps the conversation while the hold is warm.
+    let next_user_turn = json!({
+        "model": "mine",
+        "messages": [{"role": "user", "content": "what else?"}]
+    });
+    let (status, answer) = send_with(
+        &state,
+        "POST",
+        "/api/v1/chat/completions",
+        next_user_turn,
+        &[("x-gateway-session", "conv-auto")],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    if first_on_a {
+        assert_eq!(a.load(Ordering::SeqCst), 2, "the warm hold kept the new turn on a");
+        assert_eq!(b.load(Ordering::SeqCst), 0);
+    } else {
+        assert_eq!(a.load(Ordering::SeqCst), 0);
+        assert_eq!(b.load(Ordering::SeqCst), 2, "the warm hold kept the new turn on b");
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+
+    // Cool the stored hold past the warm window (still far inside the 12h
+    // TTL) so the next user turn is free to route afresh.
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+    state
+        .store
+        .set_conversation_affinity("mine", "header:conv-auto", answered, "m", now_ms - (30 * 60 * 1000 + 1_000))
+        .unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+
+    let third_turn = json!({
+        "model": "mine",
+        "messages": [{"role": "user", "content": "and now?"}]
+    });
+    let (status, answer) = send_with(
+        &state,
+        "POST",
+        "/api/v1/chat/completions",
+        third_turn,
+        &[("x-gateway-session", "conv-auto")],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    if first_on_a {
+        assert_eq!(a.load(Ordering::SeqCst), 2, "a cooled hold released the turn");
+        assert_eq!(b.load(Ordering::SeqCst), 1, "rotate moved the cooled turn to b");
+    } else {
+        assert_eq!(a.load(Ordering::SeqCst), 1, "rotate moved the cooled turn to a");
+        assert_eq!(b.load(Ordering::SeqCst), 2);
+    }
+}

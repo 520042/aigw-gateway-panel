@@ -701,6 +701,70 @@ async fn fast_puts_a_faster_measured_member_before_a_slow_one_and_unmeasured_las
 }
 
 #[tokio::test]
+async fn fast_gives_every_fifth_request_to_an_unmeasured_member() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = context(dir.path());
+    let slow = seed(&state, "slow", "m");
+    let unmeasured = seed(&state, "unmeasured", "m");
+    let quick = seed(&state, "quick", "m");
+    let now = gateway_domain::now_ms();
+    for (source, ttfb, duration) in [(&slow, 2_000u64, 12_000u64), (&quick, 100u64, 600u64)] {
+        state
+            .store
+            .record(&gateway_domain::RequestRecord {
+                id: format!("req_{}", source.rsplit('_').next().unwrap()),
+                source_id: source.clone(),
+                model: "m".into(),
+                key_id: None,
+                status: "success".into(),
+                status_code: 200,
+                error_code: None,
+                stream: true,
+                ttfb_ms: Some(ttfb),
+                duration_ms: duration,
+                usage: gateway_domain::Usage {
+                    input_tokens: Some(10),
+                    output_tokens: Some(100),
+                    total_tokens: Some(110),
+                    ..Default::default()
+                },
+                agent: None,
+                purpose: None,
+                cost_usd: None,
+                created_at: now,
+            })
+            .unwrap();
+    }
+    send(
+        &state,
+        "PUT",
+        "/api/v1/groups",
+        json!({"name":"hand","strategy":"fast","members":[
+            {"source_id":slow,"model":"m"},
+            {"source_id":unmeasured,"model":"m"},
+            {"source_id":quick,"model":"m"}
+        ]}),
+    )
+    .await;
+    // The first four plans take the cursor 0..3, which is not a probe turn:
+    // the measured seats keep their speed order and the unmeasured one last.
+    for expected in [
+        vec![quick.clone(), slow.clone(), unmeasured.clone()],
+        vec![quick.clone(), slow.clone(), unmeasured.clone()],
+        vec![quick.clone(), slow.clone(), unmeasured.clone()],
+        vec![quick.clone(), slow.clone(), unmeasured.clone()],
+    ] {
+        assert_eq!(plan_ids(&state, "hand").await, expected);
+    }
+    // The fifth plan takes cursor 4: the probe moves the unmeasured member to
+    // the front, the measured ones keep their speed order behind it.
+    assert_eq!(
+        plan_ids(&state, "hand").await,
+        vec![unmeasured, quick, slow]
+    );
+}
+
+#[tokio::test]
 async fn the_three_new_strategies_are_accepted_on_save_and_listed() {
     let dir = tempfile::tempdir().unwrap();
     let state = context(dir.path());

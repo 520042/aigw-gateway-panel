@@ -410,6 +410,7 @@ function AffinitySelect({ draft, onChange, saving }: {
     off: 'affinityOffHint',
     session: 'affinitySessionHint',
     turn: 'affinityTurnHint',
+    auto: 'affinityAutoHint',
     strict: 'affinityStrictHint',
   };
   return <div className="group-field-row">
@@ -420,6 +421,7 @@ function AffinitySelect({ draft, onChange, saving }: {
       <option value="off">{t('affinityOff')}</option>
       <option value="session">{t('affinitySession')}</option>
       <option value="turn">{t('affinityTurn')}</option>
+      <option value="auto">{t('affinityAuto')}</option>
       <option value="strict">{t('affinityStrict')}</option>
     </select>
     <span className="hint">{t(hints[draft.affinity])}</span>
@@ -1085,7 +1087,7 @@ export function GroupRow({ group, connections, catalogue, groups, saving, deleta
           {group.strategy === 'manual' && !!group.picked &&
             <span className="hint">{t('groupManualBadge', { model: group.picked.model })}</span>}
           {!!group.affinity && group.affinity !== 'off' &&
-            <Badge tone="neutral">{t(group.affinity === 'strict' ? 'affinityStrict' : group.affinity === 'turn' ? 'affinityTurn' : 'affinitySession')}</Badge>}
+            <Badge tone="neutral">{t(group.affinity === 'strict' ? 'affinityStrict' : group.affinity === 'turn' ? 'affinityTurn' : group.affinity === 'auto' ? 'affinityAuto' : 'affinitySession')}</Badge>}
           {!!group.accounts?.length && <span className="hint">{t('groupAccounts', { count: group.accounts.length })}</span>}
           {!!group.keys?.length && <span className="hint">{t('groupKeys', { count: group.keys.length })}</span>}
           {!!group.rules?.length && <span className="hint">{t('groupRulesCount', { count: group.rules.length })}</span>}
