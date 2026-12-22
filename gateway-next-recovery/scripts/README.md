@@ -113,8 +113,9 @@ version per `installed_packages.package` before starting the instance.
 `ADMIN_TOKEN=<token> BASE=http://127.0.0.1:18815 FOUND=auto-deepseek-v4.1-flash \
   GROUP=steady SHOTS=<dir> node scripts/ui-member-drag-check.mjs` proves member
 reordering in the real console, not in jsdom: a group of the operator's moves a
-member by dragging one row onto another (positions renumber, the arrows still
-move a row afterwards, Save becomes enabled) and a **read-only found group**
+member by dragging one row onto another (positions renumber, a second drag moves
+the right row, Save becomes enabled, and a member row exposes exactly one button
+because the grip replaced the per-row arrows) and a **read-only found group**
 cannot be saved but a drag opens a draft of the operator's own in exactly the
 dropped order, with the notice saying so. Both drafts are cancelled at the end,
 so the stored order on the preview instance survives the check; `errors` must

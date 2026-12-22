@@ -12,6 +12,25 @@
 
 ---
 
+## 2026-12-22（成员行撤掉 ↑↓：拖拽手柄成为唯一排序入口）
+
+- **需求**：用户圈着成员行右侧的 ↑↓ 说「这里就不需要增加上下排序按键了」。上一轮加拖拽时特意保留箭头（当键盘/逐格路径），这轮按用户判断撤掉——每行原本只有一条 480px 的宽度，模型名、来源、权重、三个按钮挤在同一行，箭头正是把模型名推成省略号的那部分。
+- **改了什么**：
+  - `GroupRow.tsx` 的 `MemberList`：删掉 `group-member-up-*` / `group-member-down-*` 两个按钮；删除按钮补 `data-testid="group-member-remove-<i>"`（原先三种按钮都靠 `aria-label` 定位，删掉两个后剩下的反而没有 id）。`move()` 继续被拖拽的 drop 使用。
+  - 组行自己的 ↑↓（`group-up-*` / `group-down-*`）**保留**：那是组与组的顺序，用户圈的是成员行。
+  - i18n 三处去掉「箭头」表述：`groupMemberDragHint`、`groupBlockMembersHint`、`foundGroupDragOn`（英文版对应改）。
+  - `scripts/ui-member-drag-check.mjs` 不再点箭头，改成验证**两次拖拽**都作用在正确的行上，并断言 `arrowButtons: 0`、一行只剩 1 个按钮。
+- **证据**（18815 预览实例，最新构建）：
+  - `tsc` 干净；`vitest run tests/modelsAndGroups.test.tsx` **29 项全绿**。
+  - `ui-member-drag-check`：`arrowButtons: 0`、`rowButtons: 1`、第一次拖拽 `reordered: true`、`saveAfterFirstDrag: true`、第二次拖拽 `secondReordered: true` 且顺序回到原样后 `saveEnabledAfterSecondDrag: false`（脏检查仍然成立）、`errors: []`。
+  - `ui-audit --width 390`：PASS；390 下编辑区 705 → **675px**（少一行按钮的高度）。
+  - `ui-group-editor-shot` 1440 折叠态仍 412px。
+- **代价 / 边界**：
+  - 折叠态（>12 成员的组，如 `free` 的 65 个）**不能逐格移动**了：要先点「显示全部」再拖，或直接在搜索框里定位。这是撤掉箭头的直接后果，记在这里免得以后当成 bug。
+  - 键盘用户现在只能靠拖拽手柄（`span[role=button]`），没有 ↑↓ 的键盘路径。
+
+---
+
 ## 2026-12-22（分组编辑面板分层：常用区 + 高级折叠，说明字段移除）
 
 - **需求**：用户贴截图「排版很难看，分层不够清晰，还有一般用不到的设置」。只读盘点后确认问题不在配色，而在**所有控件权重相同且平铺**。

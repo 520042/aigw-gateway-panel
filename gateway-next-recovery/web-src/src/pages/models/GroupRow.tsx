@@ -753,13 +753,10 @@ function MemberList({ draft, onChange, connections, saving }: {
             });
           }} />
       </label>}
-      <button type="button" className="icon-button" aria-label={t('groupMoveUp')}
-        data-testid={`group-member-up-${index}`}
-        disabled={saving || index === 0} onClick={() => move(index, index - 1)}><ArrowUp size={13} /></button>
-      <button type="button" className="icon-button" aria-label={t('groupMoveDown')}
-        data-testid={`group-member-down-${index}`}
-        disabled={saving || index === draft.members.length - 1} onClick={() => move(index, index + 1)}><ArrowDown size={13} /></button>
+      {/* No up/down buttons: the grip already moves a row anywhere, and two more
+          controls per row pushed the model name into an ellipsis. */}
       <button type="button" className="icon-button button-danger" aria-label={t('groupRemoveMember')} disabled={saving}
+        data-testid={`group-member-remove-${index}`}
         onClick={() => onChange({ ...draft, members: draft.members.filter((_, at) => at !== index) })}>
         <Trash2 size={13} />
       </button>
