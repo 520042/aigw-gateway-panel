@@ -5,7 +5,7 @@ import type { Insights, ModelLoad } from '../../lib/types';
 import { api } from '../../lib/api';
 import { usePreferences } from '../../components/Preferences';
 import { Badge, EmptyState, ErrorNotice, Loading } from '../../components/UI';
-import { formatDate, milliseconds, money, sanitize } from '../../lib/format';
+import { formatDate, milliseconds, money, sanitize, speedText } from '../../lib/format';
 import { CoverageNotice, statusTone } from './insightsBase';
 
 /** How many models the occupancy panel lists before offering the rest. */
@@ -73,6 +73,9 @@ export function OccupancyPanel({ data, error, pending, onRetry }: {
                 "0%" for silence would accuse the upstreams of missing a cache
                 they never described. The numbers behind the rate ride along so
                 it can be checked rather than trusted. */}
+            {data && data.totals.output_tps != null && <p className="hint occupancy-footnote" data-testid="speed-summary">
+              {t('outputSpeedSummary', { tps: speedText(data.totals.output_tps, '—') })}
+            </p>}
             {data && data.totals.cache_hit_rate != null && <p className="hint occupancy-footnote" data-testid="cache-summary">
               {t('cacheHitSummary', {
                 rate: Math.round(data.totals.cache_hit_rate * 100),
@@ -116,6 +119,8 @@ function ModelRow({ model, busiest }: { model: ModelLoad; busiest: number }) {
       <div className="occupancy-now"><dt>{t('occupancyPeak')}</dt><dd>{model.peak_in_flight}</dd></div>
       <div><dt>{t('occupancyAverage')}</dt><dd>{model.calls ? milliseconds(model.average_ms, t('unknown')) : '—'}</dd></div>
       <div><dt>{t('occupancySlowest')}</dt><dd>{model.calls ? milliseconds(model.slowest_ms, t('unknown')) : '—'}</dd></div>
+      <div><dt>{t('occupancyOutputSpeed')}</dt>
+        <dd data-testid={`occupancy-speed-${model.model}`}>{speedText(model.output_tps, '—')}</dd></div>
       <div><dt>{t('occupancySuccess')}</dt><dd>{successRate == null ? '—' : `${successRate}%`}</dd></div>
       {/* Only when at least one call had a price: a dash would read as "$0.00". */}
       {model.priced_calls > 0 && <div><dt>{t('occupancyCost')}</dt>

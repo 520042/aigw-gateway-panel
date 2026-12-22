@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../../lib/api';
 import type { RequestRecord } from '../../lib/types';
-import { formatDate, milliseconds, money, numberOrUnknown, sanitize, usageTotal } from '../../lib/format';
+import { formatDate, milliseconds, money, numberOrUnknown, outputSpeed, sanitize, speedText, usageTotal } from '../../lib/format';
 import { usePreferences } from '../../components/Preferences';
 import { Badge, StatusBadge } from '../../components/UI';
 import { Modal } from '../../components/Modal';
@@ -15,11 +15,11 @@ export function ActivityTable({ records, sources, compact = false }: ActivityTab
   const sourceName = (id: string) => sources.find(source => source.id === id)?.name ?? id;
   const isDemo = (id: string) => sources.find(source => source.id === id)?.is_demo ?? id === 'demo-local';
   return <><div className="table-scroll activity-table" data-layout={compact ? 'compact' : 'full'} tabIndex={0} role="region" aria-label={t('activity')}><table><thead><tr>
-    <th>{t('requestId')}</th><th>{t('model')}</th><th>{t('status')}</th><th>{t('duration')}</th>{!compact && <><th>{t('ttfb')}</th><th>{t('usage')}</th></>}<th>{t('created')}</th><th><span className="sr-only">{t('actions')}</span></th>
+    <th>{t('requestId')}</th><th>{t('model')}</th><th>{t('status')}</th><th>{t('duration')}</th>{!compact && <><th>{t('ttfb')}</th><th>{t('outputSpeed')}</th><th>{t('usage')}</th></>}<th>{t('created')}</th><th><span className="sr-only">{t('actions')}</span></th>
   </tr></thead><tbody>{records.map(record => <tr key={record.id}>
     <td data-column="request-id" data-label={t('requestId')}><code className="request-id" title={sanitize(record.id)}>{sanitize(record.id)}</code></td><td data-column="model" data-label={t('model')}><strong className="table-model">{sanitize(record.model)}</strong><span className="table-sub">{sanitize(sourceName(record.source_id))}</span>{record.agent && <Badge tone="accent">{sanitize(record.agent)}</Badge>}{record.purpose && <Badge tone="neutral">{sanitize(record.purpose)}</Badge>}{isDemo(record.source_id) && <Badge tone="warning">{t('demo')}</Badge>}</td>
     <td data-column="status" data-label={t('status')}><StatusBadge status={record.status} /><span className="table-sub">{record.status_code || t('unknown')}</span></td><td className="numeric" data-column="duration" data-label={t('duration')}>{milliseconds(record.duration_ms, t('unknown'))}</td>
-    {!compact && <><td className="numeric" data-column="ttfb" data-label={t('ttfb')} title={record.ttfb_ms == null ? t('unknownFieldHint') : undefined}>{milliseconds(record.ttfb_ms, t('unknown'))}</td><td className="numeric" data-column="usage" data-label={t('usage')} title={usageTotal(record.usage, t('unknown')) === t('unknown') ? t('unknownFieldHint') : undefined}>{usageTotal(record.usage, t('unknown'))}</td></>}
+    {!compact && <><td className="numeric" data-column="ttfb" data-label={t('ttfb')} title={record.ttfb_ms == null ? t('unknownFieldHint') : undefined}>{milliseconds(record.ttfb_ms, t('unknown'))}</td><td className="numeric" data-column="speed" data-label={t('outputSpeed')} title={t('outputSpeedHint')}>{speedText(outputSpeed(record), t('unknown'))}</td><td className="numeric" data-column="usage" data-label={t('usage')} title={usageTotal(record.usage, t('unknown')) === t('unknown') ? t('unknownFieldHint') : undefined}>{usageTotal(record.usage, t('unknown'))}</td></>}
     <td className="date-cell" data-column="created" data-label={t('created')}>{formatDate(record.created_at, language, t('unknown'))}</td><td data-column="actions" data-label={t('actions')}><button className="button button-small" onClick={() => setSelected(record)} aria-label={`${t('requestDetails')} ${sanitize(record.id)}`}>{t('showDetails')}</button></td>
   </tr>)}</tbody></table></div>{selected && <RequestDetails record={selected} onClose={() => setSelected(null)} />}</>;
 }
@@ -46,6 +46,7 @@ function RequestDetails({ record, onClose }: RequestDetailsProps) {
     [t('httpStatus'), record.status_code || t('unknown')], [t('errorCode'), sanitize(record.error_code ?? '—')],
     [t('stream'), t(record.stream ? 'yes' : 'no')], [t('ttfb'), milliseconds(record.ttfb_ms, t('unknown'))],
     [t('duration'), milliseconds(record.duration_ms, t('unknown'))],
+    [t('outputSpeed'), speedText(outputSpeed(record), t('unknown'))],
     [t('inputTokens'), numberOrUnknown(record.usage.input_tokens, t('unknown'))],
     [t('outputTokens'), numberOrUnknown(record.usage.output_tokens, t('unknown'))],
     [t('totalTokens'), usageTotal(record.usage, t('unknown'))],

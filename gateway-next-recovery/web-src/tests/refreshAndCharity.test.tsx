@@ -24,6 +24,7 @@ const insights = (): Insights => ({
   models: [], agents: [], calls: [], totals: {
     calls: 0, succeeded: 0, failed: 0, cancelled: 0,
     prompt_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, cache_hit_rate: null, cost_usd: 0, priced_calls: 0,
+    output_tps: null,
   },
   real_successes: 0,
 });

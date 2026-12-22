@@ -12,6 +12,26 @@
 
 ---
 
+## 2026-12-22（输出速度 tok/s：每请求一列 + 详情 + insights 每模型/整体汇总）
+
+- **为什么做**：差距文档 P1 #8「可观测深度」里的「输出速度 tok/s」是 ❌（`Output speed tok/s / context occupancy` 原来只有 `ttfb_ms` 字段，无汇总无页面）。
+- **口径**（写在 `format.ts` / `insights.rs` 注释里）：**decode 速度 = output_tokens ÷ (duration_ms − ttfb_ms)**。首 token 之前的等待不算生成时间；没报 ttfb 的用整段 duration；输出计数缺失或 decode 时间 ≤ 0 → null（**不是 0 tok/s**）。整体汇总是「token 总和 ÷ 时间总和」（加权），不是各模型速率的平均。
+- **改了什么**：
+  - `gateway-storage/src/requests.rs`：insights SQL 增 `timed_tokens` / `timed_ms` 两列，只对 `COALESCE(output_tokens,0) > 0 AND duration_ms > COALESCE(ttfb_ms,0)` 的行求和；`ModelInsight` 加字段。
+  - `gateway-control/src/insights.rs`：`ModelLoad` 与 `Totals` 各加 `output_tps: Option<f64>`（`tokens_per_second(tokens, ms)`，`ms==0 → None`）；live-only 模型（无记录）为 null；`totals.output_tps` 用全窗口的 token/ms 和。
+  - 前端：`types.ts` 两处加 `output_tps: number | null`；`format.ts` 加 `outputSpeed()` + `speedText()`（1 位小数 + `tok/s`，null → 未知占位）；`ActivityTable` 加「速度」列（compact 隐藏）+ 详情抽屉一行；`InsightsPanels` 的模型卡加「输出速度」stat + 面板页脚 `整体输出速度 {tps}（按实际解码时间加权）`；i18n 4 个 key。
+  - 测试：`tests/insights.rs` 新增 `decode_speed_is_over_the_rows_that_measured_it`（50/500ms + 100/1000ms → 100.0；无 usage 模型 null；totals 100.0）；前端新 `tests/outputSpeed.test.ts` 3 项（口径/空值/格式）+ `activityLayout.test.tsx` 列清单与未知占位断言；`overview.test.tsx` / `refreshAndCharity.test.tsx` fixture 补 `output_tps: null`。
+- **证据**（18815 预览实例，最新构建）：
+  - `cargo test -p gateway-control --lib` **181 passed**；`--test insights` **12 passed**。
+  - `vitest run` 38 文件 **295 项全绿**（292 + 3）。
+  - 真机 `/api/v1/insights?window=7d`：`demo-chat` 14 calls、`output_tps: null`（demo-chat 记录没有 output_tokens，正确为 null）；`totals.output_tps: null`。
+  - 逐段截图：Activity 首行 `… 27 ms | 首字节 3 ms | 未知 | Token 未知 | …`（速度列在首字节与 Token 用量之间）；Overview 7d `demo-chat` 卡 `平均耗时 1,326 ms | 最慢 2,040 ms | 输出速度 — | 成功率 43%`；`errors: []`。
+  - `ui-audit` 390 / 1440 全页面 PASS（多一列没撑破 1440 表格）。
+- **注意**：预览数据里的记录没有 usage（demo-chat），所以真机页面显示的是 `—`；「有值」的情况由集成测试断言（100.0 tok/s）。`window=24h` 在该副本为空（记录在 12-18），要用 `7d` 看。
+- **剩余**：P1 #8 还剩「上下文占用 / 请求流 SSE / OTLP 导出 / reasoning token 列」；`ModelLoad` 现已有多项 stat，`occupancy-stats` 一行 7 格在 390 下需要下次截图确认换行（本轮只截 1440）。
+
+---
+
 ## 2026-12-22（请求记录 CSV 导出：`GET /api/v1/requests/export.csv` + 页头按钮）
 
 - **为什么做**：差距文档 P1「可观测深度」里 CSV 导出是明确的 ❌（magpie 有，主项目没有）。

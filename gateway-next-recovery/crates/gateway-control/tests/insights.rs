@@ -517,3 +517,42 @@ async fn callers_are_summed_by_agent_label_and_unnamed_traffic_is_its_own_row() 
         .sum();
     assert_eq!(summed, body["totals"]["calls"].as_u64().unwrap());
 }
+
+#[tokio::test]
+async fn decode_speed_is_over_the_rows_that_measured_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = context(dir.path());
+    let now = now_ms();
+    // `record_with_usage` puts ttfb at half the duration, so decode time is the
+    // other half: 50 tokens over 500 ms, 100 tokens over 1000 ms — both 100/s.
+    record_with_usage(
+        &state,
+        "r1",
+        "stream",
+        "success",
+        1_000,
+        now - 1_000,
+        Usage { input_tokens: Some(10), output_tokens: Some(50), total_tokens: Some(60), ..Default::default() },
+    );
+    record_with_usage(
+        &state,
+        "r2",
+        "stream",
+        "success",
+        2_000,
+        now - 2_000,
+        Usage { input_tokens: Some(20), output_tokens: Some(100), total_tokens: Some(120), ..Default::default() },
+    );
+    // No output count and no measured decode time: null, never a 0 tok/s sample.
+    record_with_usage(&state, "r3", "nousage", "success", 1_000, now - 3_000, Usage::default());
+
+    let (status, body) = get(&state, "/api/v1/insights?window=1h").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let stream = model(&body, "stream").expect("stream model reported");
+    assert_eq!(stream["output_tps"], 100.0, "{stream}");
+    let nousage = model(&body, "nousage").expect("no-usage model reported");
+    assert!(nousage["output_tps"].is_null(), "no measured time -> null, not 0: {nousage}");
+    // Totals are token sum over time sum, not an average of the two models' rates.
+    assert_eq!(body["totals"]["output_tps"], 100.0, "{body}");
+}

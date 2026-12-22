@@ -17,7 +17,7 @@ const record: RequestRecord = {
   duration_ms: 345, usage: { total_tokens: 123 }, created_at: 1735689600000, agent: null, purpose: null, cost_usd: null,
 };
 const source = { id: 'source-one', name: 'Upstream', is_demo: false };
-const fullColumns = ['request-id', 'model', 'status', 'duration', 'ttfb', 'usage', 'created', 'actions'];
+const fullColumns = ['request-id', 'model', 'status', 'duration', 'ttfb', 'speed', 'usage', 'created', 'actions'];
 const compactColumns = ['request-id', 'model', 'status', 'duration', 'created', 'actions'];
 const storageDescriptor = Object.getOwnPropertyDescriptor(window, 'localStorage');
 const dialogDescriptors = Object.getOwnPropertyDescriptors(HTMLDialogElement.prototype);
@@ -65,13 +65,16 @@ it.each([
   expect(rows).toHaveLength(2);
   const cells = within(rows[1]).getAllByRole('cell');
   const labels = [messages.requestId, messages.model, messages.status, messages.duration,
-    ...(!compact ? [messages.ttfb, messages.usage] : []), messages.created, messages.actions];
+    ...(!compact ? [messages.ttfb, messages.outputSpeed, messages.usage] : []), messages.created, messages.actions];
   expect(cells.map(cell => cell.getAttribute('data-column'))).toEqual(compact ? compactColumns : fullColumns);
   expect(cells.map(cell => cell.getAttribute('data-label'))).toEqual(labels);
   expect(headers.map(header => header.textContent)).toEqual(labels);
   expect(cells.find(cell => cell.dataset.column === 'duration')?.textContent).toBe('345 ms');
   if (!compact) {
     expect(cells.find(cell => cell.dataset.column === 'ttfb')?.textContent).toBe('17 ms');
+    // The fixture reports total_tokens only: a speed over no output count is
+    // the unknown placeholder, never "0.0 tok/s".
+    expect(cells.find(cell => cell.dataset.column === 'speed')?.textContent).toBe(messages.unknown);
     expect(cells.find(cell => cell.dataset.column === 'usage')?.textContent).toBe('123');
   }
 });
