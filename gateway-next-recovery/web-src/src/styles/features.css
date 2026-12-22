@@ -480,6 +480,9 @@ tbody tr:last-child td { border-bottom: 0; }
 .group-head.stacked > * { min-width: 0; max-width: 100%; }
 .group-head-row { display: flex; align-items: center; gap: 6px; }
 .group-head-row > .group-head { flex: 1 1 auto; min-width: 0; }
+/* The strategy select edits the row, the switch turns it on/off: two different
+   kinds of control that used to sit shoulder to shoulder with the avatars. */
+.group-head-row > .entity-switch { border-left: 1px solid var(--border); padding-left: 9px; margin-left: 2px; }
 .group-row.off { opacity: .72; }
 /* Dragging a group: the row follows the pointer ghost, the target shows where it
    would land. Both are only visual, the order is saved on drop. */
@@ -500,7 +503,6 @@ tbody tr:last-child td { border-bottom: 0; }
 button.group-head { width: 100%; border: 0; background: none; padding: 0; color: inherit; font: inherit; cursor: pointer; text-align: left; }
 .group-head strong { font-size: 13px; }
 .group-ref { font-size: 10px; color: var(--muted); }
-.group-avatars { display: flex; align-items: center; margin-left: auto; }
 .group-avatar { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center;
   margin-left: -4px; border: 2px solid var(--surface-subtle); background: var(--accent-soft);
   color: var(--accent-text); font-size: 9px; font-weight: 700; }
@@ -580,10 +582,13 @@ button.group-head { width: 100%; border: 0; background: none; padding: 0; color:
   border-radius: 6px; min-width: 0; white-space: nowrap; overflow: hidden; }
 .group-scope-item:hover { background: var(--surface); }
 .group-scope-item input { flex: none; accent-color: var(--accent); }
-.group-scope-item span:first-of-type { flex: 1 1 auto; min-width: 0; overflow: hidden;
+/* Named classes, not :first-of-type / :last-of-type: an entry whose meta value
+   is omitted (a key label that is unique) made the label both the first and the
+   last span, so it picked up the right-aligned meta rule and drifted right. */
+.group-scope-name { flex: 1 1 auto; min-width: 0; overflow: hidden;
   text-overflow: ellipsis; white-space: nowrap; }
-.group-scope-item span:last-child { flex: 0 1 42%; min-width: 0; overflow: hidden;
-  text-overflow: ellipsis; text-align: right; }
+.group-scope-meta { flex: 0 1 auto; min-width: 0; overflow: hidden; text-align: right;
+  text-overflow: ellipsis; white-space: nowrap; }
 /* One rule card: its conditions on one row where there is room, its targets
    below as chips (the same chips the palette uses). */
 .group-rule { display: flex; flex-direction: column; gap: 6px; padding: 7px 9px;
@@ -1016,7 +1021,25 @@ button.group-head { width: 100%; border: 0; background: none; padding: 0; color:
   text-align: left; cursor: pointer; overflow-wrap: anywhere; }
 .entity-name:hover { color: var(--accent-text); }
 .entity-controls { display: flex; align-items: center; gap: 6px; flex: none; }
-.entity-switch input { accent-color: var(--accent); }
+/* A real switch, not the native checkbox. The accent-coloured square was the
+   only control on the page that did not match the rest (the mirror switch
+   already had this shape); `:has` keeps it a CSS-only change so the four call
+   sites (group row, found row, providers, plugins) stay untouched. */
+.entity-switch { position: relative; display: inline-flex; align-items: center; flex: none;
+  width: 34px; height: 20px; cursor: pointer; }
+.entity-switch input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0;
+  opacity: 0; cursor: pointer; }
+.entity-switch::before { content: ''; position: absolute; inset: 0; border-radius: 999px;
+  /* Neutral off-track: --border-strong is a violet tint here, which made off and
+     on differ only by the thumb position. */
+  background: color-mix(in srgb, var(--muted) 40%, transparent); transition: background .15s; }
+.entity-switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px;
+  border-radius: 50%; background: var(--text); box-shadow: 0 1px 2px rgba(0, 0, 0, .35);
+  transition: transform .15s; }
+.entity-switch:has(input:checked)::before { background: var(--accent); }
+.entity-switch:has(input:checked)::after { transform: translateX(14px); }
+.entity-switch:has(input:disabled) { opacity: .5; cursor: default; }
+.entity-switch:has(input:focus-visible)::before { outline: 2px solid var(--accent); outline-offset: 2px; }
 .entity-summary { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.5; overflow-wrap: anywhere; flex: 0 0 auto; }
 .entity-summary.clamped { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; }
 .entity-summary.expanded { display: block; }

@@ -128,8 +128,10 @@ if (!await waitFor(`${g} [data-testid="group-head-${groupName}"]`)) {
 report.shots.push(await shoot('[data-testid="group-section-auto"] .group-section-head', 'found-head'));
 report.shots.push(await shoot('[data-testid="group-section-auto"] [data-testid^="found-group-"]', 'found-first-row'));
 
-// Closed row: the header plus the member line, nothing expanded.
-report.shots.push(await shoot(`${g} .group-head-row`, 'row-head-closed'));
+// Closed row: the whole row box, so the switch is not clipped at the edge, plus
+// a close-up of the switch itself — it is a CSS-drawn control, not a checkbox.
+report.shots.push(await shoot(g, 'row-closed', 4));
+report.shots.push(await shoot(`${g} .entity-switch`, 'row-switch', 6));
 
 await evaluate(`document.querySelector('${g} [data-testid="group-head-${groupName}"]').click()`);
 await waitFor(`${g} [data-testid="group-block-members"]`);

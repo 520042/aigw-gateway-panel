@@ -12,6 +12,23 @@
 
 ---
 
+## 2026-12-22（收掉三个既有组件问题：组头头像叠层、假开关、重复密钥 label）
+
+- **需求**：上一轮逐段截图后列了三个「看到了但没动」的既有问题，用户「好，那 3 个既有组件问题也一起收掉」。
+- **改了什么**：
+  1. **组头头像叠层移除**（`GroupRow.tsx` 的 `.group-avatars` + `avatars` 变量 + `.group-avatars` CSS）：组名行已经承载 `group/<name>`、自动/已关闭徽章、成员数、账号/密钥/规则计数，第二行还有完整成员链，三个头像纯重复；它还靠 `margin-left: auto` 把策略下拉和开关挤成一堆。
+  2. **`.entity-switch` 从原生 checkbox 改成真开关**：原来只有 `input { accent-color }`，在四个调用点（组行、自动组行、接入连接页、插件页）都渲染成紫色方块勾选。改成 `:has(input:checked)` 驱动的圆角轨道 + 圆点，纯 CSS，四处一起变。轨道未选中态用 `color-mix(--muted 40%)` 而不是 `--border-strong`——后者在本主题里本身就是紫的，导致开关的开/关只能靠圆点位置分辨。
+  3. **访问密钥列表去掉永远 `[REDACTED]` 的 prefix，重复 label 补 id 短码**：`sanitize` 会把 `gwk_...` 形态的 prefix 全部打码，所以那一列永远是 `[REDACTED]`，既没信息又占位；现在只有同名 label 出现两次以上才显示 `#key_xxxx`（id 不是秘密，是唯一能区分它们的字段）。
+  4. 顺带：策略下拉与开关之间加竖线分隔（一个是改行内容、一个是开关，不同类操作）；`groupsMineHint` 补一句「拖动行首手柄调整组顺序」，因为组的 ↑↓ 撤掉后拖拽是这个区块唯一的排序入口。
+- **本轮自己引入又当轮修掉的 bug**：scope 列表原来用 `span:first-of-type` / `span:last-of-type` 分左右，改成「meta 缺失时不渲染」之后，唯一 label 的条目让同一个 span 既是 first 又是 last，吃到了右对齐规则，label 被推到右边。改成显式类名 `.group-scope-name` / `.group-scope-meta`，不再依赖位置。
+- **证据**（18815 预览实例，最新构建）：
+  - 逐段截图（`scripts/ui-group-editor-sections.mjs`，新增 `row-closed` 整行与 `row-switch` 特写两张）：组头从 `… [OZ ZF MA] [按列表顺序▾] [☐]` 变成 `… [按列表顺序▾] | (开关)`；开关是灰轨道+白点（关）/ 紫轨道+白点（开）；密钥列表唯一 label 左对齐无后缀、重复 label 带 `#key_xxxx`，`[REDACTED]` 全部消失。
+  - `providers` 页首个开关单独截图核对：与组行同款（`agnes` + 紫轨道开关），证实四个调用点共用一份 CSS。
+  - `vitest run` **36 文件 290 项全绿**；`ui-audit` 390 与 1440 **全页面** PASS（含 providers / plugins，34px 宽的开关没有撑破任何一行）；`ui-member-drag-check`：`arrowButtons: 0`、`groupRowArrows: 0`、`groupGrip: true`、两次拖拽均生效、`errors: []`。
+- **剩余**：plugins 页的首个 `.entity-switch` 在首屏之外（该页开关在插件卡片里），本轮只按 CSS 共用推断它同样正确，未单独截图——如果下次改动这一块，`ui-group-editor-sections.mjs` 需要支持 `PAGE` 参数才能覆盖到。
+
+---
+
 ## 2026-12-22（逐段截图复查：修掉 5 处只有放大才看得见的排版问题）
 
 - **怎么发现的**：用户问「你是不是又忘了每一段截图检查了」。确实漏了——前面几轮只截了整页折叠/展开三态，没有按**区块**逐个看。补了一轮逐段截图（`scripts/ui-group-editor-sections.mjs`，14 张，每张按元素边界裁剪），问题立刻暴出来：
