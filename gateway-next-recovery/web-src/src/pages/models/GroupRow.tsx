@@ -454,8 +454,8 @@ function AccountScope({ draft, onChange, connections, saving }: {
         <input type="checkbox" checked={chosen.has(connection.id)} disabled={saving}
           data-testid={`group-account-${connection.id}`}
           onChange={event => toggle(connection.id, event.target.checked)} />
-        <span>{sanitize(connection.display_name)}</span>
-        <span className="hint">{sanitize(connection.provider_id)}</span>
+        <span className="group-scope-name">{sanitize(connection.display_name)}</span>
+        <span className="hint group-scope-meta">{sanitize(connection.provider_id)}</span>
       </label>)}
     </div>
     {!!stale.length && <p className="hint hint-warn">
@@ -479,6 +479,12 @@ function KeyScope({ draft, onChange, saving }: {
   const keys = useKeys();
   const chosen = new Set(draft.keys);
   const list = keys.data ?? [];
+  // Two keys can carry the same label (imported fixtures really do). The prefix
+  // cannot tell them apart: `sanitize` redacts anything shaped like a gateway
+  // key, so every prefix rendered as `[REDACTED]`. The id is not a secret and is
+  // the only thing that differs, so it is shown — and only when it is needed.
+  const sameLabel = new Map<string, number>();
+  for (const key of list) sameLabel.set(key.label, (sameLabel.get(key.label) ?? 0) + 1);
   const toggle = (id: string, on: boolean) => onChange({
     ...draft,
     keys: on ? [...draft.keys, id] : draft.keys.filter(entry => entry !== id),
@@ -498,8 +504,9 @@ function KeyScope({ draft, onChange, saving }: {
           <input type="checkbox" checked={chosen.has(key.id)} disabled={saving}
             data-testid={`group-key-${key.id}`}
             onChange={event => toggle(key.id, event.target.checked)} />
-          <span>{sanitize(key.label)}</span>
-          <span className="hint mono">{sanitize(key.prefix)}…</span>
+          <span className="group-scope-name">{sanitize(key.label)}</span>
+          {(sameLabel.get(key.label) ?? 1) > 1
+            && <span className="hint mono group-scope-meta">#{key.id.slice(0, 8)}</span>}
         </label>)}
       </div>}
   </section>;
@@ -1023,8 +1030,6 @@ export function GroupRow({ group, connections, catalogue, groups, saving, deleta
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<GroupDraft>(() => draftOf(group));
   const dirty = !sameDraft(draft, draftOf(group));
-  const nameOf = (id: string) => connections.find(connection => connection.id === id)?.display_name ?? id;
-  const avatars = group.members.slice(0, 3);
 
   // A save from elsewhere (the free collector, another tab) must be reflected
   // while the row is closed; an open draft is the operator's and is left alone.
@@ -1079,10 +1084,6 @@ export function GroupRow({ group, connections, catalogue, groups, saving, deleta
           {!!group.rules?.length && <span className="hint">{t('groupRulesCount', { count: group.rules.length })}</span>}
           {!group.members.length && !group.patterns?.length && !group.nested?.length && <span className="hint">{t('groupEmptyWarning')}</span>}
           {!group.members.length && !!group.patterns?.length && !group.nested?.length && <span className="hint">{t('groupPatternOnlyWarning')}</span>}
-          <span className="group-avatars" aria-hidden="true">
-            {avatars.map(member => <MemberAvatar key={`${member.source_id}-${member.model}`} name={nameOf(member.source_id)} />)}
-            {group.members.length > avatars.length && <span className="group-avatar more">+{group.members.length - avatars.length}</span>}
-          </span>
         </span>
         <GroupMembersLine group={group} connections={connections} />
       </button>

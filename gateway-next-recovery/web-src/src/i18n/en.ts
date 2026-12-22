@@ -181,7 +181,7 @@ export const en = {
   foundSkipSaved: 'Saved skipped providers ({count}).',
   foundGroupsOn: 'Shared-model groups are on.',
   foundGroupsOff: 'Shared-model groups are off.',
-  groupsMineTitle: 'My groups',   groupsMineHint: 'A group name is callable as a model; the order below is the order requests try',
+  groupsMineTitle: 'My groups',   groupsMineHint: 'A group name is callable as a model; drag the handle at the left of a row to reorder groups, and the order below is the order requests try',
   groupSearch: 'Search groups, models or sources',
   groupListCount: 'Showing {count} / {total} groups',
   groupNoMatch: 'No route group matches',

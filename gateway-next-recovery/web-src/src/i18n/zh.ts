@@ -182,7 +182,7 @@ export const zh: Dictionary = {
   foundSkipSaved: '已保存跳过供应商（{count} 个）。',
   foundGroupsOn: '已开启自动发现同名模型。',
   foundGroupsOff: '已关闭自动发现同名模型。',
-  groupsMineTitle: '我的组',   groupsMineHint: '组名可以当模型名调用；下面的顺序就是请求尝试的顺序',
+  groupsMineTitle: '我的组',   groupsMineHint: '组名可以当模型名调用；拖动行首手柄调整组顺序，下面的顺序就是请求尝试的顺序',
   groupSearch: '搜索组名、模型或来源',
   groupListCount: '显示 {count} / {total} 个组',
   groupNoMatch: '没有匹配的路由组',
