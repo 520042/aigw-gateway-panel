@@ -281,6 +281,12 @@ impl Store {
                         SUM(COALESCE(cache_read_tokens, 0)) AS cache_read_tokens,
                         SUM(COALESCE(cache_write_tokens, 0)) AS cache_write_tokens,
                         COUNT(cache_read_tokens) AS cache_reported,
+                        SUM(CASE WHEN COALESCE(output_tokens, 0) > 0
+                                      AND duration_ms > COALESCE(ttfb_ms, 0)
+                                 THEN output_tokens ELSE 0 END) AS timed_tokens,
+                        SUM(CASE WHEN COALESCE(output_tokens, 0) > 0
+                                      AND duration_ms > COALESCE(ttfb_ms, 0)
+                                 THEN duration_ms - COALESCE(ttfb_ms, 0) ELSE 0 END) AS timed_ms,
                         SUM(COALESCE(cost_usd, 0)) AS cost_usd,
                         COUNT(cost_usd) AS priced_calls
                  FROM requests
@@ -307,8 +313,10 @@ impl Store {
                     cache_read_tokens: row.get(12)?,
                     cache_write_tokens: row.get(13)?,
                     cache_reported: row.get(14)?,
-                    cost_usd: row.get(15)?,
-                    priced_calls: row.get(16)?,
+                    timed_tokens: row.get::<_, i64>(15)? as u64,
+                    timed_ms: row.get::<_, i64>(16)? as u64,
+                    cost_usd: row.get(17)?,
+                    priced_calls: row.get(18)?,
                 })
             })
             .map_err(|_| anyhow!("request insight query failed"))?
@@ -561,6 +569,12 @@ pub struct ModelInsight {
     /// Rows that reported a cache-read count. Zero means "nobody said", which is
     /// not the same as "nobody hit".
     pub cache_reported: u64,
+    /// Output tokens on rows that carried both a count and a positive decode
+    /// time (`duration_ms - ttfb_ms`), and that decode time summed in ms.
+    /// Kept apart from `output_tokens` so a streamed reply whose `ttfb_ms` is
+    /// missing cannot inflate the rate with time it never measured.
+    pub timed_tokens: u64,
+    pub timed_ms: u64,
     /// Money summed over the rows that had a price, in US$.
     pub cost_usd: f64,
     /// How many rows had a price at all. Below `calls`, the sum is a floor.

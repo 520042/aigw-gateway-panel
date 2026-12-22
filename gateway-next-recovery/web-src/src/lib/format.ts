@@ -53,6 +53,30 @@ export function rate(value: number | null | undefined): string {
 export function milliseconds(value: number | null | undefined, unknown: string): string {
   return value == null || !Number.isFinite(value) ? unknown : `${Math.round(value).toLocaleString()} ms`;
 }
+
+/**
+ * Decode speed of one request: output tokens per second of the time actually
+ * spent decoding (`duration_ms - ttfb_ms`; the whole duration when the upstream
+ * reported no first-token time). Null when there is nothing honest to divide:
+ * no output count, or zero milliseconds — a rate over zero time is not
+ * "0 tok/s", so the caller shows its unknown placeholder.
+ */
+export function outputSpeed(record: {
+  duration_ms: number;
+  ttfb_ms: number | null;
+  usage?: { output_tokens?: number | null } | null;
+}): number | null {
+  const tokens = record.usage?.output_tokens;
+  if (tokens == null || !Number.isFinite(tokens) || tokens <= 0) return null;
+  const decode = record.duration_ms - (record.ttfb_ms ?? 0);
+  if (!(decode > 0)) return null;
+  return tokens / (decode / 1000);
+}
+
+/** One decimal: inputs are whole tokens and whole milliseconds. */
+export function speedText(value: number | null, unknown: string): string {
+  return value == null || !Number.isFinite(value) ? unknown : `${value.toFixed(1)} tok/s`;
+}
 export function formatDate(value: number, language: string, unknown: string): string {
   if (!Number.isFinite(value)) return unknown;
   const date = new Date(value);

@@ -148,6 +148,10 @@ pub struct ModelLoad {
     /// Calls that had a price. Below `calls`, the sum is a floor, and the console
     /// says so instead of presenting it as the whole bill.
     pub priced_calls: u64,
+    /// Decode speed over the rows that measured it: output tokens per second of
+    /// `duration_ms - ttfb_ms`. `None` when nothing carried a positive decode
+    /// time — a rate over zero milliseconds is not "0 tok/s".
+    pub output_tps: Option<f64>,
 }
 
 /// One caller label's traffic in the window.
@@ -193,6 +197,9 @@ pub struct Totals {
     pub cache_hit_rate: Option<f64>,
     pub cost_usd: f64,
     pub priced_calls: u64,
+    /// Whole-window decode speed, same rule as `ModelLoad.output_tps`: the
+    /// token sum over the millisecond sum, not an average of per-call rates.
+    pub output_tps: Option<f64>,
 }
 
 /// Rounded to four decimals so the JSON stays readable; a rate is a ratio, not a
@@ -212,6 +219,14 @@ fn hit_rate(reported: u64, read: u64, prompt: u64) -> Option<f64> {
 /// it came from.
 fn round_money(value: f64) -> f64 {
     (value * 1_000_000.0).round() / 1_000_000.0
+}
+
+/// Decode speed: tokens per second of the time actually spent decoding
+/// (`duration_ms - ttfb_ms`). One decimal — the inputs are whole tokens and
+/// whole milliseconds. `None` when no millisecond was recorded: a rate over
+/// zero time is not "0 tok/s".
+fn tokens_per_second(tokens: u64, ms: u64) -> Option<f64> {
+    (ms > 0).then(|| ((tokens as f64) * 1000.0 / ms as f64 * 10.0).round() / 10.0)
 }
 
 pub async fn insights(
@@ -267,6 +282,8 @@ pub async fn insights(
     // Live load comes from the process, not the table: a running request has not
     // been written yet, and that is exactly the one the operator wants to see.
     let live = state.metrics.model_loads();
+    let timed_tokens: u64 = rows.iter().map(|row| row.timed_tokens).sum();
+    let timed_ms: u64 = rows.iter().map(|row| row.timed_ms).sum();
     let mut models: Vec<ModelLoad> = rows
         .into_iter()
         .map(|row| {
@@ -297,6 +314,7 @@ pub async fn insights(
                 ),
                 cost_usd: round_money(row.cost_usd),
                 priced_calls: row.priced_calls,
+                output_tps: tokens_per_second(row.timed_tokens, row.timed_ms),
             }
         })
         .collect();
@@ -325,6 +343,7 @@ pub async fn insights(
             cache_hit_rate: None,
             cost_usd: 0.0,
             priced_calls: 0,
+            output_tps: None,
         });
     }
     // Running models first, then by traffic. The page is about the present.
@@ -357,6 +376,7 @@ pub async fn insights(
         cache_hit_rate: cache_was_reported.then(|| ratio(cache_read_tokens, prompt_tokens)),
         cost_usd: round_money(models.iter().map(|model| model.cost_usd).sum()),
         priced_calls: models.iter().map(|model| model.priced_calls).sum(),
+        output_tps: tokens_per_second(timed_tokens, timed_ms),
     };
     let calls = window_records
         .into_iter()

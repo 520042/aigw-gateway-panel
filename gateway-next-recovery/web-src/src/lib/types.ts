@@ -111,6 +111,8 @@ export interface ModelLoad {
   cost_usd: number;
   /** Calls that had a price; below `calls`, the sum is a floor. */
   priced_calls: number;
+  /** Output tokens per second of decode time; null when nothing measured time. */
+  output_tps: number | null;
 }
 
 /** One caller label's traffic in the window. `agent` is null when unnamed. */
@@ -137,6 +139,7 @@ export interface InsightsTotals {
   prompt_tokens: number; cache_read_tokens: number; cache_write_tokens: number;
   cache_hit_rate: number | null;
   cost_usd: number; priced_calls: number;
+  output_tps: number | null;
 }
 
 export interface Insights {

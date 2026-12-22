@@ -82,6 +82,7 @@ const insights = (overrides: Partial<Insights> = {}): Insights => {
       average_ms: 150, slowest_ms: 200, first_at: now - 3_000, last_at: now - 1_000,
       in_flight: 0, peak_in_flight: 2,
       prompt_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, cache_hit_rate: null, cost_usd: 0, priced_calls: 0,
+      output_tps: null,
     }],
     agents: [],
     calls: [
@@ -91,6 +92,7 @@ const insights = (overrides: Partial<Insights> = {}): Insights => {
     totals: {
       calls: 2, succeeded: 1, failed: 1, cancelled: 0,
       prompt_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, cache_hit_rate: null, cost_usd: 0, priced_calls: 0,
+      output_tps: null,
     },
     real_successes: 1,
     ...overrides,
@@ -178,6 +180,7 @@ describe('overview', () => {
         model: `model-${index}`, calls: 10 - index, succeeded: 10 - index, failed: 0, cancelled: 0,
         average_ms: 100, slowest_ms: 200, first_at: 1, last_at: 2, in_flight: 0, peak_in_flight: 10 - index,
         prompt_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, cache_hit_rate: null, cost_usd: 0, priced_calls: 0,
+        output_tps: null,
       })),
     });
     vi.spyOn(api, 'insights').mockResolvedValue(many);
@@ -231,6 +234,7 @@ describe('overview', () => {
       models: [], calls: [], totals: {
         calls: 0, succeeded: 0, failed: 0, cancelled: 0,
         prompt_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, cache_hit_rate: null, cost_usd: 0, priced_calls: 0,
+        output_tps: null,
       },
       real_successes: 0,
     }));
@@ -251,6 +255,7 @@ describe('overview', () => {
         model: 'demo-chat', calls: 1, succeeded: 1, failed: 0, cancelled: 0,
         average_ms: 10, slowest_ms: 10, first_at: 1, last_at: 1, in_flight: 0, peak_in_flight: 1,
         prompt_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, cache_hit_rate: null, cost_usd: 0, priced_calls: 0,
+        output_tps: null,
       }],
       // The success went to the demo source, so the backend counts zero real
       // successes. The page must not infer it from `models[].succeeded`: the
