@@ -96,6 +96,9 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/044_group_manual_rules.sql"),
     // Additive: an explicit pin stops a package connection following version switches.
     include_str!("../migrations/045_package_pins.sql"),
+    // Additive: reasoning tokens an upstream reports separately from output
+    // (OpenAI `completion_tokens_details.reasoning_tokens`). NULL = not reported.
+    include_str!("../migrations/046_request_reasoning_tokens.sql"),
 ];
 
 /// The version a fully migrated database reports.

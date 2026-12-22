@@ -1772,6 +1772,8 @@ async fn translate_stream(
                             cache_read_tokens: cache_read,
                             cache_write_tokens: None,
                             prompt_includes_cache: cache_read.is_some(),
+                            // The Messages API folds thinking into output_tokens.
+                            reasoning_tokens: None,
                         },
                         ttfb,
                         &labels,

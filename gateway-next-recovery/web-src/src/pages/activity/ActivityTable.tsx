@@ -49,6 +49,11 @@ function RequestDetails({ record, onClose }: RequestDetailsProps) {
     [t('outputSpeed'), speedText(outputSpeed(record), t('unknown'))],
     [t('inputTokens'), numberOrUnknown(record.usage.input_tokens, t('unknown'))],
     [t('outputTokens'), numberOrUnknown(record.usage.output_tokens, t('unknown'))],
+    // Only when the upstream split it out: a dash means "did not say", and 0
+    // would claim the answer had no thinking at all.
+    ...(record.usage.reasoning_tokens != null
+      ? [[t('reasoningTokens'), numberOrUnknown(record.usage.reasoning_tokens, t('unknown'))] as const]
+      : []),
     [t('totalTokens'), usageTotal(record.usage, t('unknown'))],
     // Only when the upstream said: a dash would read as "zero tokens cached".
     ...(record.usage.cache_read_tokens != null

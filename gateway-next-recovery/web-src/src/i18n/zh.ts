@@ -19,7 +19,7 @@ export const zh: Dictionary = {
   demo: '演示',   live: '自定义上游', demoNotice: '演示源返回模拟响应，不能用于验证真实上游连接。',
   status: '状态',   actions: '操作', name: '名称', model: '模型', models: '模型',
   source: '上游源',   updated: '更新时间', created: '创建时间', requestId: '请求 ID',
-  duration: '耗时',   ttfb: '首字节耗时', usage: 'Token 用量', inputTokens: '输入', outputTokens: '输出', totalTokens: '总计',
+  duration: '耗时',   ttfb: '首字节耗时', usage: 'Token 用量', inputTokens: '输入', outputTokens: '输出', reasoningTokens: '推理', totalTokens: '总计',
   cacheReadTokens: '缓存命中',   cacheWriteTokens: '缓存写入', cacheHitRate: '缓存命中率', cacheHitSummary: '缓存命中 {rate}%（{read} / {prompt} prompt tokens）',
   modelPrice: '价目 {input}/{output} 每百万',   priceSourceCatalogue: '来自模型目录声明', priceSourceSnapshot: '来自 models.dev 价目', priceDetail: '输入 ${input} · 输出 ${output} · 缓存读 ${read} · 缓存写 ${write}（每百万 token）', priceOver200k: '超过 200k token 时：输入 ${input} · 输出 ${output}',
   agentCost: '约 {amount}',

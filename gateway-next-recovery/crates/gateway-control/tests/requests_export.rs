@@ -124,6 +124,69 @@ async fn exports_the_request_log_as_a_downloadable_csv() {
 }
 
 #[tokio::test]
+async fn the_reasoning_split_reaches_the_csv_column() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = context(dir.path());
+    // One row with a reported split, one without: the column must show 9 and an
+    // empty cell, never 0.
+    let mut thinking = gateway_domain::Usage {
+        input_tokens: Some(10),
+        output_tokens: Some(40),
+        total_tokens: Some(50),
+        reasoning_tokens: Some(9),
+        ..Default::default()
+    };
+    state
+        .store
+        .record(&RequestRecord {
+            id: "req_thinking".into(),
+            source_id: "pc_a".into(),
+            model: "reasoner".into(),
+            key_id: None,
+            status: "success".into(),
+            status_code: 200,
+            error_code: None,
+            stream: true,
+            ttfb_ms: Some(200),
+            duration_ms: 1_000,
+            usage: thinking.clone(),
+            agent: None,
+            purpose: None,
+            cost_usd: None,
+            created_at: 1_700_000_000_000,
+        })
+        .unwrap();
+    thinking.reasoning_tokens = None;
+    record(&state, "req_plain", "plain", None);
+
+    let request = Request::builder()
+        .method("GET")
+        .uri("/api/v1/requests/export.csv")
+        .header("host", "localhost")
+        .body(Body::empty())
+        .unwrap();
+    let response = router(state.clone()).oneshot(request).await.unwrap();
+    let bytes = to_bytes(response.into_body(), 1 << 20).await.unwrap();
+    let text = String::from_utf8(bytes.to_vec()).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(
+        lines[0],
+        gateway_control::request_csv::COLUMNS.join(","),
+        "{lines:?}"
+    );
+    let row = lines
+        .iter()
+        .find(|line| line.contains("reasoner"))
+        .expect("reasoning row exported");
+    assert!(row.ends_with(",9"), "{row}");
+    let plain = lines
+        .iter()
+        .find(|line| line.contains("plain"))
+        .expect("plain row exported");
+    assert!(plain.ends_with(','), "unreported split is an empty cell: {plain}");
+}
+
+#[tokio::test]
 async fn exports_past_the_console_page_of_200() {
     let dir = tempfile::tempdir().unwrap();
     let state = context(dir.path());

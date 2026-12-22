@@ -3760,11 +3760,22 @@ fn inspect_delta(delta: &Value) -> Result<(), RelayError> {
 /// `prompt_tokens_details.cached_tokens` is the cache hit count. When it is
 /// present, `prompt_tokens` includes it — the flag says so, so an aggregate can
 /// divide by the real prompt size instead of double-counting.
+///
+/// `completion_tokens_details.reasoning_tokens` is the thinking share of
+/// `completion_tokens` (o-series, DeepSeek-R1, and the Responses API under
+/// `output_tokens_details`). It is a *part* of the output count, never an extra
+/// one, so it is stored beside `output_tokens` rather than added to it.
 pub fn usage_from_openai(value: &Value) -> Usage {
     let usage = &value["usage"];
     let cached = usage
         .get("prompt_tokens_details")
         .and_then(|details| details.get("cached_tokens"))
+        .and_then(Value::as_u64);
+    let details = usage
+        .get("completion_tokens_details")
+        .or_else(|| usage.get("output_tokens_details"));
+    let reasoning = details
+        .and_then(|details| details.get("reasoning_tokens"))
         .and_then(Value::as_u64);
     Usage {
         input_tokens: usage.get("prompt_tokens").and_then(Value::as_u64),
@@ -3773,6 +3784,7 @@ pub fn usage_from_openai(value: &Value) -> Usage {
         cache_read_tokens: cached,
         cache_write_tokens: None,
         prompt_includes_cache: cached.is_some(),
+        reasoning_tokens: reasoning,
     }
 }
 
@@ -3992,6 +4004,37 @@ mod tests {
         let usage = usage_from_openai(&json!({"usage": {"prompt_tokens": 5}}));
         assert_eq!(usage.cache_read_tokens, None);
         assert!(!usage.prompt_includes_cache);
+    }
+
+    #[test]
+    fn reasoning_tokens_are_read_as_a_part_of_output_not_an_extra_count() {
+        // Chat Completions shape.
+        let usage = usage_from_openai(&json!({
+            "usage": {
+                "prompt_tokens": 10, "completion_tokens": 30, "total_tokens": 40,
+                "completion_tokens_details": {"reasoning_tokens": 12}
+            }
+        }));
+        assert_eq!(usage.reasoning_tokens, Some(12));
+        // The split never changes the output total: 12 of the 30 were thinking.
+        assert_eq!(usage.output_tokens, Some(30));
+        assert_eq!(usage.total_tokens, Some(40));
+
+        // Responses API shape uses output_tokens_details for the same figure.
+        let usage = usage_from_openai(&json!({
+            "usage": {"input_tokens": 5, "output_tokens": 20,
+                      "output_tokens_details": {"reasoning_tokens": 7}}
+        }));
+        assert_eq!(usage.reasoning_tokens, Some(7));
+
+        // Silence is None, not zero: an o-family model that reports no split is
+        // different from one that says the answer had no thinking.
+        let usage = usage_from_openai(&json!({"usage": {"prompt_tokens": 1, "completion_tokens": 2}}));
+        assert_eq!(usage.reasoning_tokens, None);
+        let usage = usage_from_openai(&json!({
+            "usage": {"completion_tokens": 2, "completion_tokens_details": {"reasoning_tokens": 0}}
+        }));
+        assert_eq!(usage.reasoning_tokens, Some(0));
     }
 
     #[test]

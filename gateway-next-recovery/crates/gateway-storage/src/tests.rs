@@ -262,6 +262,7 @@ fn request_fixture(id: &str, created_at: u64) -> RequestRecord {
             cache_read_tokens: None,
             cache_write_tokens: None,
             prompt_includes_cache: false,
+            reasoning_tokens: None,
         },
         purpose: None,
         agent: None,
@@ -931,6 +932,8 @@ fn request_history_is_metadata_only_latest_200_and_persists_after_source_delete(
             "prompt_includes_cache",
             // Money, settled once per request; still no prompt or body.
             "cost_usd",
+            // The thinking share of output_tokens when the vendor splits it out.
+            "reasoning_tokens",
         ]
     );
     let mut invalid = request_fixture("invalid", 206);
@@ -1198,5 +1201,26 @@ fn appending_a_source_account_is_atomic_and_idempotent() -> Result<()> {
         AuthKind::Bearer,
         "an account-backed source presents a bearer credential"
     );
+    Ok(())
+}
+
+#[test]
+fn reasoning_tokens_round_trip_and_stay_null_when_the_upstream_stays_silent() -> Result<()> {
+    let dir = tempdir()?;
+    let store = Store::open(&dir.path().join("data").join("gateway.db"))?;
+    let mut thinking = request_fixture("req-thinking", 1);
+    thinking.usage.reasoning_tokens = Some(4);
+    store.record(&thinking)?;
+    store.record(&request_fixture("req-plain", 2))?;
+
+    let rows = store.requests()?;
+    assert_eq!(rows.len(), 2);
+    // Newest first, as the console reads them.
+    assert_eq!(rows[0].id, "req-plain");
+    // A row whose upstream never split thinking stays None — not Some(0).
+    assert_eq!(rows[0].usage.reasoning_tokens, None);
+    assert_eq!(rows[1].usage.reasoning_tokens, Some(4));
+    // The full-retention read used by the CSV export carries it too.
+    assert_eq!(store.requests_all()?[1].usage.reasoning_tokens, Some(4));
     Ok(())
 }

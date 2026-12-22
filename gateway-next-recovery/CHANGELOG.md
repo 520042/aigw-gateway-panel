@@ -12,6 +12,24 @@
 
 ---
 
+## 2026-12-22（reasoning token 列：上游拆出的思考 token 落库、进 CSV、进详情）
+
+- **为什么做**：P1 #8 剩余项之一。`Usage` 里从来没有 reasoning 字段，OpenAI 系（o 系列、DeepSeek-R1、GPT-5 系）在 `usage.completion_tokens_details.reasoning_tokens` 里报了也丢掉。
+- **语义（关键）**：reasoning 是 `output_tokens` 的**一部分**，不是额外计数。所以只存「其中多少是思考」，绝不加到 total 上。Responses API 那一族把同一个数字放在 `output_tokens_details`，两个形状都读。
+- **改了什么**：
+  - `gateway-storage/migrations/046_request_reasoning_tokens.sql`（新）+ `migrations.rs` 登记：`ALTER TABLE requests ADD COLUMN reasoning_tokens INTEGER`，追加在 `cost_usd` 之后，因此 `read_request` 里 0-19 的既有下标一个都不用动，新列读下标 20。
+  - `gateway-domain::Usage` 加 `reasoning_tokens: Option<u64>`（`#[serde(default)]`）；`gateway-relay::usage_from_openai` 读 `completion_tokens_details.reasoning_tokens`，回退 `output_tokens_details.reasoning_tokens`；Anthropic 适配器与 Messages 入口写 `None`（该族把思考折进 output，没有单独数字，**不猜**）。
+  - `gateway-storage/requests.rs`：`record()` INSERT 加列与 `?21`；`requests()` / `requests_all()` / `request_window()` 三个 SELECT 加 `reasoning_tokens`；`read_request` 读下标 20。
+  - `gateway-control/src/request_csv.rs`：`COLUMNS` 19 → 20（`reasoning_tokens` 在 `cost_usd` 后），行值用 `map(...).unwrap_or_default()`，未上报是空单元格不是 0。
+  - 前端：`Usage` 类型加可选字段；请求详情在 `outputTokens` 之后**仅当上游报了才插一行「推理」**（沿用 cache 行的做法：没报就整行不出现，出现 `0` 或 `未知` 都会被读成「上游说了没有思考」）。
+- **证据**：
+  - `cargo test -p gateway-storage` **49 passed**（新增 `reasoning_tokens_round_trip_and_stay_null_when_the_upstream_stays_silent`；`request_history_is_metadata_only...` 的列白名单断言加进 `reasoning_tokens`，这是「只存元数据」的守门测试）；`-p gateway-relay --lib` **173 passed**（新增 `reasoning_tokens_are_read_as_a_part_of_output_not_an_extra_count`，含 `Some(0)` 与 `None` 的区分）；`-p gateway-control --lib` **181**、`--test requests_export` **4 passed**（新增 `the_reasoning_split_reaches_the_csv_column`：报了的行末列是 `9`，没报的行末列是空）。
+  - `vitest run` 38 文件 **297 项全绿**（新增「shows the reasoning split only when the upstream reported one」：报了 12 出现「推理 12」，没报整行不存在）。
+  - 真机（18815，**旧库升级**）：`GET /api/v1/requests/export.csv` 表头第 20 列 `reasoning_tokens`，323 行数据末列全空（迁移前的行保持 NULL，不回填）；请求详情弹窗有「速度 未知」而**没有**「推理」行（demo-chat 不报 usage）—— 正是「没报就不显示」的设计；`errors: []`。
+- **边界**：Anthropic 系（含 Messages 入口与 `cache_*` 那一族）永远为 `None`，因为上游没有这个数；`insights` 的模型聚合没有加 reasoning 汇总（只有请求记录与 CSV 有）。
+
+---
+
 ## 2026-12-22（上下文占用：单次最大 prompt ÷ 模型 context_window）
 
 - **为什么做**：P1 #8「可观测深度」里「上下文占用」与 tok/s 同一行标 ❌，上轮补了 tok/s，这轮补它。另外把上轮欠的 390 截图补了：占用面板 7 格在 390 折成 4+3 两行，无溢出。

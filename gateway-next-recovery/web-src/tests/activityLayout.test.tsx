@@ -103,6 +103,24 @@ it.each([false, true])('retains long values and keyboard access to the real deta
   expect(screen.queryByRole('dialog')).toBeNull();
 });
 
+it('shows the reasoning split only when the upstream reported one', async () => {
+  const user = userEvent.setup();
+  const thinking = { ...record, usage: { ...record.usage, output_tokens: 40, reasoning_tokens: 12 } };
+  mount(false, [thinking]);
+  await user.click(screen.getByRole('button', { name: `${zh.requestDetails} ${record.id}` }));
+  const dialog = await screen.findByRole('dialog', { name: zh.requestDetails });
+  expect(within(dialog).getByText(zh.reasoningTokens).parentElement?.textContent).toContain('12');
+  await user.click(within(dialog).getByRole('button', { name: zh.close }));
+  cleanup();
+
+  // The plain fixture reports no split: the row is absent rather than showing
+  // "0", which would claim the answer contained no thinking at all.
+  mount(false, [record]);
+  await user.click(screen.getByRole('button', { name: `${zh.requestDetails} ${record.id}` }));
+  const second = await screen.findByRole('dialog', { name: zh.requestDetails });
+  expect(within(second).queryByText(zh.reasoningTokens)).toBeNull();
+});
+
 it('shows each outbound attempt in the request details', async () => {
   const user = userEvent.setup();
   vi.spyOn(api, 'requestAttempts').mockResolvedValue([
