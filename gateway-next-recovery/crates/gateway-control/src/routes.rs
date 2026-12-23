@@ -922,10 +922,17 @@ pub(crate) fn plan_group(
     // `fast` and `usage` read this gateway's own recent traffic: decayed speed
     // samples and decayed token totals, both over the last hour with a 20 minute
     // / one hour half-life. Loaded once per plan, never per member.
+    //
+    // A plugin strategy (`<package>/<name>`) sees the same seats a built-in
+    // does, so it gets the same usage and pace figures: the reference weighs
+    // plugin strategies by what the seats served (`tokens`) exactly as its
+    // built-ins are. `speed` stays built-in-only for now (the reference has no
+    // `speed` seat field; its `fast` is the router's own).
     const SPEED_WINDOW_MS: u64 = 60 * 60 * 1000;
     const SPEED_HALF_LIFE_MS: u64 = 20 * 60 * 1000;
     const USAGE_WINDOW_MS: u64 = 60 * 60 * 1000;
     const USAGE_HALF_LIFE_MS: u64 = 60 * 60 * 1000;
+    let plugin_strategy = crate::strategies::is_plugin_strategy(strategy);
     let speed_map: std::collections::HashMap<
         (String, String),
         gateway_storage::requests::SpeedSample,
@@ -940,8 +947,11 @@ pub(crate) fn plan_group(
     } else {
         std::collections::HashMap::new()
     };
+    // `usage` (least used) and the `tokens` seat figure share one query: a
+    // plugin strategy reads `tokens` for the same reason the built-in `usage`
+    // reads the weight.
     let usage_map: std::collections::HashMap<(String, String), f64> =
-        if builtin == Some(crate::routing::Strategy::Usage) {
+        if builtin == Some(crate::routing::Strategy::Usage) || plugin_strategy {
             state
                 .store
                 .usage_weights(now, USAGE_WINDOW_MS, USAGE_HALF_LIFE_MS)
@@ -952,6 +962,10 @@ pub(crate) fn plan_group(
         } else {
             std::collections::HashMap::new()
         };
+    // `pace` is read per seat from the allowance reading (a cached lookup, no
+    // query); a plugin strategy sees it too so `pace` is the same number the
+    // built-in `pace` uses.
+    let needs_pace = builtin == Some(crate::routing::Strategy::Pace) || plugin_strategy;
     for (source_id, model, weight) in members {
         if paused.contains(&(source_id.clone(), model.clone())) {
             continue;
@@ -1020,8 +1034,10 @@ pub(crate) fn plan_group(
                 }),
             used_weight: usage_map.get(&(source_id.clone(), model.clone())).copied(),
             // `pace`: share left per hour until the soonest deadline of the
-            // allowance reading; only read when the strategy asks for it.
-            pace: if builtin == Some(crate::routing::Strategy::Pace) {
+            // allowance reading; read only when the strategy asks for it
+            // (the built-in `pace`, or a plugin strategy, which the reference
+            // weighs the same way).
+            pace: if needs_pace {
                 state
                     .allowances
                     .get(source_id)

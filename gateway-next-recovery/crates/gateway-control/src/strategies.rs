@@ -15,9 +15,9 @@
 //!   (an install that was never enabled) falls back to one process per decision.
 //! * A failure — throw, timeout, or an answer that is not a permutation — falls
 //!   back to the listed order, exactly as magpie does, and the plan says why.
-//! * `pace` and `tokens` are absent: this gateway does not track consumption pace
-//!   or recently sent tokens, and passing zeros would lie. A strategy that needs
-//!   them should treat `null` as unknown.
+//! * `pace` and `tokens` are the same figures the built-in `pace` and `usage`
+//!   strategies use (`Seat::pace` / `Seat::used_weight`); both are `null` when
+//!   the reading or the traffic is missing, never a guessed 0.
 use crate::{ApiError, GatewayContext};
 use axum::{extract::State, Json};
 use serde_json::{json, Value};
@@ -304,9 +304,15 @@ fn seat_json(seat: &crate::routing::Seat, now: u64) -> Value {
         "soon": seat.allowance.as_ref().and_then(|allowance| allowance.expires_at),
         "weight": seat.weight,
         "resting": seat.cooling_until.is_some_and(|until| until > now),
-        // Not tracked here; `null` is the honest value, not 0.
-        "pace": Value::Null,
-        "tokens": Value::Null,
+        // The built-in `pace` figure: share left per hour until the soonest
+        // deadline of this member's allowance reading. `null` when there is no
+        // reading or no usable deadline (never a guessed 0).
+        "pace": seat.pace,
+        // Decayed tokens this gateway sent through the member lately — the
+        // built-in `usage` weight. `null` when the member has served nothing
+        // in the window; the reference spells a key with no reading "fewest
+        // tokens lately".
+        "tokens": seat.used_weight,
     })
 }
 
