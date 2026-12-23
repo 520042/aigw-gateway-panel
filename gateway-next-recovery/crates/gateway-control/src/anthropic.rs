@@ -609,6 +609,10 @@ fn push_assistant_blocks(
 
 // ---------------------------------------------------------------- upstream --
 struct UpstreamAnswer {
+    /// The group member's fast-mode tier for the attempt that answered, when
+    /// one was set. `None` for a standard member or a non-group target.
+    #[allow(dead_code)]
+    tier: Option<gateway_domain::ServiceTier>,
     response: reqwest::Response,
     response_fields: Option<gateway_plugin_api::ResponseFieldMap>,
     /// True when the upstream answered with SSE (either because the client
@@ -793,11 +797,22 @@ async fn forward(
     let mut attempt_position = 0u32;
     let mut last: Option<crate::execution::FailedAttempt> = None;
     let mut last_target: (String, String, bool) = (String::new(), String::new(), false);
+    // Members of a route group may carry a fast-mode preference (magpie
+    // Group.Fast / Group.Ultra); read it once, keyed by the planned targets.
+    let group_name = crate::routes::planned_group();
+    let tiers = crate::routes::plan_target_tiers(&state, group_name.as_deref())?;
     for (connection, model) in targets {
         let source_id = connection.id.clone();
         let account_id = connection.credential_ref.clone().unwrap_or_default();
         let prepared = match prepare_forward(&state, connection, model, &request).await {
-            Ok(prepared) => prepared,
+            Ok(mut prepared) => {
+                if let Some(tier) = tiers.get(&(prepared.connection.id.clone(), prepared.upstream_request.model.clone())) {
+                    if let Some(profile) = prepared.profile.as_mut() {
+                        profile.service_tier = tier.wire_tier();
+                    }
+                }
+                prepared
+            }
             Err(error) => {
                 skips.push(crate::routes::SkipNote {
                     source_id,
@@ -841,6 +856,7 @@ async fn forward(
             crate::routes::record_skips(&state, &request_id, &skips);
             return Ok(UpstreamAnswer {
                 hook_failed,
+                tier: None,
                 response,
                 response_fields: None,
                 upstream_streamed: target_request.stream,
@@ -896,8 +912,12 @@ async fn forward(
             }
         };
         crate::routes::record_skips(&state, &request_id, &skips);
+        let tier = tiers
+            .get(&(source.id.clone(), upstream_request.model.clone()))
+            .copied();
         return Ok(UpstreamAnswer {
             hook_failed,
+            tier,
             response,
             response_fields: if upstream_request.stream {
                 None
@@ -1103,6 +1123,7 @@ async fn translate_blocking(
     model: &str,
 ) -> Result<Response, ApiError> {
     let UpstreamAnswer {
+        tier: _,
         response,
         response_fields,
         upstream_streamed,
@@ -1132,6 +1153,7 @@ async fn translate_blocking(
             state,
             UpstreamAnswer {
                 hook_failed,
+                tier: None,
                 response,
                 response_fields: None,
                 upstream_streamed,
@@ -1330,6 +1352,7 @@ async fn translate_streaming_as_blocking(
     model: &str,
 ) -> Result<Response, ApiError> {
     let UpstreamAnswer {
+        tier: _,
         response,
         response_fields: _,
         upstream_streamed: _,
@@ -1527,6 +1550,7 @@ async fn translate_stream(
     model: &str,
 ) -> Result<Response, ApiError> {
     let UpstreamAnswer {
+        tier: _,
         response,
         response_fields: _,
         upstream_streamed: _,

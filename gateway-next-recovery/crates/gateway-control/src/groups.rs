@@ -348,6 +348,7 @@ pub(crate) fn stored_group_shape(
 pub async fn list(State(state): State<GatewayContext>) -> Result<Json<Value>, ApiError> {
     let groups = state.store.route_groups().map_err(ApiError::storage)?;
     let mut disabled_by_group = std::collections::HashMap::new();
+    let mut tiers_by_group = std::collections::HashMap::new();
     for group in &groups {
         disabled_by_group.insert(
             group.name.clone(),
@@ -356,6 +357,14 @@ pub async fn list(State(state): State<GatewayContext>) -> Result<Json<Value>, Ap
                 .route_group_disabled_members(&group.name)
                 .map_err(ApiError::storage)?,
         );
+        let mut tiers: Vec<((String, String), String)> = state
+            .store
+            .route_group_member_tiers(&group.name)
+            .map_err(ApiError::storage)?
+            .into_iter()
+            .collect();
+        tiers.sort();
+        tiers_by_group.insert(group.name.clone(), tiers);
     }
     // Only the free group is collected, so only its count needs the eligible
     // total. Computing it here lets the console say "2,048 of 2,310 shown"
@@ -366,6 +375,7 @@ pub async fn list(State(state): State<GatewayContext>) -> Result<Json<Value>, Ap
         .map(|group| {
             let is_free = group.name == "free";
             let disabled = disabled_by_group.remove(&group.name).unwrap_or_default();
+            let tiers = tiers_by_group.remove(&group.name).unwrap_or_default();
             let mut value = serde_json::json!({
                 "name": group.name,
                 "description": group.description,
@@ -396,6 +406,11 @@ pub async fn list(State(state): State<GatewayContext>) -> Result<Json<Value>, Ap
                 "affinity": group.affinity,
                 "accounts": group.accounts,
                 "keys": group.keys,
+                "tiers": tiers.into_iter().map(|((source_id, model), tier)| serde_json::json!({
+                    "source_id": source_id,
+                    "model": model,
+                    "tier": tier,
+                })).collect::<Vec<_>>(),
                 "rules": group.rules.iter().map(|rule| serde_json::json!({
                     "min_tokens": rule.min_tokens,
                     "images": rule.images,
@@ -830,6 +845,7 @@ pub async fn save(
                 | "accounts"
                 | "keys"
                 | "rules"
+                | "tiers"
         )
     }) {
         return Err(invalid());
@@ -1213,6 +1229,52 @@ pub async fn save(
             Some(out)
         }
     };
+    // A member's speed preference (`fast` / `ultrafast`, magpie's Group.Fast /
+    // Group.Ultra). Absent keeps the stored set; `standard` clears it. Each
+    // entry names a member of this group, like a rule target.
+    let tiers = match object.get("tiers") {
+        None => None,
+        Some(value) => {
+            let list = value.as_array().ok_or_else(invalid)?;
+            if list.len() > MAX_GROUP_MEMBERS {
+                return Err(invalid());
+            }
+            let mut out: Vec<((String, String), String)> = Vec::with_capacity(list.len());
+            for entry in list {
+                let entry = entry.as_object().ok_or_else(invalid)?;
+                if entry
+                    .keys()
+                    .any(|key| !matches!(key.as_str(), "source_id" | "model" | "tier"))
+                {
+                    return Err(invalid());
+                }
+                let source_id = entry
+                    .get("source_id")
+                    .and_then(Value::as_str)
+                    .ok_or_else(invalid)?;
+                let model = entry
+                    .get("model")
+                    .and_then(Value::as_str)
+                    .ok_or_else(invalid)?;
+                let tier = entry
+                    .get("tier")
+                    .and_then(Value::as_str)
+                    .and_then(gateway_domain::ServiceTier::parse)
+                    .ok_or_else(|| ApiError::new(400, "INVALID_GROUP_TIER"))?;
+                let pair = (source_id.to_owned(), model.to_owned());
+                if !member_pairs.contains(&pair) {
+                    return Err(ApiError::new(400, "INVALID_GROUP_TIER"));
+                }
+                if tier == gateway_domain::ServiceTier::Standard {
+                    out.retain(|(existing, _)| existing != &pair);
+                    continue;
+                }
+                out.retain(|(existing, _)| existing != &pair);
+                out.push((pair, tier.as_str().to_owned()));
+            }
+            Some(out)
+        }
+    };
     let rules = match object.get("rules") {
         None => None,
         Some(value) => {
@@ -1372,6 +1434,17 @@ pub async fn save(
         .store
         .replace_route_group_disabled_members(name, &disabled)
         .map_err(ApiError::storage)?;
+    if let Some(tiers) = &tiers {
+        let present_tiers: Vec<((String, String), String)> = tiers
+            .iter()
+            .filter(|(pair, _)| present.contains(pair))
+            .cloned()
+            .collect();
+        state
+            .store
+            .replace_route_group_member_tiers(name, &present_tiers)
+            .map_err(ApiError::storage)?;
+    }
     if let Some(patterns) = patterns {
         state
             .store
@@ -1498,6 +1571,7 @@ pub async fn save(
             "affinity": affinity_saved,
             "accounts": accounts_saved,
             "keys": keys_saved,
+            "tiers": tiers_json(&state, name)?,
             "rules": rules_saved.iter().map(|rule| serde_json::json!({
                 "min_tokens": rule.min_tokens,
                 "images": rule.images,
@@ -1510,6 +1584,24 @@ pub async fn save(
             })).collect::<Vec<_>>(),
         })),
     ))
+}
+
+/// One group's fast-mode members as the console reads them: a list of
+/// `{source_id, model, tier}` sorted, empty when every member is standard.
+fn tiers_json(state: &GatewayContext, name: &str) -> Result<Vec<Value>, ApiError> {
+    let mut tiers: Vec<((String, String), String)> = state
+        .store
+        .route_group_member_tiers(name)
+        .map_err(ApiError::storage)?
+        .into_iter()
+        .collect();
+    tiers.sort();
+    Ok(tiers
+        .into_iter()
+        .map(|((source_id, model), tier)| {
+            serde_json::json!({ "source_id": source_id, "model": model, "tier": tier })
+        })
+        .collect())
 }
 
 /// The order this group will actually use, with the reason each member stands
@@ -1724,6 +1816,7 @@ pub async fn plan(
         "affinity": shape.affinity,
         "accounts": shape.accounts,
         "keys": shape.keys,
+        "tiers": tiers_json(&state, &name)?,
         "rules": shape.rules.iter().map(|rule| serde_json::json!({
             "min_tokens": rule.min_tokens,
             "images": rule.images,
@@ -1882,16 +1975,26 @@ pub const MAX_RULE_TOKENS: u32 = 10_000_000;
 /// group — they are this machine's credentials.
 fn share_text(state: &GatewayContext, group: &gateway_storage::groups::RouteGroup) -> Value {
     let connections = state.store.provider_connections().unwrap_or_default();
+    let tiers: std::collections::HashMap<(String, String), String> = state
+        .store
+        .route_group_member_tiers(&group.name)
+        .unwrap_or_default();
     let members: Vec<Value> = group
         .members
         .iter()
         .filter_map(|(source_id, model, weight)| {
             let connection = connections.iter().find(|entry| &entry.id == source_id)?;
-            Some(serde_json::json!({
+            let mut entry = serde_json::json!({
                 "provider": connection.provider_id,
                 "model": model,
                 "weight": weight,
-            }))
+            });
+            // The member's fast mode is behaviour, not a credential: it
+            // travels beside the weight, like the group's rules do.
+            if let Some(tier) = tiers.get(&(source_id.clone(), model.clone())) {
+                entry["tier"] = serde_json::json!(tier);
+            }
+            Some(entry)
         })
         .collect();
     let provider_of = |source_id: &str| {
@@ -2076,6 +2179,16 @@ pub async fn copy(
         .store
         .save_route_group_rules(target, &source.rules)
         .map_err(ApiError::storage)?;
+    let source_tiers: Vec<((String, String), String)> = state
+        .store
+        .route_group_member_tiers(&name)
+        .map_err(ApiError::storage)?
+        .into_iter()
+        .collect();
+    state
+        .store
+        .replace_route_group_member_tiers(target, &source_tiers)
+        .map_err(ApiError::storage)?;
     // The answer names the copy, not the source: the console says "copied to
     // <name>" and the source's name made it look like nothing was created.
     let mut answer = share_text(&state, &source);
@@ -2157,6 +2270,7 @@ pub async fn import(
         }
     }
     let mut members: Vec<(String, String, u32)> = Vec::new();
+    let mut tiers: Vec<((String, String), String)> = Vec::new();
     let mut missing: Vec<Value> = Vec::new();
     for entry in document
         .get("members")
@@ -2179,7 +2293,17 @@ pub async fn import(
             continue;
         };
         match resolve_shared_member(&state, provider, model)? {
-            Some((source_id, model)) => members.push((source_id, model, weight)),
+            Some((source_id, model)) => {
+                if let Some(tier) = entry
+                    .get("tier")
+                    .and_then(Value::as_str)
+                    .and_then(gateway_domain::ServiceTier::parse)
+                    .filter(|tier| *tier != gateway_domain::ServiceTier::Standard)
+                {
+                    tiers.push(((source_id.clone(), model.clone()), tier.as_str().to_owned()));
+                }
+                members.push((source_id, model, weight));
+            }
             None => missing.push(serde_json::json!({ "provider": provider, "model": model })),
         }
         if members.len() > MAX_GROUP_MEMBERS {
@@ -2426,6 +2550,20 @@ pub async fn import(
         state
             .store
             .save_route_group_rules(name, &rules)
+            .map_err(ApiError::storage)?;
+    }
+    {
+        let present: std::collections::HashSet<(String, String)> = members
+            .iter()
+            .map(|(source_id, model, _)| (source_id.clone(), model.clone()))
+            .collect();
+        let present_tiers: Vec<((String, String), String)> = tiers
+            .into_iter()
+            .filter(|(pair, _)| present.contains(pair))
+            .collect();
+        state
+            .store
+            .replace_route_group_member_tiers(name, &present_tiers)
             .map_err(ApiError::storage)?;
     }
     Ok((

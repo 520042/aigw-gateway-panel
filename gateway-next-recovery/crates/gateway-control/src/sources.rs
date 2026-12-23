@@ -173,6 +173,8 @@ pub fn transport_profile(
         // defence so a descriptor constructed past validation still cannot make
         // the gateway approve a remote agent's actions.
         auto_approve_remote_actions: false,
+        // Set per member by the control plane; a manifest cannot carry a tier.
+        service_tier: None,
         fixed_headers: profile.fixed_headers,
         api_version_header: profile.api_version_header,
         api_version: profile.api_version,

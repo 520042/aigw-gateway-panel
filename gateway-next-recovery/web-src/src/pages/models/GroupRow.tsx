@@ -7,8 +7,8 @@ import { Collapse } from '../../components/Collapse';
 import { sanitize } from '../../lib/format';
 import type { MessageKey } from '../../i18n';
 import type {
-  CatalogueConnection, FoundGroup, FoundGroupMember, GroupAffinity, GroupRule, NestedRouteGroup, ProviderConnection,
-  RouteGroup, RouteGroupMember, RouteStrategy,
+  CatalogueConnection, FoundGroup, FoundGroupMember, GroupAffinity, GroupMemberTier, GroupRule, NestedRouteGroup,
+  ProviderConnection, RouteGroup, RouteGroupMember, RouteStrategy, RouteGroupTier,
 } from '../../lib/types';
 import { ModelPicker } from './ModelPicker';
 
@@ -60,6 +60,8 @@ export interface GroupDraft {
   accounts: string[];
   keys: string[];
   rules: GroupRule[];
+  /** Members sent in their vendor's fast mode (magpie Group.Fast / Ultra). */
+  tiers: RouteGroupTier[];
 }
 
 export function draftOf(group: RouteGroup): GroupDraft {
@@ -86,6 +88,7 @@ export function draftOf(group: RouteGroup): GroupDraft {
       agents: [...rule.agents],
       targets: rule.targets.map(target => ({ ...target })),
     })),
+    tiers: (group.tiers ?? []).map(entry => ({ ...entry })),
   };
 }
 
@@ -151,6 +154,11 @@ function sameDraft(left: GroupDraft, right: GroupDraft): boolean {
         && rule.targets.every((target, at) =>
           target.source_id === other.targets[at].source_id
           && target.model === other.targets[at].model);
+    })
+    && left.tiers.length === right.tiers.length
+    && left.tiers.every((entry, index) => {
+      const other = right.tiers[index];
+      return entry.source_id === other.source_id && entry.model === other.model && entry.tier === other.tier;
     });
 }
 
@@ -553,6 +561,65 @@ function AgentsField({ value, disabled, testId, onChange }: {
 
 const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 
+const TIER_WORDS: GroupMemberTier[] = ['standard', 'fast', 'ultrafast'];
+
+const TIER_LABELS: Record<GroupMemberTier, MessageKey> = {
+  standard: 'groupTierStandard',
+  fast: 'groupTierFast',
+  ultrafast: 'groupTierUltrafast',
+};
+
+/** Per-member fast-mode tier (magpie Group.Fast / Group.Ultra). A member with
+ *  no entry is standard and sends no service_tier field. */
+function TierScope({ draft, onChange, connections, saving }: {
+  draft: GroupDraft;
+  onChange: (draft: GroupDraft) => void;
+  connections: ProviderConnection[];
+  saving: boolean;
+}) {
+  const { t } = usePreferences();
+  const nameOf = (id: string) => connections.find(connection => connection.id === id)?.display_name ?? id;
+  const raise = draft.members.filter(member => tierOf(draft, member) !== 'standard').length;
+  return <section className="group-sub" data-testid="group-tiers">
+    <div className="group-sub-head">
+      <h5>{t('groupTiersTitle')}</h5>
+      {!!raise && <Badge tone="accent">{raise}</Badge>}
+      <span className="hint">{t('groupTiersHint')}</span>
+    </div>
+    {draft.members.length === 0 && <p className="hint">{t('groupEmptyWarning')}</p>}
+    <ul className="group-tier-list">
+      {draft.members.map((member, index) => {
+        const tier = tierOf(draft, member);
+        return <li key={`${member.source_id}:${member.model}`} data-testid={`group-tier-row-${index}`}>
+          <span className="mono">{sanitize(member.model)}</span>
+          <span className="hint">· {sanitize(nameOf(member.source_id))}</span>
+          <select value={tier} disabled={saving}
+            aria-label={`${t('groupTierLabel')} ${sanitize(member.model)}`}
+            title={t('groupTierHint')}
+            data-testid={`group-tier-${index}`}
+            onChange={event => onChange(withTier(draft, member, event.target.value as GroupMemberTier))}>
+            {TIER_WORDS.map(word => <option key={word} value={word}>{t(TIER_LABELS[word])}</option>)}
+          </select>
+        </li>;
+      })}
+    </ul>
+  </section>;
+}
+
+/** The tier a member currently carries in the draft; absent means standard. */
+function tierOf(draft: GroupDraft, member: Pick<RouteGroupMember, 'source_id' | 'model'>): GroupMemberTier {
+  return draft.tiers.find(entry => entry.source_id === member.source_id && entry.model === member.model)?.tier ?? 'standard';
+}
+
+/** Set or clear one member's fast-mode tier in the draft. */
+function withTier(draft: GroupDraft, member: Pick<RouteGroupMember, 'source_id' | 'model'>, tier: GroupMemberTier): GroupDraft {
+  const rest = draft.tiers.filter(entry => !(entry.source_id === member.source_id && entry.model === member.model));
+  return {
+    ...draft,
+    tiers: tier === 'standard' ? rest : [...rest, { source_id: member.source_id, model: member.model, tier }],
+  };
+}
+
 /** Ordered rules that put chosen members first when a turn matches. */
 function RulesEditor({ draft, onChange, connections, saving }: {
   draft: GroupDraft;
@@ -934,6 +1001,7 @@ function EditorBody({
         </section>
 
         <NestedGroups draft={draft} onChange={onChange} groups={groups} saving={saving} />
+        <TierScope draft={draft} onChange={onChange} connections={connections} saving={saving} />
         <AccountScope draft={draft} onChange={onChange} connections={connections} saving={saving} />
         <KeyScope draft={draft} onChange={onChange} saving={saving} />
         <RulesEditor draft={draft} onChange={onChange} connections={connections} saving={saving} />

@@ -602,6 +602,13 @@ button.group-head { width: 100%; border: 0; background: none; padding: 0; color:
 .group-pattern-list { display: flex; flex-direction: column; gap: 3px; margin: 0; padding: 0; list-style: none; }
 .group-pattern-list li { display: flex; align-items: center; gap: 6px; font-size: 11px; }
 .group-pattern-list code { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Fast-mode tiers (magpie Group.Fast / Ultra): one compact row per member, a
+   label and a select, so a 12-member group does not turn into a form page. */
+.group-tier-list { display: flex; flex-direction: column; gap: 3px; margin: 0; padding: 0; list-style: none; }
+.group-tier-list li { display: flex; align-items: center; gap: 6px; font-size: 11px; min-width: 0; }
+.group-tier-list li .mono { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.group-tier-list li .hint { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.group-tier-list select { flex: 0 0 auto; font-size: 11px; }
 /* Account scope and key binding: 35 connection checkboxes open would turn the
    editor into a page of its own, so the list scrolls inside a fixed height. */
 .group-scope { display: flex; flex-direction: column; gap: 5px; font-size: 11px; }

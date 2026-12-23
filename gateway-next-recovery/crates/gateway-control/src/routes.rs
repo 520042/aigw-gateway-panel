@@ -246,6 +246,46 @@ pub(crate) fn record_skips(state: &GatewayContext, request_id: &str, skips: &[Sk
 /// may walk when an attempt fails before any bytes reached the client — it never
 /// grows beyond what the operator configured, and the order is exactly the order
 /// the console previews.
+thread_local! {
+    /// The route group the last `plan_targets` call resolved to, when it
+    /// resolved to one. Read by `plan_target_tiers` to attach the group's
+    /// fast-mode set to each target; cleared on every `plan_targets` call so a
+    /// previous request can never leak a name into the next one.
+    static GROUP_FOR_TARGET: std::cell::RefCell<Option<String>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// The route group the most recent `plan_targets` on this worker resolved to.
+/// `None` for an explicit pin, an alias, or a direct model match.
+pub(crate) fn planned_group() -> Option<String> {
+    GROUP_FOR_TARGET.with(|cell| cell.borrow().clone())
+}
+
+/// For each planned target, the member tier the group declared for it: a
+/// `Seat`-shaped map keyed by `(connection_id, model)`. An empty map when no
+/// group was involved, and a member with no entry is Standard (no field sent).
+pub(crate) fn plan_target_tiers(
+    state: &GatewayContext,
+    group: Option<&str>,
+) -> Result<std::collections::HashMap<(String, String), gateway_domain::ServiceTier>, ApiError> {
+    let mut out = std::collections::HashMap::new();
+    let Some(name) = group else {
+        return Ok(out);
+    };
+    for ((source_id, model), tier) in state
+        .store
+        .route_group_member_tiers(name)
+        .map_err(ApiError::storage)?
+    {
+        if let Some(parsed) = gateway_domain::ServiceTier::parse(&tier) {
+            if parsed != gateway_domain::ServiceTier::Standard {
+                out.insert((source_id, model), parsed);
+            }
+        }
+    }
+    Ok(out)
+}
+
 pub(crate) fn plan_targets(
     state: &GatewayContext,
     requested: &str,
@@ -290,6 +330,7 @@ pub(crate) fn plan_targets(
     // reverse. The save path also refuses a name that collides, so this ordering
     // is a second line of defence rather than the only one.
     if let Some(group) = plan_group_targets(state, requested, skips, ctx, pin)? {
+        GROUP_FOR_TARGET.with(|cell| *cell.borrow_mut() = Some(requested.to_owned()));
         return Ok(group);
     }
 
