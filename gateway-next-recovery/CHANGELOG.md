@@ -12,6 +12,23 @@
 
 ---
 
+## 2026-12-23（组成员快速档 `fast` / `ultrafast`：按成员发 `service_tier`，闭 magpie Group.Fast / Group.Ultra 差距）
+
+- **为什么做**：magpie 差距巡检——`_refs_magpie/groups.go` 的成员带 `Fast` / `Ultra` / `CanFast`，`gateway-routing.md`「服务档」一节：组可以把某个成员以供应商快速档发出（Chat/Responses 的 `service_tier` 为 `priority` 或 `ultrafast`，账号不支持时退 `priority`）；`client.js` 成员行有 `d.fast` / `d.ultra` 列表并可切「Standard / Fast / Ultrafast」。本项目此前完全没有成员的快速档概念，组里只能按模型选，不能按速度档发。
+- **改了什么**：
+  - `crates/gateway-domain/src/lib.rs`：新增 `ServiceTier { Standard, Fast, Ultrafast }`（`parse` 接受 `standard/fast/priority/ultrafast`，`wire_tier` → `None / priority / ultrafast`），带 `service_tier_tests`。
+  - `crates/gateway-relay/src/lib.rs`：`TransportProfile.service_tier: Option<&'static str>`（默认 `None`）；`send_with_profile_and_body` 在 adapter 产出 body 之后、`adjust` 之前把 `service_tier` 写进 JSON body；`Standard` 不写字段（不是写 `default`）。
+  - 存储：迁移 `047_group_member_tiers.sql`（`route_group_member_tiers(group_name, source_id, model, tier)` + 组删除触发器），`migrations.rs` 注册；`Store::route_group_member_tiers` / `replace_route_group_member_tiers`。
+  - 控制面 `crates/gateway-control/src/groups.rs`：`PUT /api/v1/groups` 接受 `tiers: [{source_id, model, tier}]`（白名单；非法值或非本组成员 400 `INVALID_GROUP_TIER`；`standard` 即清除该条；省略 `tiers` 保留已存）；`GET /groups`、`PUT` 回显、`GET /groups/{name}/plan` 都带 `tiers`；`share`/`copy`/`import` 按 provider/model 随组文档传递 `tier`。
+  - 路由 `routes.rs`：`plan_targets` 记下解析到的组名（thread-local `GROUP_FOR_TARGET`，每次调用先清），新增 `planned_group()` / `plan_target_tiers()`。
+  - 请求路径：`chat.rs`（覆盖 `/v1/chat/completions` 与 `/v1/responses`）与 `anthropic.rs`（`/v1/messages`）在 `plan_targets` 后读 `tiers`，给每个候选的 `TransportProfile.service_tier` 赋 `tier.wire_tier()`。
+  - 前端：`types.ts`（`GroupMemberTier` / `RouteGroupTier` / `RouteGroup.tiers`）；`GroupRow.tsx` 新增 `TierScope` 区块（成员逐行下拉：标准 / 快速 / 超快，`data-testid=group-tier-N`；`GroupDraft.tiers`、`draftOf`、`sameDraft`、`normalizeDraft` 路径）；`ConnectionModelsAndGroups.tsx` 保存带上 `tiers`；`api.ts` 参数类型；i18n zh/en 文案（`groupTiersTitle` 等 7 键）；`features.css` `.group-tier-list`。
+  - 契约：`scripts/openapi.mjs` 增 `RouteGroupTier` schema、`RouteGroup.tiers`、保存体 `tiers`、`GroupPlan.tiers`、共享文档 member `tier`；`openapi.json` 重新生成；`scripts/backup.ps1` schema 46→47。
+  - 测试：`crates/gateway-relay/tests/local_upstream.rs` 新增 `a_member_tier_reaches_the_wire_as_service_tier`；`crates/gateway-control/tests/group_tiers.rs` 新增 2 条（fast/ultrafast/standard 落线 + 保存/列表/plan 回显；非法档、非成员 400、省略保留）；`web-src/tests/modelsAndGroups.test.tsx` 新增 2 条（逐成员下拉保存、存量档位显示与归零）并给既有 4 条全量断言补 `tiers: []`。
+- **证据**：全 workspace `cargo test --workspace --offline` 62 个测试目标 **860 过 / 0 败**；`gateway-control --lib` 204；`--test group_tiers` 2；`gateway-storage --lib` 52；`gateway-domain` 4；`vitest run` 40 文件 **311**（+2）；`tsc --noEmit` 干净；`vite build` OK；`node scripts/contracts.mjs` PASS（114 路径 / 133 操作）。真机 18815（新二进制 `D:/gw-target/debug/gatewayd.exe` 拷到 `x86_64-pc-windows-msvc/debug/` 后重启）：`PUT /api/v1/groups` 新建 `probe-tiers4` 带 `tiers:[fast]` → 201 回显；改 `ultrafast` → 201；非法 `turbo` → 400 `INVALID_GROUP_TIER`；`plan` 与 `share` 回显 `tier`；用临时访问密钥 `POST /v1/chat/completions`（demo 上游）→ 200 且请求记录/attempts 正常；DELETE 组 204、DELETE 临时密钥 204；`ui-audit 1440` 与 `390` 双端 PASS。
+- **环境坑**：18815 的 `steady` 组与若干连接 `available_connection` 不通过（demo 数据里 package 连接或凭据状态），用 `pc_demo_local` / `demo-chat` 新建探针组才能 201；`/v1/chat/completions` 要访问密钥（`ACCESS_KEY_REQUIRED`），临时 `POST /api/v1/keys` 取 token（不明文落盘日志）。
+- **剩余（待确认）**：`Ultra` 的「账号不支持时退 priority」需账号能力表（参考 `UltraOn`），当前一律按组声明发 `ultrafast`；模型级快速档（非组成员）与账号级默认档（`CodexServiceTier` 等价物）未做；成员级 `effort` 固定、masking 等大件照旧。
+
 ## 2026-12-23（插件策略 seat 补 `pace` / `tokens`：与内置策略同源，闭 magpie 差距）
 
 - **为什么做**：magpie 差距巡检——`_refs_magpie/client.js` 里 `pace`/`usage` 这两路策略按 seat 的 `pace`（剩余额度每小时到最近到期）和 `tokens`（近期发出的 token）来排；本项目 `seat_json` 此前把 `pace`/`tokens` 恒写 `null`（注释「not tracked here」），插件策略拿不到与内置策略同一份数据，属于「数据同源」的残留缺口。`Seat` 上已有 `pace` 与 `used_weight`，只差给插件策略也加载。

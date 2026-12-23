@@ -116,6 +116,7 @@ export function ConnectionModelsAndGroups() {
       accounts: input.accounts,
       keys: input.keys,
       rules: input.rules,
+      tiers: input.tiers,
     }),
     onSuccess: saved => {
       setDraft(null);
@@ -273,6 +274,7 @@ export function ConnectionModelsAndGroups() {
       accounts: [],
       keys: [],
       rules: [],
+      tiers: [],
     });
   };
   const deletePicked = async () => {
@@ -341,7 +343,7 @@ export function ConnectionModelsAndGroups() {
             {t(picking ? 'groupSelectDone' : 'groupSelect')}
           </button>}
           <button type="button" className="button button-small button-primary" data-testid="group-new"
-            onClick={() => setDraft({ name: '', description: '', strategy: 'order', members: [], patterns: [], nested: [], picked: null, affinity: 'off', accounts: [], keys: [], rules: [] })}>
+            onClick={() => setDraft({ name: '', description: '', strategy: 'order', members: [], patterns: [], nested: [], picked: null, affinity: 'off', accounts: [], keys: [], rules: [], tiers: [] })}>
             <Plus size={13} />{t('groupNew')}
           </button>
         </div>
@@ -412,6 +414,7 @@ export function ConnectionModelsAndGroups() {
                   accounts: [],
                   keys: [],
                   rules: [],
+      tiers: [],
                 });
                 setTemplatesOpen(false);
               }}>{t('groupTemplateUse')}</button>
@@ -530,7 +533,7 @@ export function ConnectionModelsAndGroups() {
             {!myGroups.length && !draft && <EmptyState title={t('groupsEmpty')} description={t('groupsEmptyDesc')}>
               <button type="button" className="button button-small" onClick={() => setDraft({
                 name: '', description: '', strategy: 'order', members: [], patterns: [], nested: [],
-                picked: null, affinity: 'off', accounts: [], keys: [], rules: [],
+                picked: null, affinity: 'off', accounts: [], keys: [], rules: [], tiers: [],
               })}><Plus size={13} />{t('groupNew')}</button>
             </EmptyState>}
             {!!needle && !visible.length && <p className="hint" data-testid="group-empty-filter">

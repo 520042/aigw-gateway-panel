@@ -99,6 +99,9 @@ const MIGRATIONS: &[&str] = &[
     // Additive: reasoning tokens an upstream reports separately from output
     // (OpenAI `completion_tokens_details.reasoning_tokens`). NULL = not reported.
     include_str!("../migrations/046_request_reasoning_tokens.sql"),
+    // Additive: a group member may be sent in its vendor's fast mode
+    // (`fast` / `ultrafast`). Absent = standard, the previous behaviour.
+    include_str!("../migrations/047_group_member_tiers.sql"),
 ];
 
 /// The version a fully migrated database reports.

@@ -267,7 +267,7 @@ paths['/api/v1/groups/{name}/switch']={
 paths['/api/v1/groups/order']={
   post:op('orderGroups',{type:'object',additionalProperties:false,required:['order'],properties:{order:{type:'array',maxItems:512,uniqueItems:true,items:{type:'string'}}}},{type:'object',additionalProperties:false,required:['order'],properties:{order:{type:'array',items:{type:'string'}}}}),
 };
-const sharedMember={type:'object',additionalProperties:false,required:['provider','model','weight'],properties:{provider:{type:'string',description:'Provider id, not a local connection id: it must resolve on the importing machine.'},model:{type:'string'},weight:{type:'integer',minimum:1,maximum:1000}}};
+const sharedMember={type:'object',additionalProperties:false,required:['provider','model','weight'],properties:{provider:{type:'string',description:'Provider id, not a local connection id: it must resolve on the importing machine.'},model:{type:'string'},weight:{type:'integer',minimum:1,maximum:1000},tier:{enum:['fast','ultrafast'],description:'Optional fast-mode preference of the member (magpie Group.Fast / Group.Ultra). Absent means standard.'}}};
 const sharedPattern={type:'object',additionalProperties:false,required:['pattern','weight'],properties:{pattern:{type:'string',maxLength:256,description:'`<provider>/<model glob>`, optionally `free:`-prefixed. Expanded against the importing machine’s catalogue.'},weight:{type:'integer',minimum:1,maximum:1000}}};
 const sharedNested={type:'object',additionalProperties:false,required:['name','weight'],properties:{name:{type:'string',description:'Another group on the importing machine. Travels by name; its members are never inlined, and a missing group is reported rather than flattened away.'},weight:{type:'integer',minimum:1,maximum:1000}}};
 const sharedRule={type:'object',additionalProperties:false,required:['targets'],properties:{
@@ -374,6 +374,11 @@ schemas.RouteGroupRule={type:'object',additionalProperties:false,required:['min_
   agents:{type:'array',maxItems:8,items:{type:'string'}},
   targets:{type:'array',minItems:1,maxItems:8,items:{$ref:'#/components/schemas/RouteGroupRuleTarget'}},
 }};
+// A member sent in its vendor's fast mode (magpie Group.Fast / Group.Ultra):
+// `fast` = service_tier priority on Chat/Responses, `ultrafast` = service_tier
+// ultrafast where the vendor has it (falling back to priority elsewhere).
+// A member with no entry is standard and sends no field.
+schemas.RouteGroupTier={type:'object',additionalProperties:false,required:['source_id','model','tier'],properties:{source_id:{type:'string'},model:{type:'string'},tier:{enum:['fast','ultrafast']}}};
 const target=fileURLToPath(new URL('../openapi.json',import.meta.url));
 let existing={};
 try{ existing=JSON.parse(await readFile(target,'utf8')); }catch{ /* first generation */ }
@@ -386,6 +391,7 @@ if (existing.components?.schemas?.RouteGroup) {
   group.accounts = {type:'array',maxItems:64,items:{type:'string'},description:'Connection ids this group may use; empty means every account.'};
   group.keys = {type:'array',maxItems:64,items:{type:'string'},description:'Gateway key ids allowed to call this group; empty means any key.'};
   group.rules = {type:'array',maxItems:8,items:{$ref:'#/components/schemas/RouteGroupRule'},description:'Turn rules, checked in order; a matching rule puts its targets first.'};
+  group.tiers = {type:'array',items:{$ref:'#/components/schemas/RouteGroupTier'},description:'Members sent in their vendor’s fast mode (fast = service_tier priority, ultrafast = service_tier ultrafast). A member with no entry is standard.'};
   if (group.strategy?.enum && !group.strategy.enum.includes('manual')) group.strategy.enum.push('manual');
 }
 if (existing.paths?.['/api/v1/groups']?.put?.requestBody?.content?.['application/json']?.schema?.properties) {
@@ -406,6 +412,7 @@ if (existing.paths?.['/api/v1/groups']?.put?.requestBody?.content?.['application
   properties.accounts = {type:'array',maxItems:64,items:{type:'string'},description:'Omitted keeps the stored scope; an empty array allows every account. An unknown connection is refused (INVALID_GROUP_ACCOUNT).'};
   properties.keys = {type:'array',maxItems:64,items:{type:'string'},description:'Omitted keeps the stored binding; an empty array allows any key. An unknown key is refused (INVALID_GROUP_KEY).'};
   properties.rules = {type:'array',maxItems:8,items:{$ref:'#/components/schemas/RouteGroupRule'},description:'Omitted keeps the stored rules; an empty array clears them. A rule needs a condition and at least one target that is a member (GROUP_RULE_NO_CONDITION / INVALID_GROUP_RULE).'};
+  properties.tiers = {type:'array',items:{$ref:'#/components/schemas/RouteGroupTier'},description:'Omitted keeps the stored fast-mode set; a member listed with `standard` is cleared. An unknown tier or a non-member is refused (INVALID_GROUP_TIER).'};
   if (properties.strategy?.enum && !properties.strategy.enum.includes('manual')) properties.strategy.enum.push('manual');
 }
 if (existing.components?.schemas?.GroupPlan) {
@@ -416,6 +423,7 @@ if (existing.components?.schemas?.GroupPlan) {
     affinity: {enum:['off','session','turn','auto','strict']},
     accounts: {type:'array',items:{type:'string'}},
     keys: {type:'array',items:{type:'string'}},
+    tiers: {type:'array',items:{$ref:'#/components/schemas/RouteGroupTier'}},
     rules: {type:'array',items:{$ref:'#/components/schemas/RouteGroupRule'}},
   };
 }

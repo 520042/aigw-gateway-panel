@@ -2819,6 +2819,7 @@
                       "off",
                       "session",
                       "turn",
+                      "auto",
                       "strict"
                     ],
                     "description": "Omitted keeps the stored mode. `strict` refuses a call instead of moving a conversation when its member cannot serve (GROUP_AFFINITY_STRICT)."
@@ -2846,6 +2847,13 @@
                       "$ref": "#/components/schemas/RouteGroupRule"
                     },
                     "description": "Omitted keeps the stored rules; an empty array clears them. A rule needs a condition and at least one target that is a member (GROUP_RULE_NO_CONDITION / INVALID_GROUP_RULE)."
+                  },
+                  "tiers": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/RouteGroupTier"
+                    },
+                    "description": "Omitted keeps the stored fast-mode set; a member listed with `standard` is cleared. An unknown tier or a non-member is refused (INVALID_GROUP_TIER)."
                   }
                 }
               }
@@ -3808,6 +3816,69 @@
             "type": "boolean"
           },
           "description": "Preview a request inside one turn (a tool result following an assistant call); omitted means a user turn. Only the `turn` affinity mode reads it."
+        },
+        {
+          "name": "tokens",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "description": "Preview the rules against a turn of this estimated length."
+        },
+        {
+          "name": "images",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "boolean"
+          },
+          "description": "Preview with an image in the turn."
+        },
+        {
+          "name": "effort",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "enum": [
+              "off",
+              "none",
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ]
+          },
+          "description": "Preview the reasoning level the caller states."
+        },
+        {
+          "name": "agent",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          },
+          "description": "Preview the caller agent label a rule matches."
+        },
+        {
+          "name": "session",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          },
+          "description": "Read the hold a conversation is kept on; a bare value is treated as its X-Gateway-Session header. Reading never writes a hold."
+        },
+        {
+          "name": "within_turn",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "boolean"
+          },
+          "description": "Preview a request inside one turn (a tool result following an assistant call); omitted means a user turn. The `turn` and `auto` affinity modes read it; `auto` also holds a fresh (warm) hold across turns."
         }
       ],
       "get": {
@@ -10799,6 +10870,7 @@
               "off",
               "session",
               "turn",
+              "auto",
               "strict"
             ],
             "description": "Whether a conversation stays on the member that answered it."
@@ -10826,6 +10898,13 @@
               "$ref": "#/components/schemas/RouteGroupRule"
             },
             "description": "Turn rules, checked in order; a matching rule puts its targets first."
+          },
+          "tiers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RouteGroupTier"
+            },
+            "description": "Members sent in their vendor’s fast mode (fast = service_tier priority, ultrafast = service_tier ultrafast). A member with no entry is standard."
           }
         }
       },
@@ -10958,6 +11037,7 @@
               "off",
               "session",
               "turn",
+              "auto",
               "strict"
             ]
           },
@@ -10977,6 +11057,12 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/RouteGroupRule"
+            }
+          },
+          "tiers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RouteGroupTier"
             }
           }
         }
@@ -12544,6 +12630,13 @@
                   "type": "integer",
                   "minimum": 1,
                   "maximum": 1000
+                },
+                "tier": {
+                  "enum": [
+                    "fast",
+                    "ultrafast"
+                  ],
+                  "description": "Optional fast-mode preference of the member (magpie Group.Fast / Group.Ultra). Absent means standard."
                 }
               }
             }
@@ -12618,6 +12711,7 @@
               "off",
               "session",
               "turn",
+              "auto",
               "strict"
             ]
           },
@@ -12855,6 +12949,29 @@
           }
         },
         "description": "For non-streaming JSON on first-party OpenAI-compatible descriptors without tools or a built-in adapter. choices and counters are read from the response root; content and finish_reason from each choice. Only known completion slots are emitted; SSE and package replies are not mapped."
+      },
+      "RouteGroupTier": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "source_id",
+          "model",
+          "tier"
+        ],
+        "properties": {
+          "source_id": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "tier": {
+            "enum": [
+              "fast",
+              "ultrafast"
+            ]
+          }
+        }
       }
     }
   }

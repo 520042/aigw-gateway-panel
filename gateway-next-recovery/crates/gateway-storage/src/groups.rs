@@ -942,6 +942,65 @@ impl Store {
         Ok(())
     }
 
+    /// Members sent in their vendor's fast mode (`fast` / `ultrafast`), keyed
+    /// by `(source_id, model)`. Empty means every member is standard.
+    pub fn route_group_member_tiers(
+        &self,
+        name: &str,
+    ) -> Result<std::collections::HashMap<(String, String), String>> {
+        let connection = self.connection()?;
+        let mut statement = connection
+            .prepare(
+                "SELECT source_id, model, tier FROM route_group_member_tiers
+                 WHERE group_name = ?1",
+            )
+            .map_err(|_| anyhow!("route group tier query failed"))?;
+        let rows = statement
+            .query_map([name], |row| {
+                Ok((
+                    (row.get::<_, String>(0)?, row.get::<_, String>(1)?),
+                    row.get::<_, String>(2)?,
+                ))
+            })
+            .map_err(|_| anyhow!("route group tier query failed"))?
+            .collect::<rusqlite::Result<std::collections::HashMap<_, _>>>()
+            .map_err(|_| anyhow!("route group tier record invalid"))?;
+        Ok(rows)
+    }
+
+    /// Replace the fast-mode set for one group. A member not in the group's
+    /// member list is ignored, like the disabled set; `standard` entries are
+    /// simply left out by the caller.
+    pub fn replace_route_group_member_tiers(
+        &self,
+        name: &str,
+        tiers: &[((String, String), String)],
+    ) -> Result<()> {
+        let mut connection = self.connection()?;
+        let transaction = connection
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(|_| anyhow!("route group tier transaction failed"))?;
+        transaction
+            .execute(
+                "DELETE FROM route_group_member_tiers WHERE group_name = ?1",
+                [name],
+            )
+            .map_err(|_| anyhow!("route group tier delete failed"))?;
+        for ((source_id, model), tier) in tiers {
+            transaction
+                .execute(
+                    "INSERT OR IGNORE INTO route_group_member_tiers
+                        (group_name, source_id, model, tier) VALUES (?1, ?2, ?3, ?4)",
+                    params![name, source_id, model, tier],
+                )
+                .map_err(|_| anyhow!("route group tier save failed"))?;
+        }
+        transaction
+            .commit()
+            .map_err(|_| anyhow!("route group tier commit failed"))?;
+        Ok(())
+    }
+
     /// Delete a group. Its members go with it via the trigger; the two seeded
     /// groups are recreated by the console rather than protected here, because a
     /// migration cannot know whether an operator meant to remove one.

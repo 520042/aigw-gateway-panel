@@ -214,7 +214,7 @@ describe('connections and groups', () => {
     fireEvent.click(screen.getByTestId('group-save'));
     await waitFor(() => expect(save).toHaveBeenCalledWith({
       name: 'hand', description: null, members: [], strategy: 'order', patterns: [], nested: [],
-      picked: null, affinity: 'off', accounts: [], keys: [], rules: [],
+      picked: null, affinity: 'off', accounts: [], keys: [], rules: [], tiers: [],
     }));
   });
 
@@ -372,7 +372,7 @@ describe('connections and groups', () => {
     await waitFor(() => expect(save).toHaveBeenCalledWith({
       name: 'hand', description: null, strategy: 'order',
       members: [{ source_id: 'pc_a', model: 'model-a', weight: 1 }], patterns: [], nested: [],
-      picked: null, affinity: 'off', accounts: [], keys: [], rules: [],
+      picked: null, affinity: 'off', accounts: [], keys: [], rules: [], tiers: [],
     }));
   });
 
@@ -397,7 +397,7 @@ describe('connections and groups', () => {
     await waitFor(() => expect(save).toHaveBeenCalledWith({
       name: 'hand', description: null, strategy: 'order', members: [],
       patterns: [{ pattern: 'free:opencode-zen/*', weight: 1 }], nested: [],
-      picked: null, affinity: 'off', accounts: [], keys: [], rules: [],
+      picked: null, affinity: 'off', accounts: [], keys: [], rules: [], tiers: [],
     }));
   });
 
@@ -539,7 +539,7 @@ describe('connections and groups', () => {
     await waitFor(() => expect(save).toHaveBeenCalledWith({
       name: 'hand', description: null, strategy: 'order',
       members: [{ source_id: 'pc_a', model: 'model-a', weight: 1, enabled: false }], patterns: [], nested: [],
-      picked: null, affinity: 'off', accounts: [], keys: [], rules: [],
+      picked: null, affinity: 'off', accounts: [], keys: [], rules: [], tiers: [],
     }));
   });
 
@@ -654,6 +654,61 @@ describe('connections and groups', () => {
           { source_id: 'pc_b', model: 'model-b' },
         ],
       }],
+    })));
+  });
+
+  it('offers a fast-mode tier per member and saves only the non-standard ones', async () => {
+    vi.mocked(api.groups).mockResolvedValue([{
+      name: 'hand', description: null, strategy: 'order',
+      members: [
+        { source_id: 'pc_a', model: 'model-a', weight: 1 },
+        { source_id: 'pc_b', model: 'model-b', weight: 1 },
+      ],
+      enabled: true, position: 0, patterns: [], tiers: [],
+    }]);
+    const save = vi.spyOn(api, 'saveGroup').mockResolvedValue({
+      name: 'hand', description: null, strategy: 'order', members: [],
+      enabled: true, position: 0, patterns: [], tiers: [],
+    });
+    mount();
+    const row = await screen.findByTestId('group-hand');
+    fireEvent.click(within(row).getByTestId('group-head-hand'));
+    const first = within(row).getByTestId('group-tier-0') as HTMLSelectElement;
+    expect([...first.options].map(option => option.value)).toEqual(['standard', 'fast', 'ultrafast']);
+    expect(first.value).toBe('standard');
+    fireEvent.change(first, { target: { value: 'fast' } });
+    fireEvent.change(within(row).getByTestId('group-tier-1'), { target: { value: 'ultrafast' } });
+    fireEvent.click(within(row).getByTestId('group-save'));
+    await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({
+      name: 'hand',
+      tiers: [
+        { source_id: 'pc_a', model: 'model-a', tier: 'fast' },
+        { source_id: 'pc_b', model: 'model-b', tier: 'ultrafast' },
+      ],
+    })));
+  });
+
+  it('shows the stored tiers in the editor and drops one set back to standard', async () => {
+    vi.mocked(api.groups).mockResolvedValue([{
+      name: 'hand', description: null, strategy: 'order',
+      members: [{ source_id: 'pc_a', model: 'model-a', weight: 1 }],
+      enabled: true, position: 0, patterns: [],
+      tiers: [{ source_id: 'pc_a', model: 'model-a', tier: 'fast' }],
+    }]);
+    const save = vi.spyOn(api, 'saveGroup').mockResolvedValue({
+      name: 'hand', description: null, strategy: 'order', members: [],
+      enabled: true, position: 0, patterns: [], tiers: [],
+    });
+    mount();
+    const row = await screen.findByTestId('group-hand');
+    fireEvent.click(within(row).getByTestId('group-head-hand'));
+    const select = within(row).getByTestId('group-tier-0') as HTMLSelectElement;
+    expect(select.value).toBe('fast');
+    fireEvent.change(select, { target: { value: 'standard' } });
+    fireEvent.click(within(row).getByTestId('group-save'));
+    await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({
+      name: 'hand',
+      tiers: [],
     })));
   });
 

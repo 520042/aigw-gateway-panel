@@ -155,6 +155,7 @@
 | 能力 | magpie | 主项目 | 状态 |
 |---|---|---|---|
 | 路由组 / 嵌套组 / 通配符成员 | ✅ | ✅（12-11） | ✅ |
+| 成员快速档（magpie `Group.Fast`/`Group.Ultra`：按成员发 `service_tier` priority/ultrafast） | ✅（`groups.go` memberJSON Fast/Ultra/CanFast；`gateway-routing.md` 服务档一节；`client.js` `d.fast`/`d.ultra`） | ✅ 12-23：组保存/列表/plan/导入导出带 `tiers`（迁移 047 `route_group_member_tiers`）；chat 与 /v1/messages 两个入口按成员写 `service_tier: priority/ultrafast`；组编辑器「快速模式」逐成员下拉（标准/快速/超快） | ✅ |
 | 组策略 | smart/quota-first/order/rotate/usage/pace/weight/fast/cheap | order/rotate/weighted/expiring/most_left/cheap/fast(含每第 5 个未测探测 12-23)/usage/pace/smart + manual + 插件策略 | ✅ |
 | 会话亲和 | auto/session/turn/off/strict，按缓存价值 | off/session/turn/auto/strict（turn 12-23；auto 12-23 暖窗 30 分钟，轮内必保持；auto 默认档未切） | ✅ 五档齐全 |
 | 组绑 key / 账号范围 | ✅ | ✅（12-12） | ✅ |

@@ -118,6 +118,11 @@ pub struct TransportProfile {
     /// so a future server-level switch has a place to land; no plugin can turn it
     /// on.
     pub auto_approve_remote_actions: bool,
+    /// The `service_tier` body field the upstream receives (magpie's
+    /// `Group.Fast` / `Group.Ultra`): `priority` for Fast, `ultrafast` for
+    /// Ultrafast, `None` for Standard (the field is left out). Set per member
+    /// by the control plane; a plugin manifest cannot set it.
+    pub service_tier: Option<&'static str>,
 }
 
 /// Upstream names for canonical request fields, plus constant additions.
@@ -164,6 +169,7 @@ impl Default for TransportProfile {
             signing: None,
             adapter: None,
             auto_approve_remote_actions: false,
+            service_tier: None,
         }
     }
 }
@@ -608,6 +614,16 @@ impl OpenAiRelay {
             serde_json::Value::Object(object) => object,
             _ => return Err(RelayError::invalid_response()),
         };
+        // The member's speed preference (magpie Group.Fast / Group.Ultra).
+        // Applied after the adapter's own body shape and before the per-source
+        // adjustments, so an adjustment can still remove it for a vendor that
+        // rejects the field. Standard means no field at all.
+        if let Some(tier) = profile.service_tier {
+            object.insert(
+                "service_tier".into(),
+                serde_json::Value::String(tier.to_owned()),
+            );
+        }
         // Per-source adjustments still apply: they exist to remove a field a
         // platform rejects, which is orthogonal to the protocol translation.
         adjust(&mut object);

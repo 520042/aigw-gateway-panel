@@ -642,6 +642,69 @@ pub enum CanonicalEvent {
     Done,
 }
 
+
+/// A member's speed preference (magpie's `Group.Fast` / `Group.Ultra`): the
+/// group sends it in its vendor's fast mode. `standard` is the default and
+/// sends nothing, exactly as before.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServiceTier {
+    Standard,
+    /// `service_tier: "priority"` on Chat and Responses.
+    Fast,
+    /// `service_tier: "ultrafast"` where the vendor has it; falls back to
+    /// `priority` where it does not.
+    Ultrafast,
+}
+
+impl ServiceTier {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "standard" | "" => Some(Self::Standard),
+            "fast" | "priority" => Some(Self::Fast),
+            "ultrafast" => Some(Self::Ultrafast),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Standard => "standard",
+            Self::Fast => "fast",
+            Self::Ultrafast => "ultrafast",
+        }
+    }
+
+    /// The `service_tier` body field an upstream receives. `None` for
+    /// Standard: the field is left out, not sent as `default`.
+    pub fn wire_tier(self) -> Option<&'static str> {
+        match self {
+            Self::Standard => None,
+            // OpenAI spells its fast mode `priority` (Codex's `fast` is read
+            // as priority, magpie codex_tier.go).
+            Self::Fast => Some("priority"),
+            Self::Ultrafast => Some("ultrafast"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod service_tier_tests {
+    use super::*;
+
+    #[test]
+    fn parse_and_wire_words_match_magpie() {
+        assert_eq!(ServiceTier::parse("standard"), Some(ServiceTier::Standard));
+        assert_eq!(ServiceTier::parse(""), Some(ServiceTier::Standard));
+        assert_eq!(ServiceTier::parse("fast"), Some(ServiceTier::Fast));
+        assert_eq!(ServiceTier::parse("priority"), Some(ServiceTier::Fast));
+        assert_eq!(ServiceTier::parse("ULTRAFAST"), Some(ServiceTier::Ultrafast));
+        assert_eq!(ServiceTier::parse("turbo"), None);
+        assert_eq!(ServiceTier::Standard.wire_tier(), None);
+        assert_eq!(ServiceTier::Fast.wire_tier(), Some("priority"));
+        assert_eq!(ServiceTier::Ultrafast.wire_tier(), Some("ultrafast"));
+    }
+}
+
 #[cfg(test)]
 mod tool_transport_tests {
     use super::*;
@@ -744,5 +807,6 @@ mod tool_transport_tests {
         assert!(ContentPart::is_data_image("data:image/png;base64,AAAA"));
         assert!(!ContentPart::is_data_image("data:image/png,AAAA"));
         assert!(!ContentPart::is_data_image("data:text/plain;base64,AAAA"));
+
     }
 }

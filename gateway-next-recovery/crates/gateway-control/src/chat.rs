@@ -398,6 +398,10 @@ pub(crate) async fn execute_attributed(
             return Err(error);
         }
     };
+    // Members of a route group may carry a fast-mode preference (magpie
+    // Group.Fast / Group.Ultra); read it once, keyed by the planned targets.
+    let group_name = crate::routes::planned_group();
+    let tiers = crate::routes::plan_target_tiers(&state, group_name.as_deref())?;
     // Shared across candidates so the attempt ledger is one increasing sequence
     // per request, not one sequence per member.
     let mut attempt_position = 0u32;
@@ -452,7 +456,14 @@ pub(crate) async fn execute_attributed(
             }
         }
         let mut prepared = match prepare_target(&state, connection, model, &request).await {
-            Ok(prepared) => prepared,
+            Ok(mut prepared) => {
+                if let Some(tier) = tiers.get(&(prepared.connection.id.clone(), prepared.model.clone())) {
+                    if let Some(profile) = prepared.profile.as_mut() {
+                        profile.service_tier = tier.wire_tier();
+                    }
+                }
+                prepared
+            }
             Err(error) => {
                 // A member whose transport or credential cannot be resolved is a
                 // passed-over candidate like any other: the next one may work.

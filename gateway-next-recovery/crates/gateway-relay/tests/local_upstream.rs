@@ -1084,3 +1084,35 @@ async fn unsafe_request_field_maps_are_rejected_before_any_io() {
     }
     assert!(mock.requests().is_empty());
 }
+
+/// A group member's fast-mode preference is written as the body's
+/// `service_tier` (magpie Group.Fast = priority, Group.Ultra = ultrafast). A
+/// standard member sends no such field; the profile is the only source.
+#[tokio::test]
+async fn a_member_tier_reaches_the_wire_as_service_tier() {
+    let mock = MockUpstream::start().await;
+    let relay = OpenAiRelay::new().unwrap();
+    let source = mock.source(AuthKind::Bearer);
+
+    for (tier, expected) in [
+        (Some("priority"), Some("priority")),
+        (Some("ultrafast"), Some("ultrafast")),
+        (None, None),
+    ] {
+        let profile = TransportProfile {
+            service_tier: tier,
+            ..Default::default()
+        };
+        let response = relay
+            .send_with_profile(&source, &request("plain", false), Some("vendor-key"), &profile)
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let captured = mock.requests();
+        let last = captured.last().unwrap();
+        match expected {
+            Some(word) => assert_eq!(last.body["service_tier"], word),
+            None => assert!(last.body.get("service_tier").is_none()),
+        }
+    }
+}

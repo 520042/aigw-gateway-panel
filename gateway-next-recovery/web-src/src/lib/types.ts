@@ -674,6 +674,19 @@ export interface SkippedProvider { manifest: string; code: string }
 export interface ProviderList { providers: Provider[]; skipped: SkippedProvider[] }
 export interface ProviderGroupCount { group: ProviderGroup; count: number }
 
+/** A member's speed tier: `fast` sends `service_tier: priority`, `ultrafast`
+ *  sends `service_tier: ultrafast`, `standard` sends nothing (magpie
+ *  Group.Fast / Group.Ultra). */
+export type GroupMemberTier = 'standard' | 'fast' | 'ultrafast';
+
+/** One member the group sends in its vendor's fast mode. A member with no
+ *  entry is standard. */
+export interface RouteGroupTier {
+  source_id: string;
+  model: string;
+  tier: 'fast' | 'ultrafast';
+}
+
 export interface RouteGroupMember {
   source_id: string;
   model: string;
@@ -681,6 +694,8 @@ export interface RouteGroupMember {
   weight: number;
   /** False keeps the member in place but out of the planner's candidates. */
   enabled?: boolean;
+  /** Fast-mode tier of this member; absent means standard. */
+  tier?: GroupMemberTier;
 }
 
 /** How a group orders its members. `order` is the listed order. */
@@ -742,6 +757,8 @@ export interface RouteGroup {
   keys?: string[];
   /** Ordered turn rules; matching rules put their targets first. */
   rules?: GroupRule[];
+  /** Members sent in their vendor's fast mode (magpie Group.Fast / Group.Ultra). */
+  tiers?: RouteGroupTier[];
   /** Present on `free`: how many members are eligible right now. */
   eligible?: number;
   /** Present on `free`: the hard ceiling the collector respects. */

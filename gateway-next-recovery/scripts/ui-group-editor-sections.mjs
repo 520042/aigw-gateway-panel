@@ -151,6 +151,7 @@ const subs = [
   ['affinity', `${g} [data-testid="group-affinity"]`],
   ['patterns', `${g} [data-testid="group-patterns"]`],
   ['nested', `${g} [data-testid="group-nested"]`],
+  ['tiers', `${g} [data-testid="group-tiers"]`],
   ['accounts', `${g} [data-testid="group-accounts"]`],
   ['keys', `${g} [data-testid="group-keys"]`],
   ['rules', `${g} [data-testid="group-rules"]`],
