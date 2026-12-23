@@ -12,6 +12,18 @@
 
 ---
 
+## 2026-12-23（插件策略 seat 补 `pace` / `tokens`：与内置策略同源，闭 magpie 差距）
+
+- **为什么做**：magpie 差距巡检——`_refs_magpie/client.js` 里 `pace`/`usage` 这两路策略按 seat 的 `pace`（剩余额度每小时到最近到期）和 `tokens`（近期发出的 token）来排；本项目 `seat_json` 此前把 `pace`/`tokens` 恒写 `null`（注释「not tracked here」），插件策略拿不到与内置策略同一份数据，属于「数据同源」的残留缺口。`Seat` 上已有 `pace` 与 `used_weight`，只差给插件策略也加载。
+- **改了什么**：
+  - `crates/gateway-control/src/routes.rs::plan_group`：`plugin_strategy = is_plugin_strategy(strategy)`；`usage_map`（`usage_weights` 衰减窗口）在 `Strategy::Usage` 或插件策略时都加载；`pace` 在 `Strategy::Pace` 或插件策略时都读 `Allowance::pace_per_hour`。`speed_map` 仍只对 `fast` 加载（参考无 `speed` seat 字段）。
+  - `crates/gateway-control/src/strategies.rs::seat_json`：`"pace": seat.pace`、`"tokens": seat.used_weight`（原为 `Value::Null`）；头部注释同步（不再说 `pace`/`tokens` 缺席）。`null` 只在无读数/无流量时出现，语义仍是「未知而非 0」。
+  - 测试 `crates/gateway-control/tests/gateway_strategy.rs`：模块加 `byTokens`（按 `seats[i].tokens` 排序）、`byPace`（按 `seats[i].pace` 降序、未知最后）两个策略；新增 `a_plugin_strategy_reads_the_same_token_total_as_the_builtins`、`a_plugin_strategy_reads_the_same_pace_figure_as_the_builtin` 两条集成测试；插件列表断言 6→8。
+  - 差距文档 `gateway-next-vs-magpie-差距-2026-12-17.md` 2.7 增行「插件策略 seat 字段（pace / tokens）」并 P1 #7 备注补「已补」。
+- **证据**：`cargo test --workspace --offline`（`+stable-x86_64-pc-windows-msvc`，`CARGO_TARGET_DIR=D:/gw-target`，`NODE_OPTIONS=''`）全 workspace 0 失败；`gateway-control --lib` 204、`--test gateway_strategy` 9（+2 新增）、其余各 tests 全绿；`tsc --noEmit` 干净；`vitest run` 40 文件 309 全绿；`node scripts/contracts.mjs` PASS（114 路径 / 133 操作）；`vite`/cargo build OK。真机 18815（`%TEMP%/gw-ui-audit`）：换新构建后 `/api/v1/health` 200、`/api/v1/strategies` 200、`/api/v1/groups/free/plan` 200；`ui-audit 1440` 与 `390` 双端 PASS。
+- **环境坑**：本机 `CARGO_TARGET_DIR=D:/gw-target` 时，`gateway-provider-host.exe` 需在 `D:/gw-target/debug/`（`cargo build -p gateway-provider-host`）；测试进程查找的是 `target/debug/debug` 或 `target/debug` 的 host，缺失导致 `agent_config` 8 项 / `host_negatives` 2 项「host binary unavailable」——构建 host 到 `D:/gw-target/debug/` 后全绿。
+- **剩余（待确认）**：默认策略是否改 Quota first / 默认亲和是否改 auto（产品决策）；masking、Gemini 入口、账号组、分类器等大件；`speed` 是否也透给插件策略（参考无此 seat 字段，暂未加）。
+
 ## 2026-12-23（`turn` 会话亲和：轮内保持、用户再开口重新选路）
 
 - **为什么做**：magpie 亲和模式有 `auto/session/turn/off/strict`；本项目此前只有 `off/session/strict`。`turn` 与 `session` 同表（`group_affinity`），差别只在：请求是不是同一轮里的工具回传。

@@ -99,6 +99,20 @@ export const strategies = {
   // Reads its own option, the way `reserve/ceiling` reads `ceiling`.
   flagged: (pool, seats, options) =>
     options && options.reverse ? seats.map((_, index) => seats.length - 1 - index) : seats.map((_, index) => index),
+  // Orders by the seat's decayed token total (`tokens`) — the same figure the
+  // built-in `usage` reads. A member with no traffic (`null`) goes first.
+  byTokens: (pool, seats) =>
+    seats.map((_, index) => index).sort((a, b) => (seats[a].tokens || 0) - (seats[b].tokens || 0)),
+  // Orders by the seat's `pace` (allowance per hour to the next deadline),
+  // highest first; unknown (`null`) goes last.
+  byPace: (pool, seats) =>
+    seats.map((_, index) => index).sort((a, b) => {
+      const x = seats[a].pace, y = seats[b].pace;
+      if (x == null && y == null) return a - b;
+      if (x == null) return 1;
+      if (y == null) return -1;
+      return y - x;
+    }),
 };
 "#;
 
@@ -259,7 +273,7 @@ async fn a_gateway_module_strategy_orders_the_group_and_discovery_lists_it() {
     assert_eq!(status, StatusCode::OK, "{listing}");
     let plugins = listing["plugins"].as_array().unwrap();
     // Every declared strategy is listed; none is filtered by name.
-    assert_eq!(plugins.len(), 6, "{listing}");
+    assert_eq!(plugins.len(), 8, "{listing}");
     assert!(plugins
         .iter()
         .any(|entry| entry["id"] == "demo/reverse" && entry["package_id"] == "pkg_gw"));
@@ -497,4 +511,83 @@ async fn an_answer_that_is_not_a_permutation_is_refused() {
     assert_eq!(status, StatusCode::OK, "{planned}");
     assert_eq!(order(&planned), ["pc_a", "pc_b"]);
     assert!(planned["strategy_fallback"].is_string(), "{planned}");
+}
+
+/// A plugin strategy sees the same `tokens` figure the built-in `usage` reads:
+/// decayed tokens sent through the member lately. With a trace of traffic on
+/// `pc_b` and none on `pc_a`, `byTokens` puts `pc_a` (no traffic) first.
+#[tokio::test]
+async fn a_plugin_strategy_reads_the_same_token_total_as_the_builtins() {
+    if !ready() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let state = context(dir.path());
+    install(&state);
+    seed(&state, "a");
+    seed(&state, "b");
+    let now = gateway_domain::now_ms();
+    let usage = gateway_domain::Usage {
+        input_tokens: Some(300),
+        output_tokens: Some(200),
+        total_tokens: Some(500),
+        ..Default::default()
+    };
+    state
+        .store
+        .record(&gateway_domain::RequestRecord {
+            id: "r_tok".into(),
+            source_id: "pc_b".into(),
+            model: "m-b".into(),
+            key_id: None,
+            status: "success".into(),
+            status_code: 200,
+            error_code: None,
+            stream: false,
+            ttfb_ms: None,
+            duration_ms: 100,
+            usage,
+            purpose: None,
+            agent: None,
+            cost_usd: None,
+            created_at: now - 1_000,
+        })
+        .unwrap();
+    let mut saved = Value::Null;
+    group_with(&state, "demo/byTokens", &mut saved).await;
+    let (status, planned) = send(&state, "GET", "/api/v1/groups/auto/plan", Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{planned}");
+    assert_eq!(planned["strategy_fallback"], Value::Null, "{planned}");
+    assert_eq!(order(&planned), ["pc_a", "pc_b"], "{planned}");
+}
+
+/// The `pace` figure (allowance left per hour to the soonest deadline) reaches
+/// a plugin strategy too: a member with a reading and a deadline sorts ahead of
+/// one with no reading (unknown, never treated as zero).
+#[tokio::test]
+async fn a_plugin_strategy_reads_the_same_pace_figure_as_the_builtin() {
+    if !ready() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let state = context(dir.path());
+    install(&state);
+    seed(&state, "a");
+    seed(&state, "b");
+    // A reading on `pc_b` only: 20% used of a window resetting in an hour ->
+    // pace 0.8/h; `pc_a` has no reading at all (unknown).
+    let now = gateway_domain::now_ms();
+    let reading = gateway_control::allowance::parse_usage(
+        &json!({"windows": [{"name": "w", "used": 20, "resetsAt": now + 3_600_000}]}),
+        "test",
+        now,
+    );
+    state.allowances.put("pc_b", reading);
+    let mut saved = Value::Null;
+    group_with(&state, "demo/byPace", &mut saved).await;
+    let (status, planned) = send(&state, "GET", "/api/v1/groups/auto/plan", Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{planned}");
+    assert_eq!(planned["strategy_fallback"], Value::Null, "{planned}");
+    // Highest pace first; unknown (pc_a) last.
+    assert_eq!(order(&planned), ["pc_b", "pc_a"], "{planned}");
 }
