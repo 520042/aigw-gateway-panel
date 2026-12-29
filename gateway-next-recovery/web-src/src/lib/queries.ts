@@ -64,7 +64,16 @@ export const useAllowanceOutlook = () => useQuery({
 });
 
 export const useRequests = () => useQuery({ queryKey: queryKeys.requests, queryFn: ({ signal }) => api.requests(signal) });
-export const useOtlp = () => useQuery({ queryKey: queryKeys.otlp, queryFn: ({ signal }) => api.otlp(signal), refetchInterval: 5000 });
+export const useOtlp = () => {
+  const active = usePageVisible();
+  return useQuery({
+    queryKey: queryKeys.otlp,
+    queryFn: ({ signal }) => api.otlp(signal),
+    enabled: active,
+    refetchInterval: active ? 5000 : false,
+    refetchIntervalInBackground: false,
+  });
+};
 /** Aggregated traffic for the overview. Keyed by window so switching windows is
  *  a cache hit after the first visit, and stale windows are dropped by gc. */
 /**

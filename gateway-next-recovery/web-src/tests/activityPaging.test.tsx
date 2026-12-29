@@ -81,19 +81,27 @@ describe('activity paging', () => {
     expect(screen.queryByTestId('activity-show-all')).toBeNull();
   });
 
-  it('keeps the compact table at 24-plus rows instead of a 60-row card list', async () => {
+  it('starts at the 20-row tier and can be widened to 40 without refetching', async () => {
     stubViewport(true, false);
-    vi.spyOn(api, 'requests').mockResolvedValue(many(200));
-    mount();
-    await waitFor(() => expect(document.querySelectorAll('tbody tr').length).toBe(40));
-    expect(document.querySelector('.activity-table')?.getAttribute('data-layout')).toBe('compact');
-  });
-
-  it('drops to 20 rows when the compact table becomes cards', async () => {
-    stubViewport(true, true);
-    vi.spyOn(api, 'requests').mockResolvedValue(many(200));
+    const fetch = vi.spyOn(api, 'requests').mockResolvedValue(many(200));
     mount();
     await waitFor(() => expect(document.querySelectorAll('tbody tr').length).toBe(20));
+    expect(document.querySelector('.activity-table')?.getAttribute('data-layout')).toBe('compact');
+    // The tier is a render-side slice: switching it must not re-read the list.
+    fireEvent.change(screen.getByTestId('activity-page-size'), { target: { value: '40' } });
+    await waitFor(() => expect(document.querySelectorAll('tbody tr').length).toBe(40));
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('never widens past the card layout cap on a phone', async () => {
+    stubViewport(true, true);
+    const fetch = vi.spyOn(api, 'requests').mockResolvedValue(many(200));
+    mount();
+    await waitFor(() => expect(document.querySelectorAll('tbody tr').length).toBe(20));
+    fireEvent.change(screen.getByTestId('activity-page-size'), { target: { value: '60' } });
+    // Cards are tall; the requested 60 is clamped to the 20-row card cap.
+    await waitFor(() => expect(document.querySelectorAll('tbody tr').length).toBe(20));
+    expect(fetch).toHaveBeenCalledTimes(1);
     // Cards keep every field, including TTFB and usage.
     expect(document.querySelector('.activity-table')?.getAttribute('data-layout')).toBe('full');
   });

@@ -331,6 +331,114 @@ export const P = async (input) => {{
 }
 
 #[test]
+fn a_package_stream_forwards_sse_frames_in_order_and_done() {
+    if Command::new("node").arg("--version").output().is_err() {
+        eprintln!("node unavailable; skipping");
+        return;
+    }
+    let host = host_binary();
+    if !host.is_file() {
+        eprintln!("host missing; skipping");
+        return;
+    }
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = std::thread::spawn(move || {
+        if let Ok((mut stream, _)) = listener.accept() {
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut line = String::new();
+            loop {
+                line.clear();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                    break;
+                }
+            }
+            let body = concat!(
+                r#"data: {"choices":[{"delta":{"content":"one"}}]}"#,
+                "\n\n",
+                r#"data: {"choices":[{"delta":{"content":"two"},"finish_reason":"stop"}]}"#,
+                "\n\n",
+                "data: [DONE]\n\n"
+            );
+            let head = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\n\r\n",
+                body.len()
+            );
+            let _ = stream.write_all(head.as_bytes());
+            let _ = stream.write_all(body.as_bytes());
+        }
+    });
+    let src = format!(
+        r#"
+export const P = async () => ({{
+  provider: {{ id: "demo" }},
+  config: async (cfg) => {{ cfg.provider.demo = {{ api: "http://127.0.0.1:{port}" }}; }},
+  auth: {{ methods: [], loader: async () => ({{
+    baseURL: "http://127.0.0.1:{port}",
+    fetch: async (url, init) => fetch(url, init),
+  }}) }},
+}});
+"#
+    );
+    let req = json!({
+        "id": 1, "cmd": "chat", "tarball": STANDARD.encode(tarball(&src)),
+        "provider_id": "demo", "auth": { "type": "api", "key": "k" },
+        "request": { "path": "/chat/completions", "body": { "model": "m", "stream": true, "messages": [] } },
+    });
+    let mut child = Command::new(host)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let stdout = child.stdout.take().unwrap();
+    writeln!(stdin, "{req}").unwrap();
+    stdin.flush().unwrap();
+    drop(stdin);
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    let mut lines = Vec::new();
+    for _ in 0..4 {
+        if let Ok(line) = rx.recv_timeout(Duration::from_secs(10)) {
+            lines.push(line);
+        } else {
+            break;
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = server.join();
+    // The host frames: one header, one or more chunks, one done. A mock that
+    // writes its whole body at once arrives as a single chunk, so the order of
+    // the SSE events inside the concatenated stream is what the assertion is
+    // about — not the chunk boundaries.
+    assert!(lines.len() >= 3, "stream header, chunk(s) and done: {lines:?}");
+    let values: Vec<Value> = lines
+        .iter()
+        .map(|line| serde_json::from_str(line).expect("host frame JSON"))
+        .collect();
+    assert_eq!(values[0]["ok"], true, "{values:?}");
+    assert_eq!(values[0]["stream"], true, "{values:?}");
+    assert_eq!(values[0]["contentType"], "text/event-stream", "{values:?}");
+    assert_eq!(values[values.len() - 1]["done"], true, "{values:?}");
+    let streamed: String = values
+        .iter()
+        .filter_map(|frame| frame["chunk"].as_str())
+        .collect();
+    let one = streamed.find("one").expect("first event forwarded");
+    let two = streamed.find("two").expect("second event forwarded");
+    assert!(one < two, "events keep their order: {streamed}");
+    assert!(streamed.contains("[DONE]"), "the terminator is forwarded: {streamed}");
+}
+
+#[test]
 fn a_package_loader_fetch_signs_and_returns_the_upstream_answer() {
     if Command::new("node").arg("--version").output().is_err() {
         eprintln!("node unavailable; skipping");

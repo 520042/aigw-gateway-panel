@@ -31,7 +31,7 @@ export async function apiRequest(path: string, init: RequestInit = {}): Promise<
     const detail = object(object(data).error);
     throw new ApiError(response.status, typeof detail.code === 'string' ? detail.code : `HTTP_${response.status}`,
       typeof detail.request_id === 'string' ? detail.request_id : response.headers.get('X-Gateway-Request-Id') ?? '',
-      response.status === 401 ? 'authError' : 'httpError');
+      response.status === 401 ? 'authError' : response.status === 403 ? 'forbidden' : 'httpError');
   }
   return response;
 }

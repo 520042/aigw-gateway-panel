@@ -61,6 +61,11 @@ tbody tr:last-child td { border-bottom: 0; }
 .search-field svg { position: absolute; left: 10px; color: var(--accent-text); }
 .search-field input { padding-left: 34px; font-size: 12px; }
 .filter-bar > select { width: 150px; font-size: 12px; }
+/* Row cap control. It sits in the filter bar as a labelled group, so the
+   `.filter-bar > select` width rule above (which matches a bare select child)
+   has to be restated for the wrapped one. */
+.page-size-field { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.page-size-field > select { width: 72px; font-size: 12px; }
 .table-footer { padding-top: 14px; border-top: 1px solid var(--border); margin-top: 8px; }
 /* The history table has eight columns. With auto layout the status badge and
    the details button shrank below their own text at narrow desktop widths, so
@@ -161,6 +166,11 @@ tbody tr:last-child td { border-bottom: 0; }
   .filter-bar { flex-wrap: wrap; }
   .filter-bar .search-field { flex-basis: 100%; }
   .filter-bar > select { width: 100%; }
+  /* The row cap keeps its label beside a stretchy select rather than taking a
+     full-width row of its own: on a phone the table shows one card per row, so
+     the cap is a secondary control, not the primary one. */
+  .page-size-field { width: 100%; justify-content: space-between; }
+  .page-size-field > select { width: auto; flex: 1; margin-left: 8px; }
   .activity-table tbody > tr { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .activity-table td[data-column="created"],
   .activity-table td[data-column="actions"] { grid-column: 1 / -1; }

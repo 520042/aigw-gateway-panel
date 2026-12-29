@@ -501,6 +501,56 @@ async fn a_rejected_request_does_not_fan_out() {
 }
 
 #[tokio::test]
+async fn a_disabled_member_is_never_used_and_never_takes_the_call_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = context(dir.path());
+    let first = Mock::start(Behaviour::Answer).await;
+    let second = Mock::start(Behaviour::Answer).await;
+    seed(&state, "a", &first.base_url, "m");
+    seed(&state, "b", &second.base_url, "m");
+    // Turn member B off before the call, the way an operator disables it: the
+    // plan must not offer it, and the retry policy must not resurrect it.
+    state
+        .store
+        .update_provider_connection(
+            "pc_b",
+            &["chat".into(), "models".into()],
+            false,
+            None,
+            Some(&second.base_url),
+            true,
+            "disabled",
+            2,
+        )
+        .unwrap();
+    // A group naming the disabled member: the plan drops it rather than sending
+    // to it (a disabled connection is not a failover candidate either).
+    let (status, saved) = send(
+        &state,
+        "PUT",
+        "/api/v1/groups",
+        json!({"name":"auto","members":[
+            {"source_id":"pc_a","model":"m"},
+            {"source_id":"pc_b","model":"m"}
+        ]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{saved}");
+    let key = issue_key(&state);
+    let (status, body) = send_as(
+        &state,
+        Some(&key),
+        "POST",
+        "/v1/chat/completions",
+        json!({"model":"auto","messages":[{"role":"user","content":"hi"}]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(first.hits(), 1, "the enabled member served the call");
+    assert_eq!(second.hits(), 0, "the disabled member was never called");
+}
+
+#[tokio::test]
 async fn a_stream_that_dies_mid_answer_is_never_retried() {
     let dir = tempfile::tempdir().unwrap();
     let state = context(dir.path());
