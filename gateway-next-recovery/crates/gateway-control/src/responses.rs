@@ -50,14 +50,16 @@ pub async fn create(
     request: axum::extract::Request,
 ) -> Result<Response, ApiError> {
     let started = crate::reqlog::Stopwatch::start();
-    let key_id = request
+    let identity = request
         .extensions()
         .get::<crate::attribution::ClientIdentity>()
-        .map(|identity| identity.key_id.clone());
+        .cloned();
+    let key_id = identity.as_ref().map(|identity| identity.key_id.clone());
+    let key_name = identity.as_ref().map(|identity| identity.key_name.clone());
     let pinned_account = crate::magpie::AccountPin::read(request.headers())?;
     let labels = crate::attribution::RequestLabels::from_headers(request.headers());
     let hints = crate::plan_context::HeaderHints::read(request.headers());
-    let Json(raw) = Json::<Value>::from_request(request, &state)
+    let Json(mut raw) = Json::<Value>::from_request(request, &state)
         .await
         .map_err(|_| {
             let error = ApiError::new(400, "INVALID_CHAT_REQUEST");
@@ -72,6 +74,42 @@ pub async fn create(
             );
             error
         })?;
+    // Keep the Responses entry's original object for both hook layers. Hooks are
+    // protocol-aware, so they see `responses` and the caller's fields rather than
+    // an invented Chat-shaped body. Middleware changes happen before typed
+    // conversion and therefore can still reroute by changing `model`.
+    let hook_ctx = crate::hooks::request_context(
+        "responses",
+        ROUTE,
+        &raw,
+        key_id.as_deref(),
+        key_name.as_deref(),
+        labels.agent.as_deref(),
+    );
+    let hook_failed = crate::hooks::on_request(&state, &hook_ctx, &mut raw).failed;
+    let middleware_ctx = crate::hooks::request_context(
+        "responses",
+        ROUTE,
+        &raw,
+        key_id.as_deref(),
+        key_name.as_deref(),
+        labels.agent.as_deref(),
+    );
+    if let Some((status, message)) =
+        crate::middleware::on_request(&state, &middleware_ctx, &mut raw).rejected
+    {
+        let error = ApiError::new(status, "MIDDLEWARE_REJECTED").detail(&message);
+        crate::reqlog::emit_rejected(
+            &error.body.error.request_id,
+            ROUTE,
+            "POST",
+            &error,
+            started.elapsed_ms(),
+            key_id.as_deref(),
+            None,
+        );
+        return Err(error);
+    }
     let raw_for_plan = raw.clone();
     let call: ResponsesRequest = serde_json::from_value(raw).map_err(|_| {
         let error = ApiError::new(400, "UNSUPPORTED_PROTOCOL_FIELD");
@@ -112,10 +150,9 @@ pub async fn create(
         pinned_account,
         crate::chat::EntryContext {
             route: ROUTE,
-            // Request hooks are wired on the Chat and Messages entries; the
-            // Responses body is translated, so a hook would see a shape the
-            // caller never sent.
-            hook_failed: false,
+            // The request hooks above saw the caller's Responses object and may
+            // have changed its model before canonical translation.
+            hook_failed,
             labels,
             plan,
         },

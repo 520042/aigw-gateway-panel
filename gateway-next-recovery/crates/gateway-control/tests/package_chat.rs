@@ -404,12 +404,27 @@ export const P = async () => ({{
             }
         }
     });
-    let mut lines = Vec::new();
-    for _ in 0..4 {
-        if let Ok(line) = rx.recv_timeout(Duration::from_secs(10)) {
-            lines.push(line);
-        } else {
+    let mut lines: Vec<String> = Vec::new();
+    let mut saw_done = false;
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    // Read frame by frame until the host says done: one chunk per frame, and the
+    // check is made on the frame just received rather than by rescanning.
+    while lines.len() < 64 && !saw_done {
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() {
             break;
+        }
+        match rx.recv_timeout(remaining) {
+            Ok(line) => {
+                saw_done = serde_json::from_str::<Value>(&line)
+                    .ok()
+                    .and_then(|value| value.get("done").and_then(Value::as_bool))
+                    .unwrap_or(false);
+                lines.push(line);
+            }
+            // Deadline reached, or the host stopped writing without a terminal
+            // frame: either way the assertion below reports what arrived.
+            Err(_) => break,
         }
     }
     let _ = child.kill();
@@ -419,6 +434,7 @@ export const P = async () => ({{
     // writes its whole body at once arrives as a single chunk, so the order of
     // the SSE events inside the concatenated stream is what the assertion is
     // about — not the chunk boundaries.
+    assert!(saw_done, "the host never sent a terminal frame: {lines:?}");
     assert!(lines.len() >= 3, "stream header, chunk(s) and done: {lines:?}");
     let values: Vec<Value> = lines
         .iter()
@@ -436,6 +452,157 @@ export const P = async () => ({{
     let two = streamed.find("two").expect("second event forwarded");
     assert!(one < two, "events keep their order: {streamed}");
     assert!(streamed.contains("[DONE]"), "the terminator is forwarded: {streamed}");
+}
+
+/// What a direct host run can prove about a vanished downstream.
+///
+/// The real HTTP disconnect belongs to the gateway: when the client goes away
+/// the frame receiver is dropped, `package_chat`'s pump stops and it kills the
+/// host. Here the host's own stdout is the only downstream, so the claim is
+/// narrower and checkable: frames keep arriving from the upstream, and once the
+/// pipe is closed the host must stop instead of pumping into nothing, releasing
+/// the upstream connection — the mock reads EOF, it never closes first.
+///
+/// An exit code alone would be a false positive (a broken pipe can also end a
+/// host that did nothing wrong), so the assertion is the EOF the mock observes.
+#[test]
+fn a_package_stream_stops_when_its_downstream_pipe_is_gone() {
+    if Command::new("node").arg("--version").output().is_err() {
+        eprintln!("node unavailable; skipping");
+        return;
+    }
+    let host = host_binary();
+    if !host.is_file() {
+        eprintln!("host missing; skipping");
+        return;
+    }
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (outcome_tx, outcome_rx) = mpsc::channel::<&'static str>();
+    let server = std::thread::spawn(move || {
+        let outcome = serve_stream_and_watch_for_eof(listener);
+        let _ = outcome_tx.send(outcome);
+    });
+    let src = format!(
+        r#"
+export const P = async () => ({{
+  provider: {{ id: "demo" }},
+  config: async (cfg) => {{ cfg.provider.demo = {{ api: "http://127.0.0.1:{port}" }}; }},
+  auth: {{ methods: [], loader: async () => ({{
+    baseURL: "http://127.0.0.1:{port}",
+    fetch: async (url, init) => fetch(url, init),
+  }}) }},
+}});
+"#
+    );
+    let req = json!({
+        "id": 1, "cmd": "chat", "tarball": STANDARD.encode(tarball(&src)),
+        "provider_id": "demo", "auth": { "type": "api", "key": "k" },
+        "request": { "path": "/chat/completions", "body": { "model": "m", "stream": true, "messages": [] } },
+    });
+    let mut child = Command::new(host)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let stdout = child.stdout.take().unwrap();
+    writeln!(stdin, "{req}").unwrap();
+    stdin.flush().unwrap();
+    drop(stdin);
+    let mut reader = BufReader::new(stdout);
+    let mut header = String::new();
+    reader.read_line(&mut header).expect("host emits a header");
+    assert!(header.contains("\"stream\":true"), "{header}");
+    let mut first = String::new();
+    let read = reader.read_line(&mut first).expect("first frame");
+    assert!(read > 0, "the client received the first frame");
+    assert!(first.contains("tick0"), "{first}");
+    // Downstream disappears here. Later frames have nowhere to go, so a host
+    // that kept pumping would keep the upstream socket open.
+    drop(reader);
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(12);
+    let mut exit = None;
+    while std::time::Instant::now() < deadline {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                exit = Some(status);
+                break;
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+            Err(_) => break,
+        }
+    }
+    let outcome = outcome_rx.recv_timeout(Duration::from_secs(10));
+    if exit.is_none() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    let _ = server.join();
+
+    assert_eq!(
+        outcome.ok(),
+        Some("peer-closed"),
+        "the upstream connection must be released once the downstream is gone \
+         (host exit: {exit:?})"
+    );
+    let status = exit.expect("the host stops writing into a closed pipe");
+    assert!(
+        !status.success(),
+        "a broken downstream pipe is not a clean finish: {status}"
+    );
+}
+
+/// Serve one SSE answer, frame by frame, and report how the peer ended.
+///
+/// Frames keep coming so a host that is still running has to write into the
+/// closed pipe. Every iteration also probes the socket: only the peer closing
+/// produces a zero-length read, and a read timeout means the connection is
+/// still open.
+fn serve_stream_and_watch_for_eof(listener: std::net::TcpListener) -> &'static str {
+    let Ok((mut stream, _)) = listener.accept() else {
+        return "no-connection";
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(150)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(1)));
+    let mut headers = BufReader::new(stream.try_clone().unwrap());
+    let mut line = String::new();
+    loop {
+        line.clear();
+        if headers.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+            break;
+        }
+    }
+    if stream
+        .write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\r\n")
+        .is_err()
+    {
+        return "header-failed";
+    }
+    for index in 0..20 {
+        let frame = format!(
+            "data: {{\"choices\":[{{\"delta\":{{\"content\":\"tick{index}\"}}}}]}}\n\n"
+        );
+        if stream.write_all(frame.as_bytes()).is_err() {
+            return "write-failed";
+        }
+        let mut probe = [0u8; 64];
+        match std::io::Read::read(&mut stream, &mut probe) {
+            // Only the peer closing produces a zero-length read; a read timeout
+            // means the connection is still open.
+            Ok(0) => return "peer-closed",
+            Ok(_) => {}
+            Err(error) => {
+                let kind = error.kind();
+                if kind != std::io::ErrorKind::WouldBlock && kind != std::io::ErrorKind::TimedOut {
+                    return "peer-closed";
+                }
+            }
+        }
+    }
+    "still-open"
 }
 
 #[test]
