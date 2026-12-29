@@ -708,6 +708,13 @@ fn node_runner(
         .ok_or_else(|| anyhow!("node runtime lacks the permission model (Node 22.13+ required)"))?;
     let mut command = std::process::Command::new(node);
     command.arg(flag);
+    // The runner executes untrusted package code under Node's permission model.
+    // An inherited `NODE_OPTIONS` defeats that: a preload such as
+    // `--require=/some/shim.cjs` is itself an unlisted read, so every run dies
+    // with "hook runner invalid JSON", and a preload that *does* resolve runs
+    // outside the allowlist the model was supposed to enforce. The child starts
+    // with a clean environment instead.
+    command.env_remove("NODE_OPTIONS");
     for path in reads {
         command.arg(format!("--allow-fs-read={}", path.display()));
     }
@@ -729,7 +736,9 @@ fn net_flag(node: &str) -> Option<&'static str> {
     *FLAG.get_or_init(|| {
         let flag = permission_flag(node)?;
         let ok = std::process::Command::new(node)
+            .env_remove("NODE_OPTIONS")
             .arg(flag)
+            .arg("--allow-fs-read=*")
             .arg("--allow-net")
             .arg("--eval")
             .arg("0")
@@ -749,8 +758,16 @@ fn permission_flag(node: &str) -> Option<&'static str> {
     static FLAG: OnceLock<Option<&'static str>> = OnceLock::new();
     *FLAG.get_or_init(|| {
         for flag in ["--permission", "--experimental-permission"] {
+            // The probe must be allowed to read its own `--eval` script. Under
+            // the permission model a bare `--eval` is denied fs reads and exits
+            // non-zero, which would report every capable Node as unsupported and
+            // turn every package call into a hard failure. `--allow-fs-read=*`
+            // widens this probe only; the real command below sets its own,
+            // narrower read list.
             let ok = std::process::Command::new(node)
+                .env_remove("NODE_OPTIONS")
                 .arg(flag)
+                .arg("--allow-fs-read=*")
                 .arg("--eval")
                 .arg("0")
                 .stdin(std::process::Stdio::null())
@@ -1212,13 +1229,40 @@ fn hook_request(request: &Json) -> Result<Json> {
         .arg(&input_file)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
         .spawn()
         .map_err(|_| anyhow!("node runtime unavailable"))?;
     let stdout = child
         .stdout
         .take()
         .ok_or_else(|| anyhow!("node stdout unavailable"))?;
+    // A hook that fails before printing anything used to surface as a bare
+    // "hook runner invalid JSON", which hid the real cause (a denied read, a
+    // missing entry point). Keep the runner's stderr, bounded, so the error
+    // names what actually happened.
+    let stderr = child.stderr.take();
+    let (etx, erx) = std::sync::mpsc::channel::<String>();
+    std::thread::spawn(move || {
+        let mut text = String::new();
+        if let Some(stderr) = stderr {
+            let mut reader = std::io::BufReader::new(stderr);
+            let mut buf = [0u8; 4096];
+            let mut total = 0usize;
+            loop {
+                match std::io::Read::read(&mut reader, &mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(read) => {
+                        total += read;
+                        if total > 8192 {
+                            break;
+                        }
+                        text.push_str(&String::from_utf8_lossy(&buf[..read]));
+                    }
+                }
+            }
+        }
+        let _ = etx.send(text);
+    });
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let mut line = String::new();
@@ -1237,8 +1281,22 @@ fn hook_request(request: &Json) -> Result<Json> {
     let _ = child.kill();
     let _ = child.wait();
     cleanup(&[&script, &input_file], &dir);
-    let value: Json =
-        serde_json::from_str(line.trim()).map_err(|_| anyhow!("hook runner invalid JSON"))?;
+    let said = erx
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .unwrap_or_default();
+    let hint = said
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("")
+        .to_owned();
+    let value: Json = serde_json::from_str(line.trim()).map_err(|_| {
+        if hint.is_empty() {
+            anyhow!("hook runner invalid JSON")
+        } else {
+            anyhow!("hook runner invalid JSON: {hint}")
+        }
+    })?;
     if value.get("ok").and_then(Json::as_bool) != Some(true) {
         return Err(anyhow!(
             "{}",

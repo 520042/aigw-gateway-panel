@@ -152,6 +152,29 @@ async fn send(
     (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
 }
 
+/// Same as `send`, plus a client key: the `/v1/*` client entries require one
+/// once any key exists, and the Anthropic entry is only reachable there.
+async fn send_keyed(
+    state: &GatewayContext,
+    key: &str,
+    method: &str,
+    uri: &str,
+    body: Value,
+) -> (StatusCode, Value) {
+    let request = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("host", "localhost")
+        .header("authorization", format!("Bearer {key}"))
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    let response = router(state.clone()).oneshot(request).await.unwrap();
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 1 << 20).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
 #[tokio::test]
 async fn a_group_member_tier_reaches_the_wire_and_survives_round_trips() {
     let dir = tempfile::tempdir().unwrap();
@@ -322,4 +345,80 @@ async fn a_bad_tier_or_a_non_member_is_refused_and_an_omitted_tier_is_kept() {
         saved["tiers"],
         json!([{"source_id": "pc_a", "model": "m", "tier": "fast"}])
     );
+}
+
+/// A group's tier belongs to the request that resolved that group.
+///
+/// Three entries run at the same time: the group name (`mine`, whose member is
+/// Fast), an explicit `m@pc_a` on the Chat entry, and the same explicit target
+/// on the Anthropic entry. Only the group request may carry `service_tier`; if
+/// the group identity were kept outside the request, the explicit calls would
+/// pick it up and be sent at the group's fast tier.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_group_tier_never_leaks_into_a_concurrent_explicit_request() {
+    const ROUNDS: usize = 12;
+    let dir = tempfile::tempdir().unwrap();
+    let state = context(dir.path());
+    let (base, bodies) = mock_upstream().await;
+    seed_at(&state, "a", &base);
+    let key = state.store.create_key("tiers").unwrap().1;
+
+    let (status, saved) = send(
+        &state,
+        "PUT",
+        "/api/v1/groups",
+        json!({
+            "name": "mine",
+            "members": [{"source_id": "pc_a", "model": "m"}],
+            "tiers": [{"source_id": "pc_a", "model": "m", "tier": "fast"}],
+            "strategy": "order"
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{saved}");
+
+    for round in 0..ROUNDS {
+        let through_the_group = send_keyed(
+            &state,
+            &key,
+            "POST",
+            "/v1/chat/completions",
+            json!({"model": "mine", "messages": [{"role": "user", "content": "hi"}]}),
+        );
+        let explicit_chat = send_keyed(
+            &state,
+            &key,
+            "POST",
+            "/v1/chat/completions",
+            json!({"model": "m@pc_a", "messages": [{"role": "user", "content": "hi"}]}),
+        );
+        let explicit_messages = send_keyed(
+            &state,
+            &key,
+            "POST",
+            "/v1/messages",
+            json!({
+                "model": "m@pc_a",
+                "max_tokens": 16,
+                "messages": [{"role": "user", "content": "hi"}]
+            }),
+        );
+        let (group, chat, messages) =
+            tokio::join!(through_the_group, explicit_chat, explicit_messages);
+        assert_eq!(group.0, StatusCode::OK, "round {round}: {}", group.1);
+        assert_eq!(chat.0, StatusCode::OK, "round {round}: {}", chat.1);
+        assert_eq!(messages.0, StatusCode::OK, "round {round}: {}", messages.1);
+    }
+
+    let seen = bodies.lock().unwrap();
+    assert_eq!(seen.len(), ROUNDS * 3);
+    let tiered: Vec<&Value> = seen
+        .iter()
+        .filter(|body| body.get("service_tier").is_some())
+        .collect();
+    // Exactly one of each round's three calls went through the group.
+    assert_eq!(tiered.len(), ROUNDS);
+    for body in tiered {
+        assert_eq!(body["service_tier"], "priority");
+    }
 }

@@ -382,14 +382,14 @@ pub(crate) async fn execute_attributed(
     // list, because an attempt that fails before any byte was forwarded may move
     // to the next candidate.
     let mut skips = Vec::new();
-    let targets = match crate::routes::plan_targets(
+    let planned = match crate::routes::plan_targets(
         &state,
         &request.model,
         &mut skips,
         &plan,
         pinned_account.as_ref(),
     ) {
-        Ok(targets) => targets,
+        Ok(planned) => planned,
         Err(error) => {
             // The selection still says which configured members it refused; a
             // request that never left the gateway is exactly where that trace is
@@ -400,7 +400,10 @@ pub(crate) async fn execute_attributed(
     };
     // Members of a route group may carry a fast-mode preference (magpie
     // Group.Fast / Group.Ultra); read it once, keyed by the planned targets.
-    let group_name = crate::routes::planned_group();
+    // The group name is part of this request's plan: it is never read back from
+    // worker-local state, so a concurrent request on the same worker (or another
+    // entry protocol reusing this loop) cannot contribute its group.
+    let (targets, group_name) = (planned.targets, planned.group);
     let tiers = crate::routes::plan_target_tiers(&state, group_name.as_deref())?;
     // Shared across candidates so the attempt ledger is one increasing sequence
     // per request, not one sequence per member.
