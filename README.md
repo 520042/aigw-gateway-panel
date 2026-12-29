@@ -3,11 +3,20 @@
 把散落在各处的 AI 额度（官方 API、客户端订阅、网页版逆向、公益中转站）
 统一收进一个本地进程，对外只暴露**一个 OpenAI / Anthropic 双协议端点**。
 
-> **主线 = [`aigw2/`](aigw2/)**（Rust workspace，8 crates + 158 份声明式接入源）。
-> 单个二进制，前端内嵌，无 Node / Python / 外部网关依赖。
+> **主线 = [`gateway-next-recovery/`](gateway-next-recovery/)**（Rust workspace，10 crates + React 控制台，分支 `newpanel`）。
+> 单个二进制、前端内嵌；新功能只在这一代加。
+>
+> **上一代 = [`aigw2/`](aigw2/)**（Rust workspace，8 crates + 159 份声明式接入源）——
+> 2026-11-14 起冻结，仍可构建运行，作为声明式接入的参照保留。
 >
 > 历史实现在 [`legacy/`](legacy/)（Python 版、第一代 Rust 版、CLIProxyAPI 集成）
 > —— **只读归档，保留 git 历史与取回方式**，不参与构建。
+>
+> ⚠️ **注意**：本 README 余下章节（构建命令 `-p aigw`、`AIGW_*` 环境变量、数据目录、特性清单、仓库结构中的 crate 明细）
+> 描述的仍是 **aigw2**。主项目的构建、接口与运维说明见
+> [`gateway-next-recovery/README.md`](gateway-next-recovery/README.md)、
+> [`ARCHITECTURE.md`](gateway-next-recovery/ARCHITECTURE.md)、
+> [`OPERATIONS.md`](gateway-next-recovery/OPERATIONS.md)。
 
 ---
 
@@ -155,7 +164,7 @@ model    = 模型名 | 模型名@平台ID | combo:xxx
 
 ### 核心能力
 
-- 🔐 **多源账号池** —— 158 份声明式接入（官方 API / 客户端订阅 / 网页版 / 公益站）
+- 🔐 **多源账号池** —— 159 份声明式接入（官方 API / 客户端订阅 / 网页版 / 公益站）
 - 🔄 **统一双协议端点** —— OpenAI + Anthropic，客户端只填一个地址
 - 🧠 **号池治理六件套** —— 租约 / 冷却 / WAF 隔离 / RecentPick / 半开 / forget
 - 📉 **失败换号** —— 只在账号自身类错误（401/403/429/402/5xx）上换号
@@ -185,7 +194,20 @@ model    = 模型名 | 模型名@平台ID | combo:xxx
 
 ```
 .
-├── aigw2/                     ★ 主线（Rust workspace）
+├── gateway-next-recovery/     ★ 主线（Rust 10 crates + React 控制台 web-src + scripts）
+│   ├── crates/
+│   │   ├── gateway-domain/        领域模型（CanonicalRequest / Connection / Usage）
+│   │   ├── gateway-relay/         出站 HTTP · 平台适配器 · SSE
+│   │   ├── gateway-storage/       SQLite：连接 / 路由组 / 密钥 / 请求 / 额度（47 个只追加迁移）
+│   │   ├── gateway-control/       axum 路由（114 条）· 选路 · 中间件 · 可观测
+│   │   ├── gateway-credentials/   Vault（DPAPI / AES-256-GCM）
+│   │   ├── gateway-plugin-api/、gateway-plugin-registry/   插件清单与平台目录
+│   │   ├── gateway-provider-host/ Node 隔离子进程宿主
+│   │   ├── gateway-contracts/     对外 DTO
+│   │   └── gatewayd/              二进制入口（rust-embed 内嵌前端）
+│   ├── web-src/               控制台源码（React + Vite）
+│   └── scripts/               构建 / 契约 / UI 审计 / 平台集成探针
+├── aigw2/                     上一代（冻结，Rust workspace）
 │   ├── crates/
 │   │   ├── aigw-core/         错误分类 · 跨平台目录
 │   │   ├── aigw-crypto/       请求签名（glm/codearts/loomy/qoder/zcode/officeace）
@@ -195,7 +217,7 @@ model    = 模型名 | 模型名@平台ID | combo:xxx
 │   │   ├── aigw-relay/        出站 HTTP · 平台适配器 · 登录链路
 │   │   ├── aigw-server/       axum 路由 · 门禁 · 协议转换 · 内嵌前端
 │   │   └── aigw/              二进制入口（CLI/装配/安装器/doctor）
-│   ├── providers/             158 份声明式接入源（*.toml）
+│   ├── providers/             159 份声明式接入源（*.toml）
 │   ├── web/                   单页前端（rust-embed 编译期内嵌）
 │   └── README.md              ★ 部署 / 环境变量 / 排障
 ├── legacy/                    🗄 归档（只读，git 历史完整）
