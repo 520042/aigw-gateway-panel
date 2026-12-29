@@ -28,6 +28,8 @@ export const zh: Dictionary = {
   error: '操作未完成',   networkError: '网络不可用，请检查网关后重试。',
   unexpectedResponse: '网关返回了非预期的响应。',   authError: '需要管理员令牌，或当前令牌已失效。',
   httpError: '请求失败（HTTP {status}）。',   errorCode: '错误代码',
+  // 无权限与「失败了可以再试」不是一件事：403 时刷新多少次都不会变，所以文案要说清是权限不够。
+  forbidden: '没有权限执行这个操作（HTTP {status}）。当前管理员令牌不被允许做这件事，换一个有权限的令牌或让管理员放开后再试。',
   adminToken: '管理员令牌',  authTitle: '连接到网关',
   authDesc: '此网关需要管理员令牌，仅通过 X-Gateway-Admin 请求头发送到当前站点。',
   authTokenHint: '令牌即网关启动时设置的 GATEWAY_ADMIN_TOKEN（至少 24 字符）。用 scripts/preview.ps1 启动时，它会在终端打印一次临时令牌。',
@@ -542,7 +544,7 @@ export const zh: Dictionary = {
   keySecurity: '此提示打开期间，令牌仅保留在内存中。请将其用作 /v1 的 Bearer 凭证，不要用作管理员令牌。',
   filterActivity: '搜索请求 ID、模型或上游',   allStatuses: '全部状态', noMatches: '没有匹配的请求',
   clearFilter: '清除筛选',   streamMode: 'SSE', jsonMode: 'JSON', httpStatus: 'HTTP',
-  activityExportCsv: '导出 CSV', activityExportCsvHint: '下载完整请求记录（CSV，全部保留记录，不限于页面显示的前 200 条）',
+  activityExportCsv: '导出 CSV', activityExportCsvHint: '下载完整请求记录（CSV，全部保留记录，不限于页面显示的前 200 条）', activityRows: '显示条数',
   outputSpeed: '速度',
   outputSpeedHint: '输出 token ÷（耗时 − 首 token 时间）；缺计数或首 token 时间时显示 —',
   occupancyOutputSpeed: '输出速度',

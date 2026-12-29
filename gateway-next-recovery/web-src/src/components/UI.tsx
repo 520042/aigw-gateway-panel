@@ -19,9 +19,13 @@ export function ErrorNotice({ error, retry }: { error: unknown; retry?: () => vo
   const { t, language } = usePreferences();
   const apiError = error instanceof ApiError ? error : null;
   const detail = apiError ? describeErrorCode(apiError.code, language) ?? t(apiError.kind, { status: apiError.status }) : t('error');
+  // A 403 is an answer, not a hiccup: the same token will be refused again, so a
+  // retry button would only invite the operator to re-ask the same question. The
+  // reason is still shown inline, next to the block that failed.
+  const canRetry = Boolean(retry) && apiError?.status !== 403;
   return <div role="alert" className="notice notice-error"><AlertCircle size={17} /><div><strong>{detail}</strong>
     {apiError && <div className="error-meta"><code>{sanitize(apiError.code)}</code>{apiError.requestId && <span>{t('requestId')}: <code>{sanitize(apiError.requestId)}</code></span>}</div>}
-  </div>{retry && <button className="button button-small" onClick={retry}>{t('retry')}</button>}</div>;
+  </div>{canRetry && <button className="button button-small" onClick={retry}>{t('retry')}</button>}</div>;
 }
 export function SuccessNotice({ children }: { children: ReactNode }) {
   return <div role="status" className="notice notice-success"><CheckCircle2 size={17} /><span>{children}</span></div>;

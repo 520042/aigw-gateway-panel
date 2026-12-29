@@ -305,6 +305,9 @@ export function ConnectionModelsAndGroups() {
     </div>
 
     {notice && <p className="notice" role="status" data-testid="group-notice">{notice}</p>}
+    {/* The catalogue is the union of these connections, so a failed read has to
+        be stated once at the top rather than showing an empty model list. */}
+    {connections.error && <ErrorNotice error={connections.error} retry={() => { void connections.refetch(); }} />}
     {save.error && <ErrorNotice error={save.error} />}
     {remove.error && <ErrorNotice error={remove.error} />}
 
@@ -421,7 +424,11 @@ export function ConnectionModelsAndGroups() {
           </article>)}
         </div>}
 
-        {groups.isPending ? <Loading /> : <>
+        {/* A failed group read is not an empty group list: without this branch
+            the page told the operator they had no routing groups when the
+            answer had simply not arrived. */}
+        {groups.error ? <ErrorNotice error={groups.error} retry={() => { void groups.refetch(); }} />
+          : groups.isPending ? <Loading /> : <>
           {(autoGroups.length > 0 || found.data !== undefined) && <section className="group-section" data-testid="group-section-auto">
             <div className="group-section-head">
               <h3>{t('groupsAutoTitle')}</h3>

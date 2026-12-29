@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { usePageVisible } from '../components/PageVisibility';
 import { adminToken } from './auth';
 
 /** One running request, as the gateway reports it. */
@@ -115,6 +116,8 @@ export function useRequestStream(enabled: boolean): {
   receivedAt: number;
   stops: number;
 } {
+  const pageVisible = usePageVisible();
+  const active = enabled && pageVisible;
   const [state, setState] = useState<StreamState>('off');
   const [snapshot, setSnapshot] = useState<ProgressSnapshot | null>(null);
   const [receivedAt, setReceivedAt] = useState(0);
@@ -131,6 +134,12 @@ export function useRequestStream(enabled: boolean): {
       setState('off');
       setSnapshot(null);
       setReceivedAt(0);
+      return;
+    }
+    // Keep the last snapshot for a smooth return, but never hold an SSE request
+    // while this route or the browser tab is hidden.
+    if (!active) {
+      setState('off');
       return;
     }
     const controller = new AbortController();
@@ -166,7 +175,7 @@ export function useRequestStream(enabled: boolean): {
       controller.abort();
       setState('off');
     };
-  }, [enabled, noteDown]);
+  }, [enabled, active, noteDown]);
 
   return { state, snapshot, receivedAt, stops };
 }
