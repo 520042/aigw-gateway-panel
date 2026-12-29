@@ -770,14 +770,14 @@ async fn forward(
         return Err(ApiError::new(400, "INVALID_CHAT_REQUEST").request(&request_id));
     }
     let mut skips = Vec::new();
-    let targets = match crate::routes::plan_targets(
+    let planned = match crate::routes::plan_targets(
         &state,
         &request.model,
         &mut skips,
         &plan,
         pinned_account.as_ref(),
     ) {
-        Ok(targets) => targets,
+        Ok(planned) => planned,
         Err(error) => {
             crate::routes::record_skips(&state, &request_id, &skips);
             emit_entry_rejection(
@@ -798,8 +798,10 @@ async fn forward(
     let mut last: Option<crate::execution::FailedAttempt> = None;
     let mut last_target: (String, String, bool) = (String::new(), String::new(), false);
     // Members of a route group may carry a fast-mode preference (magpie
-    // Group.Fast / Group.Ultra); read it once, keyed by the planned targets.
-    let group_name = crate::routes::planned_group();
+    // Group.Fast / Group.Ultra). The group name comes from this request's own
+    // plan, never from worker-local state, so two entries running side by side
+    // cannot read each other's group.
+    let (targets, group_name) = (planned.targets, planned.group);
     let tiers = crate::routes::plan_target_tiers(&state, group_name.as_deref())?;
     for (connection, model) in targets {
         let source_id = connection.id.clone();

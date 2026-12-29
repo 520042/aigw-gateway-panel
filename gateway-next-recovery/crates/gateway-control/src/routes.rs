@@ -246,19 +246,14 @@ pub(crate) fn record_skips(state: &GatewayContext, request_id: &str, skips: &[Sk
 /// may walk when an attempt fails before any bytes reached the client — it never
 /// grows beyond what the operator configured, and the order is exactly the order
 /// the console previews.
-thread_local! {
-    /// The route group the last `plan_targets` call resolved to, when it
-    /// resolved to one. Read by `plan_target_tiers` to attach the group's
-    /// fast-mode set to each target; cleared on every `plan_targets` call so a
-    /// previous request can never leak a name into the next one.
-    static GROUP_FOR_TARGET: std::cell::RefCell<Option<String>> =
-        const { std::cell::RefCell::new(None) };
-}
-
-/// The route group the most recent `plan_targets` on this worker resolved to.
-/// `None` for an explicit pin, an alias, or a direct model match.
-pub(crate) fn planned_group() -> Option<String> {
-    GROUP_FOR_TARGET.with(|cell| cell.borrow().clone())
+/// The request-scoped result of route planning. The group identity travels with
+/// the candidates instead of being stored in thread-local state, so concurrent
+/// requests and different protocol entry points cannot observe one another's
+/// route metadata.
+#[derive(Debug)]
+pub(crate) struct PlannedTargets {
+    pub(crate) targets: Vec<(gateway_domain::ProviderConnection, String)>,
+    pub(crate) group: Option<String>,
 }
 
 /// For each planned target, the member tier the group declared for it: a
@@ -292,7 +287,7 @@ pub(crate) fn plan_targets(
     skips: &mut Vec<SkipNote>,
     ctx: &crate::plan_context::PlanContext,
     pin: Option<&crate::magpie::AccountPin>,
-) -> Result<Vec<(gateway_domain::ProviderConnection, String)>, ApiError> {
+) -> Result<PlannedTargets, ApiError> {
     // ---- 1. explicit destination -----------------------------------------
     // The explicit form is `model@pc_...`. A model id may itself contain `@`
     // (Cloudflare's `@cf/meta/...`), so only a suffix that names a connection —
@@ -304,7 +299,10 @@ pub(crate) fn plan_targets(
             if pin.is_some_and(|pin| !pin.matches(&target.0)) {
                 return Err(crate::magpie::AccountPin::unavailable());
             }
-            return Ok(vec![target]);
+            return Ok(PlannedTargets {
+                targets: vec![target],
+                group: None,
+            });
         }
         if destination.starts_with("src_") {
             return Err(crate::retirement::legacy_target_error());
@@ -320,7 +318,10 @@ pub(crate) fn plan_targets(
         .model_route(requested)
         .map_err(ApiError::storage)?
     {
-        return plan_route_target(state, &route, skips, pin);
+        return Ok(PlannedTargets {
+            targets: plan_route_target(state, &route, skips, pin)?,
+            group: None,
+        });
     }
 
     // ---- 2b. route group ------------------------------------------------
@@ -330,8 +331,10 @@ pub(crate) fn plan_targets(
     // reverse. The save path also refuses a name that collides, so this ordering
     // is a second line of defence rather than the only one.
     if let Some(group) = plan_group_targets(state, requested, skips, ctx, pin)? {
-        GROUP_FOR_TARGET.with(|cell| *cell.borrow_mut() = Some(requested.to_owned()));
-        return Ok(group);
+        return Ok(PlannedTargets {
+            targets: group,
+            group: Some(requested.to_owned()),
+        });
     }
 
     // ---- 3./4. direct match, or ambiguity without a pin ------------------
@@ -351,7 +354,10 @@ pub(crate) fn plan_targets(
         }
     }
     match candidates.len() {
-        1 => Ok(vec![(candidates.remove(0), requested.to_owned())]),
+        1 => Ok(PlannedTargets {
+            targets: vec![(candidates.remove(0), requested.to_owned())],
+            group: None,
+        }),
         _ if pin.is_some() => Err(crate::magpie::AccountPin::unavailable()),
         0 => Err(ApiError::new(404, "MODEL_NOT_FOUND")),
         _ => Err(ApiError::new(409, "AMBIGUOUS_MODEL")),
