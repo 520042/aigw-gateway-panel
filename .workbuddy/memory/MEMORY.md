@@ -9,14 +9,15 @@
 免费 AI 额度 → 本地 OpenAI 端点（`/v1` 暴露 chat/completions、models）的聚合面板。
 单 EXE 自洽，无外部网关。
 
-**主力 = `aigw2/`（Rust workspace，9 crates + 百份 `providers/*.toml`）**，2026-10-16 起持续演进。
-`aigw-panel-rs/`（第一代 Rust）与 `aigw-panel/`（Python 原版）是历史实现，只作对照，不再加功能。
+**主力（2026-12-15 起）= `gateway-next-recovery/`**（Rust workspace 10 crates + React 控制台 `web-src` + `scripts/`，分支 newpanel，最新提交 12-15）。
+`aigw2/`（Rust workspace，9 crates + 百份 `providers/*.toml`）是上一代主力，11-14 后已冻结；`aigw-panel-rs/`、`aigw-panel/`（Python）只作对照。
 
-**分支纪律（2026-11-14 用户当面纠正："不要动我的分支，你要改的是我的主线"）**：
-主线 = `main`（aigw2）。`newpanel` 上的 `gateway-next-recovery/` 是分支实验（9 crates，plugin/source/model-route 概念），**不许碰**。
-主工作区长期 checkout 在 newpanel 且常有未提交改动，改主线用 `git worktree`：
-`git worktree add C:/Users/liang.zhao/Downloads/网关项目-main main`，node_modules 用 `mklink /J` 复用主工作区那份。
-动手前一律先 `git branch --show-current`，别把分支当主线。
+**分支现状（2026-12-17 已合并）**：
+`main` = merge commit `93687e8`（`--no-ff` 合并 newpanel 157 提交 + 保留 main 独有 18 个 aigw2 UI 提交），已 push 到 origin/main。`newpanel` 是 main 的祖先，主工作区仍 checkout 在 newpanel 上。
+main 的 worktree：`C:/Users/liang.zhao/Downloads/网关项目-main`。
+动手前一律先 `git branch --show-current`。
+
+**workbuddy-panel（magpie 插件）**：2026-12-17 从 WorkBuddy worktree 挪到主工作区 `网关项目/workbuddy-panel/`，自带独立 git 仓库（远端 `520042/magpie-workbuddy-panel`，v0.2.0），已在 .gitignore 加 `/workbuddy-panel/` 不入本仓库。newpanel `4d17b06` → main `5033c4e`（已 push）。
 
 ## 硬规则（被当面纠正过）
 
@@ -86,6 +87,9 @@ cargo build --target x86_64-pc-windows-msvc -p aigw
 | `/api/route` 契约 | 前端拿不到映射 | 必须是对象映射，不能 `Vec<String>` |
 | 单测写死随机量上限 | 偶发失败 | 只断言下限 |
 | `list_accounts()` 空字段 | 前端 XSS 审计时的坑 | 输出一律转义 |
+| 成员行拖拽冒泡到组行 | 拖一个成员会顺带把**组**重排（调 `orderGroups`） | 成员 `li` 的 `dragover/drop` 必须 `stopPropagation` |
+| 同任务连发 HTML5 拖拽事件 | drop 里读到 `dragAt=null`，拖拽静默无效 | `dragstart/dragover/drop` 分三次 evaluate，间隔 ~200ms |
+| sessionStorage 写 admin token 后只改 hash | 页面停在「需要认证」（模块只读一次） | navigate → 写 token → `Page.reload` |
 
 ## 里程碑
 
