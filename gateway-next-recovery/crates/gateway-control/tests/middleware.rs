@@ -892,6 +892,53 @@ export function onAccount(account) {
     );
 }
 
+async fn responses(state: &GatewayContext) -> (StatusCode, Value) {
+    let key = state.store.create_key("mw-test").unwrap().1;
+    let request = Request::builder()
+        .method("POST")
+        .uri("/v1/responses")
+        .header("host", "localhost")
+        .header("content-type", "application/json")
+        .header("authorization", format!("Bearer {key}"))
+        .body(Body::from(
+            json!({"model": "m", "input": "hi"}).to_string(),
+        ))
+        .unwrap();
+    let response = router(state.clone()).oneshot(request).await.unwrap();
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 1 << 20).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+#[tokio::test]
+async fn the_responses_entry_runs_request_middleware_on_responses_shape() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = context(dir.path());
+    install(
+        &state,
+        json!({"middleware": "./mw.mjs"}),
+        r#"
+export function onRequest(body, ctx) {
+  if (ctx.protocol !== "responses") return ctx.reject(400, "wrong protocol");
+  if (typeof body.input !== "string") return ctx.reject(400, "wrong shape");
+  body.input = "rewritten";
+  return body;
+}
+export function onProvider(body, ctx) {
+  body.messages[0].content = "provider";
+  return body;
+}
+"#,
+    );
+    let mock = Mock::start().await;
+    seed(&state, &mock.base_url);
+
+    let (status, body) = responses(&state).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(mock.bodies()[0]["messages"][0]["content"], "provider");
+    assert_eq!(body["output_text"], "ok", "{body}");
+}
+
 async fn messages(state: &GatewayContext, stream: bool) -> (StatusCode, String) {
     let key = state.store.create_key("mw-test").unwrap().1;
     let request = Request::builder()

@@ -803,9 +803,46 @@ async fn forward(
     // cannot read each other's group.
     let (targets, group_name) = (planned.targets, planned.group);
     let tiers = crate::routes::plan_target_tiers(&state, group_name.as_deref())?;
+    let provider_ctx = json!({
+        "protocol": "anthropic",
+        "model": request.model.clone(),
+        "stream": request.stream,
+        "path": "/v1/messages",
+        "key": key_id.as_ref().map(|id| json!({ "id": id, "name": "" })).unwrap_or(Value::Null),
+        "agent": labels.agent.clone(),
+        "query": "",
+        "state": {},
+        "session": "",
+        "cwd": "",
+    });
     for (connection, model) in targets {
         let source_id = connection.id.clone();
         let account_id = connection.credential_ref.clone().unwrap_or_default();
+        if let (Some(account_id), Ok(Some(account))) = (
+            connection.credential_ref.as_deref(),
+            connection
+                .credential_ref
+                .as_deref()
+                .map(|id| state.store.subscription_account(id))
+                .unwrap_or(Ok(None)),
+        ) {
+            if crate::middleware::on_account(
+                &state,
+                &provider_ctx,
+                &connection.provider_id,
+                account_id,
+                &account.name,
+                &account.platform,
+                &model,
+            ) {
+                skips.push(crate::routes::SkipNote {
+                    source_id: connection.id.clone(),
+                    account_id: account_id.to_owned(),
+                    reason: "account_skipped_by_middleware".into(),
+                });
+                continue;
+            }
+        }
         let prepared = match prepare_forward(&state, connection, model, &request).await {
             Ok(mut prepared) => {
                 if let Some(tier) = tiers.get(&(prepared.connection.id.clone(), prepared.upstream_request.model.clone())) {
@@ -831,14 +868,26 @@ async fn forward(
             secret,
             package_conn,
             profile,
-            upstream_request,
+            mut upstream_request,
             request: target_request,
         } = prepared;
-        last_target = (
-            source.id.clone(),
-            upstream_request.model.clone(),
-            target_request.stream,
-        );
+        let provider = json!({
+            "id": connection.provider_id,
+            "name": connection.display_name,
+            "account": connection.credential_ref,
+            "model": upstream_request.model,
+            "origin": url::Url::parse(&source.base_url)
+                .ok()
+                .map(|parsed| parsed.origin().ascii_serialization()),
+        });
+        let mut provider_body = serde_json::to_value(&upstream_request).unwrap_or(Value::Null);
+        if crate::middleware::on_provider(&state, &provider_ctx, &provider, &mut provider_body) {
+            if let Ok(next) = serde_json::from_value::<CanonicalRequest>(provider_body) {
+                upstream_request = next;
+            }
+        }
+        let last_model = upstream_request.model.clone();
+        last_target = (source.id.clone(), last_model, target_request.stream);
         // B-type: a package-backed connection runs the package's own fetch, exactly
         // as the OpenAI entry does. Going on would build a transport profile from the
         // provider id and silently run the FIRST-PARTY adapter, which the plan

@@ -411,9 +411,12 @@ pub(crate) async fn execute_attributed(
     // Middleware's `onProvider` sees the body each try is about to send, with the
     // provider it is going to. Built once; a streamed reply can have thousands of
     // events and the context does not change between tries.
-    let provider_ctx = (route == "/v1/chat/completions").then(|| {
-        json!({
-            "protocol": "chat",
+    let provider_ctx = Some(json!({
+            "protocol": match route {
+                "/v1/responses" => "responses",
+                "/v1/messages" => "anthropic",
+                _ => "chat",
+            },
             "model": request.model.clone(),
             "stream": request.stream,
             "path": route,
@@ -423,8 +426,8 @@ pub(crate) async fn execute_attributed(
             "state": {},
             "session": "",
             "cwd": "",
-        })
-    });
+        }
+    ));
     // One record per client request. It starts at the first candidate and is
     // re-pointed at each subsequent one; only the member that finally answered
     // (or finally failed) is named there.
