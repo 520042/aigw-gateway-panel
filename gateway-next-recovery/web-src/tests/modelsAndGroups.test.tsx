@@ -72,6 +72,14 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 describe('connections and groups', () => {
+  it('shows a group query failure in place instead of pretending there are no groups', async () => {
+    vi.mocked(api.groups).mockRejectedValue(new Error('groups backend unavailable'));
+    mount();
+    const panel = await screen.findByTestId('group-panel');
+    expect(await within(panel).findByRole('alert')).toBeTruthy();
+    expect(within(panel).getByRole('alert').textContent).toContain('操作未完成');
+    expect(within(panel).queryByText('还没有路由分组')).toBeNull();
+  });
   it('shows route groups and the read-only catalogue as two tabs', async () => {
     mount();
     expect(await screen.findByTestId('group-panel')).toBeTruthy();

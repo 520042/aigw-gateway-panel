@@ -71,10 +71,16 @@ describe('admin API boundary', () => {
       expect(listener).not.toHaveBeenCalled();
     } finally { unsubscribe(); }
   });
+  it('maps a forbidden response to an actionable permission error', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: { code: 'FORBIDDEN' } }), { status: 403 })));
+    await expect(apiRequest('/groups')).rejects.toMatchObject({ status: 403, code: 'FORBIDDEN', kind: 'forbidden' });
+  });
+
   it('handles 204 without JSON', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 204 })));
     await expect(api.deleteKey('key/one')).resolves.toBeUndefined();
   });
+
   it('redacts common secret forms, URL credentials and bidi controls from metadata', () => {
     const clean = sanitize('Bearer abc123 api_key=secret123 https://user:pass@host/path?token=sensitive sk-1234567890 \u202e');
     expect(clean).not.toContain('abc123'); expect(clean).not.toContain('secret123'); expect(clean).not.toContain('sensitive'); expect(clean).not.toContain('user:pass'); expect(clean).not.toContain('\u202e');

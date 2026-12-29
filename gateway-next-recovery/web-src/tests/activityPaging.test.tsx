@@ -28,11 +28,11 @@ function mount() {
 const matchMediaDescriptor = Object.getOwnPropertyDescriptor(window, 'matchMedia');
 
 /** Pretend the CSS viewport is in the compact-table or card range. */
-function stubViewport(compact: boolean, cards: boolean) {
+function stubViewport(compact: boolean, cards: boolean, narrow = false) {
   Object.defineProperty(window, 'matchMedia', {
     configurable: true,
     value: (query: string) => ({
-      matches: query.includes('1100') ? compact : query.includes('900') ? cards : false,
+      matches: query.includes('1100') ? compact : query.includes('900') ? cards : query.includes('760') ? narrow : false,
       media: query,
       onchange: null,
       addEventListener: () => {},
@@ -81,6 +81,17 @@ describe('activity paging', () => {
     expect(screen.queryByTestId('activity-show-all')).toBeNull();
   });
 
+  it('renders all three desktop tiers as actual slices without refetching', async () => {
+    const fetch = vi.spyOn(api, 'requests').mockResolvedValue(many(200));
+    mount();
+    await waitFor(() => expect(document.querySelectorAll('tbody tr').length).toBe(20));
+    const picker = screen.getByTestId('activity-page-size');
+    fireEvent.change(picker, { target: { value: '40' } });
+    await waitFor(() => expect(document.querySelectorAll('tbody tr').length).toBe(40));
+    fireEvent.change(picker, { target: { value: '60' } });
+    await waitFor(() => expect(document.querySelectorAll('tbody tr').length).toBe(60));
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
   it('starts at the 20-row tier and can be widened to 40 without refetching', async () => {
     stubViewport(true, false);
     const fetch = vi.spyOn(api, 'requests').mockResolvedValue(many(200));
@@ -90,6 +101,16 @@ describe('activity paging', () => {
     // The tier is a render-side slice: switching it must not re-read the list.
     fireEvent.change(screen.getByTestId('activity-page-size'), { target: { value: '40' } });
     await waitFor(() => expect(document.querySelectorAll('tbody tr').length).toBe(40));
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the 20-row cap at the 760px narrow breakpoint', async () => {
+    stubViewport(true, false, true);
+    const fetch = vi.spyOn(api, 'requests').mockResolvedValue(many(200));
+    mount();
+    await waitFor(() => expect(document.querySelectorAll('tbody tr').length).toBe(20));
+    fireEvent.change(screen.getByTestId('activity-page-size'), { target: { value: '60' } });
+    await waitFor(() => expect(document.querySelectorAll('tbody tr').length).toBe(20));
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
