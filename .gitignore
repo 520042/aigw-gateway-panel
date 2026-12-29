@@ -151,7 +151,10 @@ aigw2/crates/*/src/._*
 /metapi备份提取-*.md
 
 # 2026-11-06 补：会话工具运行态不入库（.mimosa 同理）
+# 2026-12-29 补：`/.mimosa/` 只匹配根目录，子目录里的同名运行态（如
+# `_refs_magpie/.mimosa/hook-state/*.json`）曾漏网被跟踪入库，补一条任意层级的规则。
 /.mimosa/
+**/.mimosa/
 /.auto/
 /.zcode/
 
