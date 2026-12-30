@@ -17,6 +17,7 @@ pub mod insights;
 mod jsondoc;
 mod keys;
 mod login;
+pub mod lanes;
 pub mod loopback;
 mod magpie;
 mod market;
@@ -106,6 +107,7 @@ pub struct GatewayContext {
     pub trust_forwarded_host: bool,
     /// Process counters for the metrics endpoint.
     pub metrics: Arc<metrics::Metrics>,
+    pub lanes: Arc<lanes::LaneRegistry>,
     /// Per-account refresh locks so concurrent 401s drive one token request.
     pub subscription_refresh: Arc<subscriptions::RefreshSingleFlight>,
     /// Per-account renewal backoff (30s→30min) so a dead sign-in is not re-asked
@@ -764,5 +766,10 @@ async fn metrics_endpoint(State(state): State<GatewayContext>) -> Result<String,
         .provider_connections()
         .map_err(ApiError::storage)?;
     let enabled = connections.iter().filter(|c| c.enabled).count();
-    Ok(metrics::render(&state.metrics, connections.len(), enabled))
+    Ok(metrics::render_with_lanes(
+        &state.metrics,
+        &state.lanes,
+        connections.len(),
+        enabled,
+    ))
 }

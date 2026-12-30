@@ -138,6 +138,11 @@ pub(crate) async fn send_connection_once(
         );
         *position = position.saturating_add(1);
     };
+    let _permit = state
+        .lanes
+        .acquire(&source.id, &request.model)
+        .await
+        .map_err(|api| FailedAttempt::new(api.request(request_id), false))?;
     let send = state
         .relay
         .send_with_profile_and_body(source, request, secret, profile, |_| {});

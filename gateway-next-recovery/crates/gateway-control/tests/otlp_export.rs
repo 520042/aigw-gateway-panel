@@ -29,6 +29,7 @@ fn context(dir: &std::path::Path, otlp: Option<OtlpExporter>) -> gateway_control
         allowed_hosts: Arc::new(vec!["localhost".into(), "127.0.0.1".into()]),
         trust_forwarded_host: false,
         metrics: Arc::new(gateway_control::metrics::Metrics::new()),
+        lanes: Arc::new(gateway_control::lanes::LaneRegistry::default()),
         subscription_refresh: Arc::default(),
         renew_backoff: Arc::default(),
         checkin_ledger: Arc::default(),

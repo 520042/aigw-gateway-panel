@@ -102,6 +102,16 @@ impl ApiError {
 }
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        (self.status, Json(self.body)).into_response()
+        let retry_after = matches!(
+            self.body.error.code.as_str(),
+            "UPSTREAM_CONCURRENCY_EXHAUSTED" | "UPSTREAM_QUEUE_TIMEOUT"
+        );
+        let mut response = (self.status, Json(self.body)).into_response();
+        if retry_after {
+            response
+                .headers_mut()
+                .insert("retry-after", axum::http::HeaderValue::from_static("1"));
+        }
+        response
     }
 }

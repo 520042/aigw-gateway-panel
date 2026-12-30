@@ -232,6 +232,9 @@ async fn main() -> anyhow::Result<()> {
         allowed_hosts: Arc::new(allowed_hosts),
         trust_forwarded_host: args.trust_proxy,
         metrics: Arc::new(gateway_control::metrics::Metrics::new()),
+        // Admission limits come from GATEWAY_MAX_IN_FLIGHT / _QUEUE_LIMIT /
+        // _QUEUE_WAIT_MS; with no value set this registry never waits.
+        lanes: Arc::new(gateway_control::lanes::LaneRegistry::from_env()),
         subscription_refresh: Arc::default(),
         renew_backoff: Arc::default(),
         checkin_ledger: Arc::default(),

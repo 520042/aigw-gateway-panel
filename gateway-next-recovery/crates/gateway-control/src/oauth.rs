@@ -1056,6 +1056,7 @@ mod tests {
             // Tests exercise the direct case unless they say otherwise.
             trust_forwarded_host: false,
             metrics: Arc::default(),
+            lanes: Arc::default(),
             subscription_refresh: Arc::default(),
             renew_backoff: Arc::default(),
             checkin_ledger: Arc::default(),

@@ -337,6 +337,36 @@ pub fn render(metrics: &Metrics, connections: usize, enabled: usize) -> String {
     out
 }
 
+/// The same exposition, plus the admission layer's live numbers.
+///
+/// Kept separate from [`render`] so the two are independently testable and so a
+/// caller without a lane registry still gets a complete document rather than
+/// zeros for a layer it does not have.
+pub fn render_with_lanes(
+    metrics: &Metrics,
+    lanes: &crate::lanes::LaneRegistry,
+    connections: usize,
+    enabled: usize,
+) -> String {
+    let mut out = render(metrics, connections, enabled);
+    out.push_str("# HELP gateway_lane_in_flight Upstream calls admitted right now.\n");
+    out.push_str("# TYPE gateway_lane_in_flight gauge\n");
+    out.push_str(&format!(
+        "gateway_lane_in_flight {}\n",
+        lanes.total_in_flight()
+    ));
+    out.push_str("# HELP gateway_lane_queued Callers waiting for an upstream slot.\n");
+    out.push_str("# TYPE gateway_lane_queued gauge\n");
+    out.push_str(&format!("gateway_lane_queued {}\n", lanes.total_queued()));
+    out.push_str("# HELP gateway_queue_rejected_total Calls refused by a full or expired queue.\n");
+    out.push_str("# TYPE gateway_queue_rejected_total counter\n");
+    out.push_str(&format!(
+        "gateway_queue_rejected_total {}\n",
+        lanes.rejected()
+    ));
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

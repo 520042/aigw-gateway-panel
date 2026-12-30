@@ -88,7 +88,25 @@ powershell -File scripts/backup.ps1 -Task restore -Archive <zip|目录> -DataDir
 3. `restore` 到全新数据目录（运行锁持有拒绝、已有库拒绝覆盖均实测）；
 4. 用恢复目录启动 `gatewayd` → `GET /v1/models` 返回来源与模型 → 补全调用成功。
 
-## 6. 上线核对清单
+## 6. 低配机器的并发上限（可选，默认不限）
+
+网关默认**不限制**每个 `(连接, 模型)` 的上游并发，与旧版本行为一致。低配机（1C2G）可以用环境变量加一道闸门：
+
+| 变量 | 默认 | 含义 |
+|---|---|---|
+| `GATEWAY_MAX_IN_FLIGHT` | `0` | 每个 `(connection, model)` 允许同时在飞的上游调用数；`0` = 不限 |
+| `GATEWAY_QUEUE_LIMIT` | `32` | 仅当上限 > 0 时生效：允许排队等待的请求数 |
+| `GATEWAY_QUEUE_WAIT_MS` | `10000` | 排队最长等待；超时返回 429 |
+
+- 超过并发且队列已满 → 立刻 `429 UPSTREAM_CONCURRENCY_EXHAUSTED`；排队超时 → `429 UPSTREAM_QUEUE_TIMEOUT`，两者都带 `Retry-After: 1`。
+- 1C2G 建议：`GATEWAY_MAX_IN_FLIGHT=4`、`GATEWAY_QUEUE_LIMIT=32`、`GATEWAY_QUEUE_WAIT_MS=5000`。
+- 观测：`GET /api/v1/metrics` 里的 `gateway_lane_in_flight`、`gateway_lane_queued`、`gateway_queue_rejected_total`。
+- 环境变量只在进程启动时读取一次，改完要重启。
+- 已实测（本机）：`MAX_IN_FLIGHT=1` + `QUEUE_LIMIT=0` 下 6 个并发请求 → 3 个 200、3 个 429（码与 `Retry-After` 均正确），结束后 gauge 归零；不设变量时同样 6 个并发全部 200。
+
+
+
+## 7. 上线核对清单
 
 - [ ] 管理令牌 ≥24 字符，来自环境变量，不入库不入日志
 - [ ] 客户端密钥与管理令牌分开使用
