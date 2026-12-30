@@ -3,7 +3,7 @@
 // The OTLP panel on the Activity page shows only when the gateway has export on;
 // the probe button reports the collector's verdict.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { PreferencesProvider } from '../src/components/Preferences';
 import { ActivityPage } from '../src/pages/Activity';
@@ -61,6 +61,34 @@ describe('otlp panel', () => {
     const result = await screen.findByTestId('otlp-probe-result');
     expect(result.textContent).toContain('采集器应答成功');
     expect(result.textContent).toContain('collector answered 200');
+  });
+
+  it('states a failed status read instead of pretending export is off', async () => {
+    const spy = vi.spyOn(api, 'otlp')
+      .mockRejectedValueOnce(new Error('otlp status unavailable'))
+      .mockResolvedValue(enabled);
+    wrap(<OtlpPanel />);
+    const block = await screen.findByTestId('otlp-error');
+    expect(within(block).getByRole('alert').textContent).toContain('操作未完成');
+    // "Cannot ask" must not look like "not configured": no panel, but a stated reason.
+    expect(screen.queryByTestId('otlp-panel')).toBeNull();
+    fireEvent.click(within(block).getByRole('button', { name: '重试' }));
+    await waitFor(() => expect(spy).toHaveBeenCalledTimes(2));
+    expect(await screen.findByTestId('otlp-panel')).toBeTruthy();
+    expect(screen.queryByTestId('otlp-error')).toBeNull();
+  });
+
+  it('keeps the enabled panel and says so when a later poll fails', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    vi.spyOn(api, 'otlp').mockResolvedValueOnce(enabled).mockRejectedValue(new Error('collector unreachable'));
+    render(<QueryClientProvider client={client}><PreferencesProvider><OtlpPanel /></PreferencesProvider></QueryClientProvider>);
+    const panel = await screen.findByTestId('otlp-panel');
+    await client.refetchQueries({ queryKey: ['otlp'] });
+    // The numbers on screen are the last reading, so the panel stays; the failure
+    // is stated above them rather than replacing them with nothing.
+    const alert = await within(panel).findByRole('alert');
+    expect(alert.textContent).toContain('操作未完成');
+    expect(within(panel).getByTestId('otlp-stats').textContent).toContain('入队 5');
   });
 
   it('is rendered on the activity page alongside the table', async () => {

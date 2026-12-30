@@ -135,6 +135,26 @@ describe('overview', () => {
     expect(api.providerConnectionModels).not.toHaveBeenCalled();
   });
 
+  it('states a failed model summary in place and retries only it', async () => {
+    vi.spyOn(api, 'health').mockResolvedValue(health);
+    vi.spyOn(api, 'providerConnections').mockResolvedValue([connection({})]);
+    vi.spyOn(api, 'keys').mockResolvedValue([key]);
+    vi.spyOn(api, 'insights').mockResolvedValue(insights());
+    vi.mocked(api.providerConnectionSummary)
+      .mockRejectedValueOnce(new Error('summary backend down'))
+      .mockResolvedValue({ connections: [{ connection_id: 'pc_one', models: 2, last_synced_at: 1 }] });
+    mount();
+    // The card keeps "—": unknown is the honest value when the summary failed.
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('操作未完成');
+    expect(screen.getByText('已配置模型路由').parentElement?.querySelector('strong')?.textContent).toBe('—');
+    fireEvent.click(within(alert).getByRole('button', { name: '重试' }));
+    await waitFor(() => expect(api.providerConnectionSummary).toHaveBeenCalledTimes(2));
+    // Once the retry answers, the number appears and the notice goes away.
+    await waitFor(() => expect(screen.getByText('已配置模型路由').parentElement?.querySelector('strong')?.textContent).toBe('2'));
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   it('no longer renders per-request detail rows — that is the history page', async () => {
     vi.spyOn(api, 'health').mockResolvedValue(health);
     vi.spyOn(api, 'providerConnections').mockResolvedValue([connection({})]);

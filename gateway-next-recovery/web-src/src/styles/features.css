@@ -938,7 +938,7 @@ button.group-head { width: 100%; border: 0; background: none; padding: 0; color:
 /* A row's plugin items, shown where it was right-clicked. Positioned fixed so a
    long page does not push it away from the pointer. */
 .context-menu {
-  position: fixed; z-index: 30; min-width: 180px; max-width: 280px;
+  position: fixed; z-index: 30; min-width: 180px; max-width: min(280px, calc(100vw - 16px));
   display: flex; flex-direction: column; padding: 4px;
   border: 1px solid var(--border-strong); border-radius: 10px;
   background: var(--surface); box-shadow: var(--modal-shadow);
