@@ -1057,6 +1057,7 @@ mod tests {
             trust_forwarded_host: false,
             metrics: Arc::default(),
             lanes: Arc::default(),
+            first_byte: Arc::default(),
             subscription_refresh: Arc::default(),
             renew_backoff: Arc::default(),
             checkin_ledger: Arc::default(),

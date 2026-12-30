@@ -235,6 +235,7 @@ async fn main() -> anyhow::Result<()> {
         // Admission limits come from GATEWAY_MAX_IN_FLIGHT / _QUEUE_LIMIT /
         // _QUEUE_WAIT_MS; with no value set this registry never waits.
         lanes: Arc::new(gateway_control::lanes::LaneRegistry::from_env()),
+        first_byte: Arc::new(gateway_control::first_byte::FirstByteTimeout::from_env()),
         subscription_refresh: Arc::default(),
         renew_backoff: Arc::default(),
         checkin_ledger: Arc::default(),

@@ -56,6 +56,40 @@ Windows 上凭据加密用 **DPAPI（绑定当前用户）**，因此备份只�
 6. 云端注意：服务器上的 `127.0.0.1` 是服务器自己。任何"本机客户端反代"必须
    与网关同机部署，或经你控制的私网到达——绝不把本地反代直接暴露公网。
 
+### 2.1 装完后的验收（在服务器上逐条跑，每条都有明确判据）
+
+```bash
+# ① 服务在跑，且启动参数里的数据目录正确
+systemctl status gatewayd --no-pager | head -5          # 期望 active (running)
+systemctl show gatewayd -p KillMode -p TimeoutStopUSec  # 期望 kill-mode=mixed, timeout=15s
+
+# ② 本机健康检查（令牌来自 /etc/gateway/gatewayd.env）
+set -a; . /etc/gateway/gatewayd.env; set +a
+curl -s -H "X-Gateway-Admin: $GATEWAY_ADMIN_TOKEN" http://127.0.0.1:8830/api/v1/health | head -c 200
+# 期望 {"status":"ok"...}
+
+# ③ 准入层已编进这个二进制（M3 之后才有的指标）
+curl -s -H "X-Gateway-Admin: $GATEWAY_ADMIN_TOKEN" http://127.0.0.1:8830/api/v1/metrics \
+  | grep -E '^gateway_lane_|^gateway_queue_'
+# 期望三行：gateway_lane_in_flight / gateway_lane_queued / gateway_queue_rejected_total
+
+# ④ 停止时子进程真的被回收（KillMode=mixed 的作用）
+sudo systemctl stop gatewayd
+pgrep -a gateway-provider-host || echo "no host left"   # 期望 "no host left"
+pgrep -a node || echo "no node left"                     # 期望 "no node left"
+
+# ⑤ 崩溃恢复：硬杀之后同一数据目录能直接再起来
+sudo systemctl start gatewayd
+sudo pkill -9 -f '/usr/local/bin/gatewayd'               # 模拟崩溃，不走 shutdown
+ls -l /var/lib/gateway/gatewayd.lock                     # 期望存在（陈旧锁不该阻止重启）
+sudo systemctl start gatewayd && sleep 3
+curl -s -H "X-Gateway-Admin: $GATEWAY_ADMIN_TOKEN" http://127.0.0.1:8830/api/v1/health | head -c 80
+# 期望重新拿到 ok；若启动失败，把 journalctl -u gatewayd -n 50 的输出发我
+```
+
+> 本机（Windows）已实测等价路径：硬杀进程后 `gateway-provider-host` 残留为 0、陈旧 `gatewayd.lock` 不阻止重启、重启后旧密钥仍可认证、新请求能够落库。Linux 上第 ④⑤ 步属**待你实机确认**。
+
+
 ## 3. 容器（Dockerfile 已提供、未实测）
 
 ```bash

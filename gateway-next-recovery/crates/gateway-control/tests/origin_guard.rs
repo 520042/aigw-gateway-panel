@@ -32,6 +32,7 @@ fn context_with(dir: &Path, trust_forwarded_host: bool) -> GatewayContext {
         trust_forwarded_host,
         metrics: Arc::new(metrics::Metrics::new()),
         lanes: Arc::default(),
+        first_byte: Arc::default(),
         subscription_refresh: Arc::default(),
         renew_backoff: Arc::default(),
         checkin_ledger: Arc::default(),

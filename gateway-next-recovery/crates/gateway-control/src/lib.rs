@@ -9,6 +9,7 @@ mod chat;
 mod device_flow;
 pub mod error;
 mod execution;
+pub mod first_byte;
 mod gateway_rpc;
 mod github;
 pub mod groups;
@@ -108,6 +109,7 @@ pub struct GatewayContext {
     /// Process counters for the metrics endpoint.
     pub metrics: Arc<metrics::Metrics>,
     pub lanes: Arc<lanes::LaneRegistry>,
+    pub first_byte: Arc<first_byte::FirstByteTimeout>,
     /// Per-account refresh locks so concurrent 401s drive one token request.
     pub subscription_refresh: Arc<subscriptions::RefreshSingleFlight>,
     /// Per-account renewal backoff (30s→30min) so a dead sign-in is not re-asked
