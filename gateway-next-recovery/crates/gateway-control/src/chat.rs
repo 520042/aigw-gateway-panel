@@ -2093,6 +2093,10 @@ pub(crate) async fn run_package_chat(
         let sent = body.clone();
         let rotation_state = state.clone();
         let account_id = conn.credential_ref.clone();
+        let _permit = state
+            .lanes
+            .acquire(&conn.id, &request.model)
+            .await?;
         let attempt = tokio::task::spawn_blocking(move || {
             crate::provider_host::package_chat(
                 &tarball,

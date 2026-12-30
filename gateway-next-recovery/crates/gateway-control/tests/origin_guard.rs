@@ -31,6 +31,7 @@ fn context_with(dir: &Path, trust_forwarded_host: bool) -> GatewayContext {
         allowed_hosts: Arc::new(vec!["console.example".into(), "127.0.0.1".into()]),
         trust_forwarded_host,
         metrics: Arc::new(metrics::Metrics::new()),
+        lanes: Arc::default(),
         subscription_refresh: Arc::default(),
         renew_backoff: Arc::default(),
         checkin_ledger: Arc::default(),

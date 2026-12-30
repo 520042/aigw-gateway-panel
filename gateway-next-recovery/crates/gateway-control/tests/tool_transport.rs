@@ -76,6 +76,7 @@ impl Harness {
             // Tests exercise the direct case unless they say otherwise.
             trust_forwarded_host: false,
             metrics: Arc::new(gateway_control::metrics::Metrics::new()),
+        lanes: Arc::new(gateway_control::lanes::LaneRegistry::default()),
             subscription_refresh: Arc::default(),
             renew_backoff: Arc::default(),
             checkin_ledger: Arc::default(),
