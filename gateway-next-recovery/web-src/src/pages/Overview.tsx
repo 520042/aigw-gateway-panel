@@ -72,6 +72,12 @@ export function OverviewPage() {
       <RefreshButton refresh={refresh} busy={health.isFetching || connections.isFetching || keys.isFetching || insights.isFetching || modelSummary.isFetching} />
     </PageHeading>
     <div className="stats-grid">{stats.map(({ label, value, icon: Icon }) => <div className="stat-card" key={label}><span className="stat-icon"><Icon size={18} /></span><span className="stat-label">{t(label)}</span><strong>{value == null ? '—' : value.toLocaleString()}</strong><span className="sr-only">{value == null ? t('unknown') : ''}</span></div>)}</div>
+    {/* The model count is the one statistic that needs a second read. When that
+        read fails the card keeps its "—" (unknown is the honest value) and the
+        reason sits directly under it, so the operator is not left thinking the
+        gateway has zero models. The page-level notice below covers the other
+        three reads; this one is stated where the number would have been. */}
+    {modelSummary.error && <ErrorNotice error={modelSummary.error} retry={() => { void modelSummary.refetch(); }} />}
     {(health.error || connections.error || keys.error) && <ErrorNotice error={health.error || connections.error || keys.error} retry={refresh} />}
 
     {/* The pipeline comes first: it is the page's actual subject. */}

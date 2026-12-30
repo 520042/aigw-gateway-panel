@@ -2,6 +2,7 @@ import { useMutation } from '@tanstack/react-query';
 import { usePreferences } from '../../components/Preferences';
 import { api } from '../../lib/api';
 import { sanitize } from '../../lib/format';
+import { ErrorNotice } from '../../components/UI';
 import { useOtlp } from '../../lib/queries';
 import type { OtlpStatus } from '../../lib/types';
 
@@ -16,8 +17,27 @@ export function OtlpPanel() {
   const status = useOtlp();
   const probe = useMutation({ mutationFn: () => api.otlpTest() });
   const data: OtlpStatus | undefined = status.data;
-  if (!data?.enabled) return null;
+  /**
+   * A failed read is not "export is off".
+   *
+   * Both used to be one answer — null whenever there was no data — so a gateway
+   * that could not be asked looked exactly like one with OTLP disabled, and the
+   * operator never learned the difference. They are separate now: no data *and*
+   * an error states the error; no data and no error stays silent (not
+   * configured — offering a dead panel there is worse than showing nothing);
+   * and data that says `enabled: false` also stays silent.
+   */
+  const failed = status.error
+    ? <ErrorNotice error={status.error} retry={() => { void status.refetch(); }} />
+    : null;
+  if (!data) return status.error
+    ? <section className="panel otlp-panel" data-testid="otlp-error">{failed}</section>
+    : null;
+  if (!data.enabled) return null;
   return <section className="panel otlp-panel" data-testid="otlp-panel">
+    {/* An enabled exporter whose last poll failed keeps its numbers (they are
+        the last reading, not a guess) and says so above them. */}
+    {failed}
     <div className="section-heading">
       <h3>{t('otlp')}</h3>
       <span className="badge badge-good" data-testid="otlp-enabled">{t('otlpEnabled')}</span>
