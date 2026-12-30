@@ -39,6 +39,7 @@ pub struct Metrics {
     pub requests_failed: AtomicU64,
     pub requests_cancelled: AtomicU64,
     pub plugin_unavailable: AtomicU64,
+    pub first_byte_timeout: AtomicU64,
     /// Per-model live load, keyed by the model name the client asked for.
     ///
     /// A `Mutex<HashMap>` rather than a lock-free map: the map changes shape only
@@ -101,6 +102,7 @@ impl Metrics {
             requests_failed: AtomicU64::new(0),
             requests_cancelled: AtomicU64::new(0),
             plugin_unavailable: AtomicU64::new(0),
+            first_byte_timeout: AtomicU64::new(0),
             models: Mutex::new(std::collections::HashMap::new()),
             reported: Mutex::new(std::collections::HashMap::new()),
         }
@@ -172,6 +174,10 @@ impl Metrics {
             "cancelled" => Self::bump(&self.requests_cancelled),
             _ => Self::bump(&self.requests_failed),
         }
+    }
+
+    pub fn record_first_byte_timeout(&self) {
+        Self::bump(&self.first_byte_timeout);
     }
 
     pub fn record_rejection(&self, code: &str) {
@@ -313,6 +319,12 @@ pub fn render(metrics: &Metrics, connections: usize, enabled: usize) -> String {
         "gateway_plugin_unavailable {}\n",
         metrics.plugin_unavailable.load(Ordering::Relaxed)
     ));
+    out.push_str("# HELP gateway_first_byte_timeout_total Upstream attempts abandoned before any response header arrived.\n");
+    out.push_str("# TYPE gateway_first_byte_timeout_total counter\n");
+    out.push_str(&format!(
+        "gateway_first_byte_timeout_total {}\n",
+        metrics.first_byte_timeout.load(Ordering::Relaxed)
+    ));
     out.push_str("# HELP gateway_connections Configured Provider connections.\n");
     out.push_str("# TYPE gateway_connections gauge\n");
     out.push_str(&format!("gateway_connections {connections}\n"));
@@ -450,15 +462,15 @@ mod tests {
         drop(metrics.enter("evil\"} 1\ngateway_requests_total"));
         let text = render(&metrics, 0, 0);
         // The quote is escaped and the newline is gone, so the whole attack stays
-        // inside one label on one metric line. Nine lines: the seven unlabelled
-        // gauges plus the two per-model ones this renderer wrote.
+        // inside one label on one metric line. Ten lines: the eight unlabelled
+        // metrics plus the two per-model ones this renderer wrote.
         let metric_lines: Vec<&str> = text
             .lines()
             .filter(|line| !line.starts_with('#') && !line.trim().is_empty())
             .collect();
         assert_eq!(
             metric_lines.len(),
-            9,
+            10,
             "label injection created extra lines: {metric_lines:?}"
         );
         assert!(text.contains(r#"model="evil\"} 1 gateway_requests_total""#));

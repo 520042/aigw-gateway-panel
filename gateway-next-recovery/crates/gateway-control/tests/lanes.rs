@@ -48,6 +48,7 @@ fn context(dir: &std::path::Path, lanes: LaneSettings) -> GatewayContext {
         trust_forwarded_host: false,
         metrics: Arc::new(gateway_control::metrics::Metrics::new()),
         lanes: Arc::new(LaneRegistry::new(lanes)),
+        first_byte: Arc::new(gateway_control::first_byte::FirstByteTimeout::default()),
         subscription_refresh: Arc::default(),
         renew_backoff: Arc::default(),
         checkin_ledger: Arc::default(),

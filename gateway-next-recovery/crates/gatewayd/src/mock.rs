@@ -52,6 +52,15 @@ async fn chat(Json(value): Json<Value>) -> Response {
         .and_then(|m| m["content"].as_str())
         .unwrap_or("")
         .to_string();
+    // Test-only fixtures for the first-byte watchdog. The markers are matched
+    // anywhere in the request body so the model name can stay a registered one
+    // (`demo-chat`); nothing here exists on a production path — this is the
+    // in-process demo mock, and these branches only shape its reply.
+    //
+    // `probe-slow-body` contains `probe-slow`, so it is tested first.
+    let raw_body = value.to_string();
+    let wants_slow_body = raw_body.contains("probe-slow-body");
+    let wants_slow_header = !wants_slow_body && raw_body.contains("probe-slow");
     if prompt == "/error429" {
         return (
             StatusCode::TOO_MANY_REQUESTS,
@@ -101,6 +110,11 @@ async fn chat(Json(value): Json<Value>) -> Response {
     if model == "probe-slow" {
         tokio::time::sleep(Duration::from_secs(3)).await;
     }
+    if wants_slow_header {
+        // Longer than a 200 ms watchdog, short enough for a hand-run check.
+        // Mock-only: a real vendor's latency is not simulated here.
+        tokio::time::sleep(Duration::from_millis(800)).await;
+    }
     let id = new_id("chatcmpl_");
     let created = now_ms() / 1000;
     // Only a user turn selects a tool fixture. A manually supplied tool result
@@ -115,6 +129,22 @@ async fn chat(Json(value): Json<Value>) -> Response {
             "/tool-json" | "/tool-mixed" | "/tool-stream" | "/tool-error" | "/tool-truncated"
         );
     let streaming = value["stream"].as_bool().unwrap_or(false);
+    if streaming && wants_slow_body {
+        // Headers go out at once (the first frame carries no delay), then one
+        // frame every 250 ms: far slower than a 200 ms watchdog, which must not
+        // cut a body whose headers already arrived. Mock-only fixture.
+        let mut frames: Vec<String> = (0..4)
+            .map(|index| {
+                format!(
+                    "data: {}\n\n",
+                    json!({"id":id,"object":"chat.completion.chunk","created":created,"model":model,"choices":[{"index":0,"delta":{"content":format!("f{index}")},"finish_reason":null}]})
+                )
+            })
+            .collect();
+        frames.push(format!("data: {}\n\n",json!({"id":id,"object":"chat.completion.chunk","created":created,"model":model,"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]})));
+        frames.push("data: [DONE]\n\n".into());
+        return sse_response_with_delay(frames, Duration::from_millis(250));
+    }
     if tool_mode && prompt == "/tool-error" && !streaming {
         return Json(json!({"error":{"code":"upstream_failure"}})).into_response();
     }

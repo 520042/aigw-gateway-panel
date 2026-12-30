@@ -146,7 +146,26 @@ pub(crate) async fn send_connection_once(
     let send = state
         .relay
         .send_with_profile_and_body(source, request, secret, profile, |_| {});
-    match send.await {
+    let result = match state.first_byte.duration() {
+        Some(timeout) => match tokio::time::timeout(timeout, send).await {
+            Ok(result) => result,
+            Err(_) => {
+                // `timeout` drops the in-flight relay future here. At this point
+                // no `reqwest::Response` exists, so there is no body/response
+                // handle to close explicitly. Dropping the future is the
+                // cancellation boundary exposed by reqwest/hyper; this branch
+                // does not claim to synchronously await the transport's lower
+                // level socket close. The attempt is never reused, and `_permit`
+                // is dropped before the next candidate is attempted.
+                state.metrics.record_first_byte_timeout();
+                let api = ApiError::new(504, "UPSTREAM_FIRST_BYTE_TIMEOUT").request(request_id);
+                record("error", 504, Some("UPSTREAM_FIRST_BYTE_TIMEOUT"));
+                return Err(FailedAttempt::new(api, true));
+            }
+        },
+        None => send.await,
+    };
+    match result {
         Ok(response) => {
             record("success", response.status().as_u16(), None);
             rest_connection(state, &source.id, &request.model, None);
